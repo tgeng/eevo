@@ -1,6 +1,10 @@
 # Local parallel git worktrees (AGENTS.md §4)
 .worktrees/
 
+# Python bytecode cache
+__pycache__/
+*.py[cod]
+
 # Godot 4+ generated directories and caches
 .godot/
 .mono/

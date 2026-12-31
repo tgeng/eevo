@@ -11,8 +11,12 @@ config_version=5
 [application]
 
 config/name="eevo"
-run/main_scene="res://scenes/playground.tscn"
+run/main_scene="res://scenes/proto_hub.tscn"
 config/features=PackedStringArray("4.8", "Forward Plus")
+
+[autoload]
+
+SceneSwitcher="*res://scripts/scene_switcher.gd"
 
 [display]
 

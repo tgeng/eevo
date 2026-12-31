@@ -1,0 +1,33 @@
+extends Node
+
+## 全局原型快速切换器（Autoload）
+## 随时按 F1~F4 直达任一可玩场景，按 F8 返回原型总菜单；不影响 Esc 退出或各场景自有键位。
+
+const HUB_SCENE: String = "res://scenes/proto_hub.tscn"
+const SCENE_MAP: Dictionary = {
+	KEY_F1: "res://scenes/playground.tscn",
+	KEY_F2: "res://scenes/proto_radial_gravity.tscn",
+	KEY_F3: "res://scenes/proto_vacuum_fan.tscn",
+	KEY_F4: "res://scenes/proto_greenhouse_slice.tscn",
+	KEY_F8: HUB_SCENE,
+}
+
+
+func _unhandled_input(event: InputEvent) -> void:
+	if not (event is InputEventKey):
+		return
+	var ke := event as InputEventKey
+	if not ke.pressed or ke.echo:
+		return
+	if SCENE_MAP.has(ke.physical_keycode):
+		var target_path: String = SCENE_MAP[ke.physical_keycode]
+		switch_to(target_path)
+		get_viewport().set_input_as_handled()
+
+
+## 安全切换场景（恢复可能被短顿帧改低的 time_scale）
+func switch_to(scene_path: String) -> void:
+	Engine.time_scale = 1.0
+	var tree := get_tree()
+	if tree != null:
+		tree.change_scene_to_file(scene_path)
