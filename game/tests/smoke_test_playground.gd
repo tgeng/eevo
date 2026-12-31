@@ -898,7 +898,7 @@ func _run_checks() -> void:
 	player.energy_exhausted = false
 	player.stats_changed.emit()
 
-	# 18. 测试 D-41：朱砂红围巾抓钩（X / J）——黄铜把手荡秋千 + 敌人系住/肉盾/铁球重撞/甩飞
+	# 18. 测试 D-41 / D-51：朱砂红围巾抓钩（X / J）——黄铜把手直拉飞近(耗蓝) + 敌人系住/肉盾/铁球重撞/甩飞
 	Engine.time_scale = 1.0
 	enemy.reset_enemy()
 
@@ -912,7 +912,7 @@ func _run_checks() -> void:
 	var anchor_ramp := root_scene.get_node_or_null("Interactables/GrappleAnchors/AnchorRamp") as GrappleAnchor
 	_assert(anchor_ramp != null, "18a: AnchorRamp should exist")
 
-	# 18b. 在 AnchorRamp 附近按住 grapple 进入 SWING，0 耗蓝且红围巾绳索可见
+	# 18b. 在 AnchorRamp 附近按住 grapple 进入 SWING，红围巾绳索可见且高亮锁定
 	player.reset_for_playground(Vector3(10.0, 4.0, 0.0))
 	player.facing = 1.0
 	player.normal_energy = 100.0
@@ -922,32 +922,29 @@ func _run_checks() -> void:
 	Input.action_press(&"grapple")
 	await physics_frame
 	_assert(player.current_state == EevoPlayer.MoveState.SWING, "18b: Holding grapple near AnchorRamp should enter SWING")
-	_assert(is_equal_approx(player.normal_energy, 100.0), "18b: Swinging on brass anchor must cost 0 normal_energy")
-	_assert(player._scarf_tether != null and player._scarf_tether.visible, "18b: _scarf_tether must be visible while swinging")
-	_assert(anchor_ramp != null and anchor_ramp.is_targeted(), "18b: AnchorRamp reticle must highlight while targeted/swung")
+	_assert(player._scarf_tether != null and player._scarf_tether.visible, "18b: _scarf_tether must be visible while pulling")
+	_assert(anchor_ramp != null and anchor_ramp.is_targeted(), "18b: AnchorRamp reticle must highlight while targeted/pulled")
 
-	# 18c. 向右推方向键加速摆荡，验证钟摆运动与绳长约束（仍为 0 耗蓝）
-	var swing_x0: float = player.global_position.x
-	Input.action_press(&"move_right")
-	for _f in range(12):
+	# 18c. 持续按住 grapple 拉向把手：距离严格缩短且普通蓝量严格消耗
+	var dist_before: float = Vector2(player.global_position.x - anchor_ramp.global_position.x, player.global_position.y - anchor_ramp.global_position.y).length()
+	var energy_before: float = player.normal_energy
+	for _f in range(5):
 		await physics_frame
-	_assert(player.current_state == EevoPlayer.MoveState.SWING, "18c: Should stay in SWING while holding grapple")
-	_assert(player.global_position.x > swing_x0 + 0.5, "18c: Pumping right should swing player rightward")
-	_assert(is_equal_approx(player.normal_energy, 100.0), "18c: Continued swinging must cost 0 normal_energy")
-	var dist_to_anchor: float = Vector2(player.global_position.x - anchor_ramp.global_position.x, player.global_position.y - anchor_ramp.global_position.y).length()
-	_assert(dist_to_anchor <= player._swing_rope_len + 0.25, "18c: Pendulum swing must stay constrained within rope length")
+	var dist_after: float = Vector2(player.global_position.x - anchor_ramp.global_position.x, player.global_position.y - anchor_ramp.global_position.y).length()
+	_assert(player.current_state == EevoPlayer.MoveState.SWING, "18c: Should stay in SWING while pulling toward AnchorRamp")
+	_assert(dist_after < dist_before - 0.3, "18c: Pull-zip must strictly decrease distance to AnchorRamp (before=%.2f, after=%.2f)" % [dist_before, dist_after])
+	_assert(player.normal_energy < energy_before - 1.0, "18c: Pull-zip must consume normal_energy (before=%.2f, after=%.2f)" % [energy_before, player.normal_energy])
 
-	# 18d. 荡跃时按 A/Space 向上猛跃退出 SWING
+	# 18d. 拉扯途中按 A/Space 向上弹射退出 SWING
 	Input.action_press(&"jump_glide")
 	await physics_frame
-	_assert(player.current_state != EevoPlayer.MoveState.SWING, "18d: Pressing jump while swinging must exit SWING")
-	_assert(player.velocity.y > 8.0, "18d: Swing jump must launch player upward (got %.2f)" % player.velocity.y)
+	_assert(player.current_state != EevoPlayer.MoveState.SWING, "18d: Pressing jump while pulling must exit SWING")
+	_assert(player.velocity.y > 8.0, "18d: Pull jump-cancel must launch player upward (got %.2f)" % player.velocity.y)
 	Input.action_release(&"jump_glide")
-	Input.action_release(&"move_right")
 	Input.action_release(&"grapple")
 	await physics_frame
 
-	# 18b2. 验证力竭状态下抓黄铜把手仍可使用（0 耗蓝免费基础能力）
+	# 18b2. 验证 D-35：力竭状态下抓黄铜把手被锁定在 NORMAL
 	player.reset_for_playground(Vector3(10.0, 4.0, 0.0))
 	player.facing = 1.0
 	player.normal_energy = 0.0
@@ -956,7 +953,28 @@ func _run_checks() -> void:
 	await physics_frame
 	Input.action_press(&"grapple")
 	await physics_frame
-	_assert(player.current_state == EevoPlayer.MoveState.SWING, "18b2: Exhausted player must still be able to swing on 0-cost brass anchor")
+	_assert(player.current_state == EevoPlayer.MoveState.NORMAL, "18b2: Exhausted player must stay in NORMAL (D-35 blocks anchor grapple pull)")
+	Input.action_release(&"grapple")
+	await physics_frame
+
+	# 18b3. 持续拉扯飞至 grapple_arrive_distance 内自动脱钩，干脆上抛并刷新二段空中冲刺
+	player.reset_for_playground(Vector3(10.0, 4.0, 0.0))
+	player.facing = 1.0
+	player.normal_energy = 100.0
+	player.overcharge_energy = 0.0
+	player.energy_exhausted = false
+	player._air_dash_available = false
+	await physics_frame
+	Input.action_press(&"grapple")
+	await physics_frame
+	_assert(player.current_state == EevoPlayer.MoveState.SWING, "18b3: Setup pull toward AnchorRamp")
+	for _f in range(30):
+		await physics_frame
+		if player.current_state != EevoPlayer.MoveState.SWING:
+			break
+	_assert(player.current_state != EevoPlayer.MoveState.SWING, "18b3: Reaching grapple_arrive_distance must auto-detach from SWING")
+	_assert(player.velocity.y > 8.0, "18b3: Arrival slingshot must pop player upward (got %.2f)" % player.velocity.y)
+	_assert(player._air_dash_available, "18b3: Arrival slingshot must refresh _air_dash_available")
 	Input.action_release(&"grapple")
 	await physics_frame
 

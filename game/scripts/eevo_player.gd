@@ -54,10 +54,13 @@ const MAX_NORMAL_ENERGY: float = 100.0
 @export var magnet_move_speed: float = 5.4
 @export var magnet_move_drain: float = 16.0
 @export var magnet_detect_distance: float = 0.92
-# D-41：朱砂红围巾抓钩（黄铜把手荡秋千 + 敌人系住/肉盾/甩飞/铁球重撞）
+# D-41 / D-51：朱砂红围巾抓钩（黄铜把手耗蓝直拉飞近 + 敌人系住/肉盾/甩飞/铁球重撞）
 @export var grapple_range: float = 8.8
-@export var swing_pump_accel: float = 19.0
-@export var swing_release_boost: float = 1.18
+@export var grapple_pull_speed: float = 21.0
+@export var grapple_pull_accel: float = 95.0
+@export var grapple_pull_drain: float = 28.0
+@export var grapple_arrive_distance: float = 1.25
+@export var grapple_arrive_pop_up: float = 10.5
 @export var swing_jump_up: float = 13.8
 @export var grab_hold_distance: float = 1.55
 @export var grab_throw_speed: float = 17.5
@@ -129,8 +132,6 @@ var _magnet_ankle_arc_r: MeshInstance3D = null
 var _grapple_was_pressed: bool = false
 var _grapple_lock_until_release: bool = false
 var _swing_anchor: GrappleAnchor = null
-var _swing_rope_len: float = 3.5
-var _swing_target_rope_len: float = 3.5
 var _grabbed_enemy: TestEnemy = null
 var _target_enemy: TestEnemy = null
 var _scarf_tether: MeshInstance3D = null
@@ -347,10 +348,13 @@ func _physics_process(delta: float) -> void:
 	# 每帧扫描最近的黄铜把手与可抓取小怪并刷新锁定准星
 	var best_target: Node3D = _find_best_grapple_target(aim_input)
 
-	# 1.5 红围巾抓钩触发（黄铜把手 0 耗蓝，力竭仍可用；小怪同样免费系住）
+	# 1.5 红围巾抓钩触发（D-51：黄铜把手耗蓝直拉飞近，力竭禁用；小怪仍可免费系住）
 	if just_grapple and not _grapple_lock_until_release and current_state != MoveState.SWING and _grabbed_enemy == null:
 		if best_target is GrappleAnchor:
-			_begin_swing(best_target as GrappleAnchor)
+			if _has_any_energy():
+				_begin_swing(best_target as GrappleAnchor)
+			else:
+				state_feedback.emit("能量耗尽中，需完全静止回满才可抓钩拉扯", Color(0.95, 0.42, 0.36))
 		elif best_target is TestEnemy and current_state != MoveState.IRON_BALL and current_state != MoveState.IRON_JET:
 			_begin_enemy_grab(best_target as TestEnemy)
 
@@ -466,7 +470,7 @@ func _physics_process(delta: float) -> void:
 		else:
 			_process_iron_ball(delta, move_x)
 	elif current_state == MoveState.SWING:
-		_process_swing(delta, move_x, holding_grapple, just_jump)
+		_process_swing(delta, holding_grapple, just_jump)
 	elif _should_process_magnet(holding_magnet):
 		_process_magnet(delta, move_x, aim_input, just_jump)
 	elif holding_tuck and not holding_a and _has_any_energy():
@@ -1041,12 +1045,11 @@ func _begin_swing(anchor: GrappleAnchor) -> void:
 	_apply_collider_mode(false)
 	floor_snap_length = 0.0
 	_swing_anchor = anchor
-	var offset := Vector2(global_position.x - anchor.global_position.x, global_position.y - anchor.global_position.y)
-	var dist: float = maxf(0.5, offset.length())
-	_swing_rope_len = dist
-	_swing_target_rope_len = clampf(dist, 2.2, 6.2)
+	var to_anchor := Vector2(anchor.global_position.x - global_position.x, anchor.global_position.y - global_position.y)
+	if absf(to_anchor.x) > 0.05:
+		facing = 1.0 if to_anchor.x > 0.0 else -1.0
 	current_state = MoveState.SWING
-	state_feedback.emit("红围巾荡秋千！（0 耗蓝 · A/Space 飞跃 · 松手甩飞）", Color(0.95, 0.72, 0.34))
+	state_feedback.emit("红围巾拉扯飞近！（耗蓝 · A/Space 弹射 · 松手脱钩）", Color(0.95, 0.72, 0.34))
 
 
 func _exit_swing() -> void:
@@ -1055,26 +1058,26 @@ func _exit_swing() -> void:
 		current_state = MoveState.NORMAL
 
 
-func _process_swing(delta: float, move_x: float, holding_grapple: bool, just_jump: bool) -> void:
+func _process_swing(delta: float, holding_grapple: bool, just_jump: bool) -> void:
 	if _swing_anchor == null or not is_instance_valid(_swing_anchor):
 		_exit_swing()
 		return
 
-	# 1. 按 A / Space：带切向动能向上猛跃出秋千！
+	# 1. 按 A / Space：干脆向上弹射取消拉扯！
 	if just_jump:
 		velocity.y = maxf(velocity.y, swing_jump_up)
-		velocity.x = clampf(velocity.x * 1.15, -19.5, 19.5)
+		velocity.x *= 1.1
 		_air_dash_available = true
 		_coyote_timer = 0.0
 		_jump_buffer_timer = 0.0
 		_grapple_lock_until_release = true
 		_exit_swing()
-		state_feedback.emit("荡跃弹射！", Color(0.98, 0.80, 0.38))
+		state_feedback.emit("红围巾弹射！", Color(0.98, 0.80, 0.38))
 		return
 
-	# 2. 松开 X / J：顺着当前摆速甩飞！
+	# 2. 松开 X / J：保留顺滑前冲脱钩！
 	if not holding_grapple:
-		velocity *= swing_release_boost
+		velocity *= 0.92
 		var rel_spd: float = velocity.length()
 		if rel_spd > 24.0:
 			velocity = velocity.normalized() * 24.0
@@ -1082,51 +1085,39 @@ func _process_swing(delta: float, move_x: float, holding_grapple: bool, just_jum
 		_exit_swing()
 		return
 
+	# 3. 持续拉扯消耗能量（先扣普通蓝条，不够再扣爆槽；力竭或耗尽时干净脱钩）
+	if not _spend_energy(grapple_pull_drain * delta) or not _has_any_energy():
+		velocity *= 0.65
+		_grapple_lock_until_release = true
+		_exit_swing()
+		if not energy_exhausted:
+			state_feedback.emit("能量不足，红围巾脱钩", Color(0.65, 0.85, 0.90))
+		return
+
 	_apply_collider_mode(false)
 	floor_snap_length = 0.0
 
-	# 3. 远距抓钩时平滑收绳到舒适荡距 [2.2, 6.2]
-	_swing_rope_len = move_toward(_swing_rope_len, _swing_target_rope_len, 16.0 * delta)
-
-	# 4. 钟摆物理：重力 + 左右推摇摆切向加速 + 剥离向外径向速度
-	velocity += gravity_dir * gravity_strength * delta
+	# 4. 直线飞向把手；进入抵达半径触发 MIO 式干脆上抛并刷新二段空中冲刺
 	var anchor_pos := Vector3(_swing_anchor.global_position.x, _swing_anchor.global_position.y, 0.0)
-	var offset := Vector3(global_position.x - anchor_pos.x, global_position.y - anchor_pos.y, 0.0)
-	var dist: float = offset.length()
-	var radial: Vector3 = (offset / dist) if dist > 0.01 else Vector3(0.0, -1.0, 0.0)
-	var tangent := Vector3(-radial.y, radial.x, 0.0).normalized()
+	var to_anchor := Vector3(anchor_pos.x - global_position.x, anchor_pos.y - global_position.y, 0.0)
+	var dist: float = to_anchor.length()
 
-	if absf(move_x) > 0.05:
-		velocity += tangent * (move_x * swing_pump_accel * delta)
-
-	if dist >= _swing_rope_len - 0.04:
-		var radial_vel: float = velocity.dot(radial)
-		if radial_vel > 0.0:
-			velocity -= radial * radial_vel
-	if dist > _swing_rope_len + 0.05:
-		var reel_speed: float = minf(18.0, (dist - _swing_rope_len) * 14.0)
-		velocity -= radial * reel_speed
-
-	var max_swing_spd: float = 22.0
-	if velocity.length() > max_swing_spd:
-		velocity = velocity.normalized() * max_swing_spd
-
-
-func _constrain_swing_radius() -> void:
-	if current_state != MoveState.SWING or _swing_anchor == null or not is_instance_valid(_swing_anchor):
+	if dist <= grapple_arrive_distance:
+		velocity.y = maxf(velocity.y, grapple_arrive_pop_up)
+		velocity.x = clampf(velocity.x, -12.0, 12.0)
+		_air_dash_available = true
+		_coyote_timer = 0.0
+		_jump_buffer_timer = 0.0
+		_grapple_lock_until_release = true
+		_exit_swing()
+		state_feedback.emit("红围巾拉扯到位弹起！", Color(0.98, 0.80, 0.38))
 		return
-	var anchor_pos := Vector3(_swing_anchor.global_position.x, _swing_anchor.global_position.y, 0.0)
-	var offset := Vector3(global_position.x - anchor_pos.x, global_position.y - anchor_pos.y, 0.0)
-	var dist: float = offset.length()
-	if dist <= _swing_rope_len or dist < 0.01:
-		return
-	var radial: Vector3 = offset / dist
-	if get_slide_collision_count() == 0:
-		global_position = anchor_pos + radial * _swing_rope_len
-		global_position.z = 0.0
-	var radial_vel: float = velocity.dot(radial)
-	if radial_vel > 0.0:
-		velocity -= radial * radial_vel
+
+	if absf(to_anchor.x) > 0.05:
+		facing = 1.0 if to_anchor.x > 0.0 else -1.0
+
+	var target_vel: Vector3 = to_anchor.normalized() * grapple_pull_speed
+	velocity = velocity.move_toward(target_vel, grapple_pull_accel * delta)
 
 
 func _begin_enemy_grab(enemy: TestEnemy) -> void:
@@ -1336,8 +1327,6 @@ func _perform_move_and_collide(delta: float, move_x: float) -> void:
 		move_and_slide()
 		global_position.z = 0.0
 		velocity.z = 0.0
-		if current_state == MoveState.SWING:
-			_constrain_swing_radius()
 		if is_ball_or_jet:
 			_handle_wall_collisions(pre_vel, move_x)
 	else:
@@ -1884,7 +1873,7 @@ func get_state_label_text() -> String:
 			else:
 				base_text = "磁力吸附 · 静止（0 耗蓝 · 禁跳）"
 		MoveState.SWING:
-			base_text = "红围巾荡秋千！（0 耗蓝 · A/Space 飞跃 · 松手甩飞）"
+			base_text = "红围巾拉扯飞近！（耗蓝 · A/Space 弹射 · 松手脱钩）"
 		MoveState.RESPAWN:
 			base_text = "无损闪回中..."
 		_:

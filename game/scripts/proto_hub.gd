@@ -7,7 +7,7 @@ const ENTRIES: Array[Dictionary] = [
 	{
 		"key": "F1",
 		"title": "F1 · 基础动作与三态撞墙游乐场（含红围巾抓钩 · D-41）",
-		"desc": "跳/开伞/水母 · LB 弹反与哑钟 · LB+A 黑铁球(按 A 锁态) · RB 全向喷气 · LB+RB 撞物不退 · B/F 磁吸倒走 · X/J 红围巾荡跃与抓怪肉盾/甩飞",
+		"desc": "跳/开伞/水母 · LB 弹反与哑钟 · LB+A 黑铁球(按 A 锁态) · RB 全向喷气 · LB+RB 撞物不退 · B/F 磁吸倒走 · X/J 红围巾拉向把手(耗蓝)与抓怪肉盾/甩飞",
 		"path": "res://scenes/playground.tscn",
 		"accent": Color(0.95, 0.78, 0.34),
 	},

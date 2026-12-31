@@ -1504,7 +1504,7 @@ outline_size = 8
 position = Vector3(12.6, 7.0, 0.0)
 pixel_size = 0.012
 modulate = Color(1.0, 0.84, 0.42, 1)
-text = "黄铜把手｜按住 X/J 甩红围巾荡跃
+text = "黄铜把手｜按住 X/J 甩红围巾拉向把手（耗蓝）
 也可系住小怪当肉盾、甩飞或接 LB+A 重撞"
 font_size = 30
 outline_size = 8
