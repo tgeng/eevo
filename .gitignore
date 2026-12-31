@@ -1,3 +1,6 @@
+# Local parallel git worktrees (AGENTS.md §4)
+.worktrees/
+
 # Godot 4+ generated directories and caches
 .godot/
 .mono/
