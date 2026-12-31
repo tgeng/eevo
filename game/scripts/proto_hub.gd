@@ -7,7 +7,7 @@ const ENTRIES: Array[Dictionary] = [
 	{
 		"key": "F1",
 		"title": "F1 · 基础动作与三态撞墙游乐场（含红围巾抓钩 · D-41）",
-		"desc": "跳/开伞/水母 · LB 弹反与哑钟 · LB+A 黑铁球(按 A 锁态) · RB 全向喷气 · LB+RB 撞物不退 · B/F 磁吸倒走 · X/J 红围巾拉向把手(耗蓝)与抓怪肉盾/甩飞",
+		"desc": "跳/开伞/水母 · LB 一键缩钟黑铁球/弹反/哑钟 · RB 全向喷气 · LB+RB 撞物不退 · B/F 磁吸倒走 · X/J 红围巾拉向把手(耗蓝)与抓怪肉盾/甩飞",
 		"path": "res://scenes/playground.tscn",
 		"accent": Color(0.95, 0.78, 0.34),
 	},
@@ -21,7 +21,7 @@ const ENTRIES: Array[Dictionary] = [
 	{
 		"key": "F3",
 		"title": "F3 · 增压 / 真空大风扇 · 通风管堵口 · 破口漏气防爆门（B）",
-		"desc": "双态大风扇(1/E) · 真空开伞零升力下坠 · 失压通风管 LB+A 铁球堵口憋压弹射(2) · 船破漏气吸风与双面防爆门复压(3/E) · 太空硬边界",
+		"desc": "双态大风扇(1/E) · 真空开伞零升力下坠 · 失压通风管 LB 铁球堵口憋压弹射(2) · 船破漏气吸风与双面防爆门复压(3/E) · 太空硬边界",
 		"path": "res://scenes/proto_vacuum_fan.tscn",
 		"accent": Color(0.96, 0.56, 0.24),
 	},

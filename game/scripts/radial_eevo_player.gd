@@ -70,7 +70,6 @@ var _dash_dir: Vector3 = Vector3.RIGHT
 var _dash_was_pressed: bool = false
 var _tuck_was_pressed: bool = false
 var _chime_was_pressed: bool = false
-var _iron_ball_latched: bool = false
 var _jelly_pulse_timer: float = 0.0
 var _chime_timer: float = 0.0
 var _chime_ring_progress: float = 0.0
@@ -423,16 +422,13 @@ func _physics_process(delta: float) -> void:
 	var just_jump: bool = Input.is_action_just_pressed(&"jump_glide")
 	var holding_jump: bool = Input.is_action_pressed(&"jump_glide")
 	var released_jump: bool = Input.is_action_just_released(&"jump_glide")
-	var holding_a: bool = holding_jump or just_jump
 
 	if absf(move_x) > 0.1 and current_state != MoveState.IRON_BALL and current_state != MoveState.BELL_TUCK:
 		facing = 1.0 if move_x > 0.0 else -1.0
 
 	var can_use_energy: bool = has_energy_available()
-	if not holding_a or not can_use_energy:
-		_iron_ball_latched = false
 
-	# 1. LB 缩钟/弹反/掐停 Y 钟声
+	# 1. LB / L 一键缩钟黑铁球（D-52：合并弹反、哑钟与变重铁球）
 	if just_tuck:
 		var was_chiming: bool = is_chiming
 		stop_chime(true)
@@ -441,16 +437,11 @@ func _physics_process(delta: float) -> void:
 			if _parry_ring != null:
 				_parry_ring.visible = true
 				_parry_ring.scale = Vector3.ONE * 1.15
-			if not is_in_zero_g and not holding_a and not is_on_floor():
-				var v_up_now: float = velocity.dot(local_up)
-				var v_rt_now: float = velocity.dot(local_right)
-				if v_up_now < -1.2:
-					velocity = local_right * v_rt_now + local_up * -1.2
 		elif not was_chiming:
-			state_feedback.emit("力竭中：需完全静止回满 100% 才可缩钟", Color(0.95, 0.42, 0.36))
+			state_feedback.emit("力竭中：需完全静止回满 100% 才可缩钟/变铁球", Color(0.95, 0.42, 0.36))
 
-	# 2. 土狼时间 & 跳跃缓冲
-	var block_jump: bool = (holding_tuck or _iron_ball_latched) and can_use_energy
+	# 2. 土狼时间 & 跳跃缓冲（D-52：按住 LB 禁跳；力竭放行普通跳跃防卡坑）
+	var block_jump: bool = holding_tuck and can_use_energy
 	if not is_in_zero_g and is_on_floor():
 		_coyote_timer = coyote_time
 		_air_dash_available = true
@@ -468,8 +459,8 @@ func _physics_process(delta: float) -> void:
 		elif (_air_dash_available or is_on_floor() or is_in_zero_g):
 			_start_dash(aim_world, local_right)
 
-	# 4. 物理状态机分支
-	var want_iron_ball: bool = (not is_in_zero_g) and can_use_energy and holding_a and (holding_tuck or _iron_ball_latched)
+	# 4. 物理状态机分支（D-52：有重力时按住 LB / L 直接进入黑铁球重态）
+	var want_iron_ball: bool = (not is_in_zero_g) and can_use_energy and holding_tuck
 	if _dash_timer > 0.0:
 		current_state = MoveState.DASH
 		_dash_timer -= delta
@@ -487,15 +478,6 @@ func _physics_process(delta: float) -> void:
 			_exit_iron_ball()
 		else:
 			_process_iron_ball(delta, move_x, local_up, local_right)
-	elif holding_tuck and not holding_a and can_use_energy:
-		if current_state == MoveState.IRON_BALL:
-			_exit_iron_ball()
-		current_state = MoveState.BELL_TUCK
-		_apply_collider_mode(false)
-		if not _spend_energy(tuck_drain * delta) or energy_exhausted:
-			current_state = MoveState.NORMAL
-		else:
-			_process_bell_tuck(delta, local_up, local_right)
 	else:
 		if current_state == MoveState.IRON_BALL:
 			_exit_iron_ball()
@@ -681,15 +663,13 @@ func _process_bell_tuck(delta: float, local_up: Vector3, local_right: Vector3) -
 
 func _enter_iron_ball() -> void:
 	current_state = MoveState.IRON_BALL
-	_iron_ball_latched = true
 	_jelly_pulse_timer = 0.0
 	_jump_buffer_timer = 0.0
 	_apply_collider_mode(true)
-	state_feedback.emit("黑铁球重态！（按住 A 锁态，松 A 复原）", Color(0.84, 0.88, 0.94))
+	state_feedback.emit("黑铁球重态！（LB / L 变重 · 头 0.25s 弹反）", Color(0.84, 0.88, 0.94))
 
 
 func _exit_iron_ball() -> void:
-	_iron_ball_latched = false
 	current_state = MoveState.NORMAL
 	_apply_collider_mode(false)
 	_wobble_time = 0.0
@@ -789,7 +769,6 @@ func _enter_exhausted_state() -> void:
 	energy_exhausted = true
 	_parry_window_timer = 0.0
 	_dash_timer = 0.0
-	_iron_ball_latched = false
 	state_feedback.emit("能量力竭！静止回满 100% 后才可再用技能", Color(0.95, 0.42, 0.36))
 
 
@@ -838,7 +817,6 @@ func reset_player(start_pos: Vector3) -> void:
 	energy_exhausted = false
 	is_regenerating = false
 	_energy_regen_delay = 0.0
-	_iron_ball_latched = false
 	current_state = MoveState.NORMAL
 	_apply_collider_mode(false)
 	stop_chime(false)
@@ -853,9 +831,9 @@ func get_state_label_text() -> String:
 		MoveState.JELLY:
 			label_text = "水母上冲"
 		MoveState.BELL_TUCK:
-			label_text = "缩钟弹反" if _parry_window_timer > 0.0 else "缩钟防身"
+			label_text = "黑铁球 · 弹反窗" if _parry_window_timer > 0.0 else "黑铁球重态"
 		MoveState.IRON_BALL:
-			label_text = "黑铁球重态"
+			label_text = "黑铁球 · 弹反窗" if _parry_window_timer > 0.0 else "黑铁球重态"
 		MoveState.DASH:
 			label_text = "0g 喷气推进" if is_in_zero_g else "屏幕对齐冲刺"
 		MoveState.ZERO_G_DRIFT:

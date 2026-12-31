@@ -3,8 +3,8 @@ extends Node3D
 
 ## 失压通风口（D-31 ④：黑铁球堵口憋压，松手冲天！）
 ## - 失压/漏气时：向上喷出急促气流（非铁球状态会在管口感受到吹拂）。
-## - 铁球堵口（LB + A 站在管口）：气流被憋住，管身震动并从橙红发烫，压力条 0% -> 100% 充能！
-## - 松开 A（退出黑铁球）：积累的高压瞬间把 eevo 发射冲天（最高 velocity.y = 22.0）！
+## - 铁球堵口（LB / L 站在管口）：气流被憋住，管身震动并从橙红发烫，压力条 0% -> 100% 充能！
+## - 松开 LB（退出黑铁球）：积累的高压瞬间把 eevo 发射冲天（最高 velocity.y = 22.0）！
 
 signal pressure_changed(pressure_ratio: float, plugged: bool)
 signal vent_launched(launch_velocity_y: float)
@@ -36,7 +36,7 @@ var _time: float = 0.0
 
 func _ready() -> void:
 	# 必须晚于 EevoPlayer (_physics_process priority = 0) 执行，
-	# 这样玩家松开 A 退出 IRON_BALL 的同一帧即可发射，且不会被 EevoPlayer 的变高跳松键逻辑折半。
+	# 这样玩家松开 LB 退出 IRON_BALL 的同一帧即可发射，且不会被 EevoPlayer 的变高跳松键逻辑折半。
 	process_physics_priority = 10
 	add_to_group(&"air_vents")
 
@@ -96,7 +96,7 @@ func _physics_process(delta: float) -> void:
 		_player_in_zone.velocity.x *= 0.72
 	else:
 		if _was_plugged and player_valid and _player_in_zone.current_state != EevoPlayer.MoveState.IRON_BALL:
-			# 刚退出黑铁球（松开 A 或切换形态）：触发高压喷射冲天！
+			# 刚退出黑铁球（松开 LB 或切换形态）：触发高压喷射冲天！
 			if is_depressurized and pressure >= min_launch_pressure:
 				var launch_v: float = lerpf(min_launch_speed, max_launch_speed, clampf(pressure, 0.0, 1.0))
 				_launch_player(_player_in_zone, launch_v)

@@ -103,7 +103,7 @@ func _run_checks() -> void:
 	await physics_frame
 	_assert(bay1_zone.is_air_present(), "KEY_1 again should restore Bay 1 pressurized air")
 
-	# 3. Bay 2 失压通风口：黑铁球 (LB+A) 堵口憋压 > 0.5，松开 A 后强力发射冲天 (velocity.y > 16.0)
+	# 3. Bay 2 失压通风口：单键黑铁球 (LB / L) 堵口憋压 > 0.5，松开 LB 后强力发射冲天 (velocity.y > 16.0)
 	_assert(air_vent.is_depressurized, "AirVent should start depressurized")
 	player.global_position = Vector3(3.0, 1.0, 0.0)
 	player.velocity = Vector3.ZERO
@@ -112,13 +112,11 @@ func _run_checks() -> void:
 	for _i in range(4):
 		await physics_frame
 	Input.action_press(&"bell_tuck")
-	Input.action_press(&"jump_glide")
 	for _i in range(45):
 		await physics_frame
-	_assert(player.current_state == EevoPlayer.MoveState.IRON_BALL, "LB+A should enter IRON_BALL over AirVent")
+	_assert(player.current_state == EevoPlayer.MoveState.IRON_BALL, "Single LB should enter IRON_BALL over AirVent")
 	_assert(air_vent.is_plugged, "IRON_BALL over AirVent should plug the pipe")
 	_assert(air_vent.pressure > 0.5, "Plugged AirVent pressure should charge > 0.5 (got %.2f)" % air_vent.pressure)
-	Input.action_release(&"jump_glide")
 	Input.action_release(&"bell_tuck")
 	await physics_frame
 	_assert(player.velocity.y > 16.0, "Exiting IRON_BALL on charged AirVent must launch sky-high > 16.0 (got %.2f)" % player.velocity.y)

@@ -1980,7 +1980,7 @@ position = Vector3(2.4, 7.6, 0.0)
 pixel_size = 0.012
 modulate = Color(1.0, 0.84, 0.44, 1)
 text = "花坛护栏战区（D-40 防跌落缓冲）
-LB 弹反震晕 +1 爆槽 ｜ LB+A 铁球重撞"
+LB / L 弹反震晕 +1 爆槽 ｜ 铁球重撞"
 font_size = 30
 outline_size = 8
 
@@ -1998,7 +1998,7 @@ position = Vector3(21.4, 5.8, 0.0)
 pixel_size = 0.012
 modulate = Color(1.0, 0.64, 0.28, 1)
 text = "橙色弹性井道（下有安全地板）
-变铁球 LB+A / LB+RB 连弹上树冠，顺手吃回蓝球！"
+变铁球 LB / L 或 LB+RB 连弹上树冠，顺手吃回蓝球！"
 font_size = 28
 outline_size = 8
 
@@ -2172,7 +2172,7 @@ layout_mode = 2
 layout_mode = 2
 theme_override_colors/font_color = Color(0.86, 0.94, 0.90, 1)
 theme_override_font_sizes/font_size = 13
-text = "移动 A/D/←→ ｜ 跳/开伞/水母 A/Space ｜ 磁吸(按住) B/F ｜ 缩钟/弹反/哑钟 LB/L ｜ 铁球 LB+A ｜ 喷气 RB/Shift ｜ 铁球喷气 LB+RB ｜ 敲钟 Y/K ｜ R 重玩"
+text = "移动 A/D/←→ ｜ 跳/开伞/水母 A/Space ｜ 磁吸(按住) B/F ｜ 缩钟黑铁球/弹反/哑钟 LB/L ｜ 喷气 RB/Shift ｜ 铁球喷气 LB+RB ｜ 敲钟 Y/K ｜ R 重玩"
 
 [node name="VictoryOverlay" type="Control" parent="HUD"]
 visible = false

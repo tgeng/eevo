@@ -765,7 +765,7 @@ func _build_hud() -> void:
 	var h_vbox := VBoxContainer.new()
 	h_vbox.add_theme_constant_override("separation", 4)
 	_help_panel.add_child(h_vbox)
-	h_vbox.add_child(_make_label("移动 A/D(屏幕左右) · 跳/开伞/水母 A/Space · 0g 全向飘 WASD · LB/L 缩钟 · LB+A 黑铁球 · RB/Shift 冲刺/0g助推 · Y/K 敲钟", 14, Color(0.90, 0.94, 0.98)))
+	h_vbox.add_child(_make_label("移动 A/D(屏幕左右) · 跳/开伞/水母 A/Space · 0g 全向飘 WASD · LB/L 缩钟黑铁球/弹反/哑钟 · RB/Shift 冲刺/0g助推 · Y/K 敲钟", 14, Color(0.90, 0.94, 0.98)))
 	h_vbox.add_child(_make_label("测试热键：T 切换完好/断裂质心偏移 ｜ C 切换画面转正速度 ｜ G 传送测试点(外环/中环/核心/残块) ｜ R 回起点 ｜ H 折叠说明", 14, Color(0.98, 0.84, 0.46)))
 
 

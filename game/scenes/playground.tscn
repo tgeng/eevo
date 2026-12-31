@@ -1469,7 +1469,7 @@ position = Vector3(2.8, 3.5, 0.0)
 pixel_size = 0.012
 modulate = Color(1.0, 0.82, 0.44, 1)
 text = "铜锤练习偶
-LB 弹反震晕 +1 爆槽 ｜ LB+A 重撞 +1 爆槽 ｜ 踩头/RB 冲撞"
+LB / L 一键缩钟黑铁球：弹反震晕 +1 爆槽 ｜ 重撞 +1 爆槽 ｜ 踩头/RB 冲撞"
 font_size = 30
 outline_size = 8
 
@@ -1486,7 +1486,7 @@ outline_size = 8
 position = Vector3(20.6, 4.6, 0.0)
 pixel_size = 0.012
 modulate = Color(0.92, 0.94, 0.96, 1)
-text = "斜坡 LB+A 滚铁球（或 LB+RB 喷气）
+text = "斜坡 LB / L 滚铁球（或 LB+RB 喷气）
 乳白脆墙碎穿 → 深炭铁墙「咣」停住"
 font_size = 30
 outline_size = 8
@@ -1505,7 +1505,7 @@ position = Vector3(12.6, 7.0, 0.0)
 pixel_size = 0.012
 modulate = Color(1.0, 0.84, 0.42, 1)
 text = "黄铜把手｜按住 X/J 甩红围巾拉向把手（耗蓝）
-也可系住小怪当肉盾、甩飞或接 LB+A 重撞"
+也可系住小怪当肉盾、甩飞或接 LB 重撞"
 font_size = 30
 outline_size = 8
 
@@ -1656,7 +1656,7 @@ theme_override_constants/separation = 3
 layout_mode = 2
 theme_override_colors/font_color = Color(0.86, 0.91, 0.96, 1)
 theme_override_font_sizes/font_size = 14
-text = "移动 A/D/←→ ｜ 跳/开伞/水母 A/Space ｜ 缩钟/弹反/哑钟 LB/L ｜ 黑铁球 LB+A / L+Space ｜ 冲刺 RB/Shift ｜ 缩钟喷气 LB+RB ｜ 敲钟(免费) Y/K"
+text = "移动 A/D/←→ ｜ 跳/开伞/水母 A/Space ｜ 缩钟黑铁球/弹反/哑钟 LB/L ｜ 冲刺 RB/Shift ｜ 铁球喷气 LB+RB ｜ 敲钟(免费) Y/K"
 
 [node name="Line2" type="Label" parent="HUD/BottomLeft/HintPanel/VBox"]
 layout_mode = 2

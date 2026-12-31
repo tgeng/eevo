@@ -174,7 +174,21 @@ func _run_checks() -> void:
 	await physics_frame
 	_assert(player.global_position.length() <= RadialGravityField.SHIP_OUTER_RADIUS, "Intact outer boundary must keep player inside ship (len=%.2f)" % player.global_position.length())
 
-	# 7. 快速验证 C / G / R 测试热键无报错
+	# 7. 验证 D-52：有重力下按住 LB 直接进黑铁球并开弹反窗，松开 LB 恢复常态
+	player.teleport_to(Vector3(0.0, -20.0, 0.0), true)
+	player.normal_energy = 100.0
+	player.energy_exhausted = false
+	for _i in range(4):
+		await physics_frame
+	Input.action_press(&"bell_tuck")
+	await physics_frame
+	_assert(player.current_state == RadialEevoPlayer.MoveState.IRON_BALL, "D-52: Single LB in radial gravity must enter IRON_BALL directly")
+	_assert(player._parry_window_timer > 0.0, "D-52: Single LB in radial gravity must open parry window")
+	Input.action_release(&"bell_tuck")
+	await physics_frame
+	_assert(player.current_state == RadialEevoPlayer.MoveState.NORMAL, "D-52: Releasing LB must return to NORMAL")
+
+	# 8. 快速验证 C / G / R 测试热键无报错
 	var key_c := InputEventKey.new()
 	key_c.physical_keycode = KEY_C
 	key_c.pressed = true

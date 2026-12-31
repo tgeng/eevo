@@ -1158,7 +1158,7 @@ position = Vector3(3, 4.6, 0)
 pixel_size = 0.012
 modulate = Color(1.0, 0.78, 0.36, 1)
 text = "Bay 2 · 失压通风口（铁球堵口）
-站在口上按住 LB+A 憋压至发烫，松手发射冲天！"
+站在口上按住 LB / L 憋压至发烫，松手发射冲天！"
 font_size = 32
 outline_size = 8
 
@@ -1351,7 +1351,7 @@ theme_override_constants/separation = 3
 layout_mode = 2
 theme_override_colors/font_color = Color(0.86, 0.91, 0.96, 1)
 theme_override_font_sizes/font_size = 14
-text = "移动 A/D/←→ ｜ 跳/开伞/水母 A/Space ｜ 铁球堵口 LB+A / L+Space ｜ 喷气 RB/Shift ｜ 磁吸 B/F ｜ 敲钟 Y/K"
+text = "移动 A/D/←→ ｜ 跳/开伞/水母 A/Space ｜ 铁球堵口 LB / L ｜ 喷气 RB/Shift ｜ 磁吸 B/F ｜ 敲钟 Y/K"
 
 [node name="Line2" type="Label" parent="HUD/BottomLeft/HintPanel/VBox"]
 layout_mode = 2

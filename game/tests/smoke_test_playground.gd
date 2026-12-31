@@ -234,78 +234,69 @@ func _run_checks() -> void:
 	_assert(player.jet_mode_unlocked, "Pressing V again should switch back to continuous jet mode")
 	_assert(jet_label != null and jet_label.text.contains("后期"), "HUD should update back to continuous jet mode")
 
-	# 12. 测试 D-34：黑铁球触发改为 LB + A（缩钟时按 A / Space），彻底替代旧 下+LB
-	# 12a. 确认场景提示牌与 HUD 已同步为 LB+A，不再保留旧 下+LB
+	# 12. 测试 D-52：缩钟（弹反/哑钟）与黑铁球合并到单键 LB / L（bell_tuck），A / Space 100% 纯净跳跃/开伞/水母
+	# 12a. 确认场景提示牌与 HUD 已同步为单键 LB / L，彻底移除旧双键组合提示
+	var legacy_lb_a: String = "LB" + "+A"
+	var legacy_l_space: String = "L" + "+Space"
 	var sign_enemy := root_scene.get_node_or_null("WorldSigns/SignEnemy") as Label3D
 	var sign_walls := root_scene.get_node_or_null("WorldSigns/SignWalls") as Label3D
+	var sign_grapple := root_scene.get_node_or_null("WorldSigns/SignGrapple") as Label3D
 	var hint_line1 := root_scene.get_node_or_null("HUD/BottomLeft/HintPanel/VBox/Line1") as Label
-	_assert(sign_enemy != null and sign_enemy.text.contains("LB+A") and not sign_enemy.text.contains("下+LB"), "SignEnemy should show LB+A")
-	_assert(sign_walls != null and sign_walls.text.contains("LB+A") and not sign_walls.text.contains("下+LB"), "SignWalls should show LB+A")
-	_assert(hint_line1 != null and hint_line1.text.contains("LB+A") and not hint_line1.text.contains("下+LB"), "HUD Hint Line1 should show LB+A")
+	_assert(sign_enemy != null and sign_enemy.text.contains("LB") and not sign_enemy.text.contains(legacy_lb_a) and not sign_enemy.text.contains("下+LB"), "SignEnemy should show unified LB / L")
+	_assert(sign_walls != null and sign_walls.text.contains("LB") and not sign_walls.text.contains(legacy_lb_a) and not sign_walls.text.contains("下+LB"), "SignWalls should show unified LB / L")
+	_assert(sign_grapple != null and sign_grapple.text.contains("LB") and not sign_grapple.text.contains(legacy_lb_a), "SignGrapple should show unified LB")
+	_assert(hint_line1 != null and hint_line1.text.contains("缩钟黑铁球") and not hint_line1.text.contains(legacy_lb_a) and not hint_line1.text.contains(legacy_l_space) and not hint_line1.text.contains("下+LB"), "HUD Hint Line1 should show unified LB / L")
 
-	# 12b. 把玩家放在地面稳定站立，测试只按 LB + 下 绝不变重成黑铁球
+	# 12b. 把玩家放在地面稳定站立，敲钟时按单键 LB 立刻掐停钟声、开 0.25s 弹反窗并直接变黑铁球
 	player.global_position = Vector3(-18.5, 0.7, 0.0)
 	player.velocity = Vector3.ZERO
 	player.normal_energy = 100.0
 	for _f in range(5):
 		await physics_frame
-	_assert(player.is_on_floor(), "Player should settle on floor before D-34 ground tests")
+	_assert(player.is_on_floor(), "Player should settle on floor before D-52 ground tests")
 
+	player.is_chiming = true
+	player._chime_timer = 2.6
 	Input.action_press(&"bell_tuck")
-	Input.action_press(&"move_down")
 	await physics_frame
-	await physics_frame
-	_assert(player.current_state == EevoPlayer.MoveState.BELL_TUCK, "LB + Down without A must stay BELL_TUCK, NOT IRON_BALL")
-	_assert(not player._normal_col.disabled and player._iron_col.disabled, "LB + Down must keep normal collider")
-	Input.action_release(&"move_down")
-
-	# 12c. 缩钟情况下按住 A（LB + A）变黑铁球，且绝不误起跳
-	Input.action_press(&"jump_glide")
-	await physics_frame
-	await physics_frame
-	_assert(player.current_state == EevoPlayer.MoveState.IRON_BALL, "LB + A must enter IRON_BALL")
+	_assert(not player.is_chiming, "LB must mute Y chime immediately")
+	_assert(player._parry_window_timer > 0.0, "LB must open 0.25s golden parry window")
+	_assert(player.current_state == EevoPlayer.MoveState.IRON_BALL, "Single LB press must enter IRON_BALL directly")
 	_assert(player._normal_col.disabled and not player._iron_col.disabled, "IRON_BALL must enable IronBallCollider")
-	_assert(player.velocity.y <= 0.1, "LB + A on ground must NOT trigger normal jump")
 
-	# 松开 A 但仍按住 LB -> 平滑退回缩钟状态
-	Input.action_release(&"jump_glide")
-	await physics_frame
-	_assert(player.current_state == EevoPlayer.MoveState.BELL_TUCK, "Releasing A while holding LB must return to BELL_TUCK")
-	_assert(not player._normal_col.disabled and player._iron_col.disabled, "Returning to BELL_TUCK must restore normal collider")
-
-	# 两个都松 -> 回到常态（且无残留跳跃缓冲误跳）
-	Input.action_release(&"bell_tuck")
-	await physics_frame
-	_assert(player.current_state == EevoPlayer.MoveState.NORMAL, "Releasing both LB and A must return to NORMAL")
-	_assert(player.velocity.y <= 0.1, "Exiting LB+A must NOT leave buffered jump")
-
-	# 12d. 同帧同时按下 LB + A 也不误起跳
-	Input.action_press(&"bell_tuck")
+	# 12c. 按住 LB 时禁走、禁跳（推左右只微晃，按 A 绝不起跳或留缓冲）
+	var iron_start_x: float = player.global_position.x
+	Input.action_press(&"move_right")
 	Input.action_press(&"jump_glide")
-	await physics_frame
-	await physics_frame
-	_assert(player.current_state == EevoPlayer.MoveState.IRON_BALL, "Simultaneous LB + A must enter IRON_BALL")
-	_assert(player.velocity.y <= 0.1, "Simultaneous LB + A on ground must NOT jump")
-	Input.action_release(&"bell_tuck")
+	for _f in range(5):
+		await physics_frame
+	_assert(player.current_state == EevoPlayer.MoveState.IRON_BALL, "Holding LB with Right+A must stay in IRON_BALL")
+	_assert(absf(player.global_position.x - iron_start_x) < 0.08, "Cannot walk while holding LB in IRON_BALL")
+	_assert(player.velocity.y <= 0.1, "Cannot jump while holding LB in IRON_BALL")
+	Input.action_release(&"move_right")
 	Input.action_release(&"jump_glide")
-	await physics_frame
-	await physics_frame
 
-	# 12e. 空中下落时 LB + A 变黑铁球，绝不误开伞（不会限制在 -3.6）或水母上冲（不会往上飞）
+	# 12d. 松开 LB -> 干净退回常态，恢复普通碰撞且绝不留跳跃缓冲误跳
+	Input.action_release(&"bell_tuck")
+	await physics_frame
+	await physics_frame
+	_assert(player.current_state == EevoPlayer.MoveState.NORMAL, "Releasing LB must exit IRON_BALL cleanly to NORMAL")
+	_assert(not player._normal_col.disabled and player._iron_col.disabled, "Exiting IRON_BALL must restore normal collider")
+	_assert(player.velocity.y <= 0.1, "Exiting LB must NOT leave buffered jump")
+
+	# 12e. 空中下落时单按 LB 直接变黑铁球重坠（不开伞、不微停），A 键彻底纯净
 	player.global_position = Vector3(-6.0, 12.0, 0.0)
 	player.velocity = Vector3(0.0, -5.0, 0.0)
 	player.normal_energy = 100.0
 	Input.action_press(&"bell_tuck")
-	Input.action_press(&"jump_glide")
 	for _f in range(3):
 		await physics_frame
-	_assert(player.current_state == EevoPlayer.MoveState.IRON_BALL, "Midair LB + A must enter IRON_BALL, not GLIDE or JELLY")
-	_assert(player.velocity.y < -6.5, "Midair IRON_BALL must fall heavy (not capped by glide_max_fall or boosted by jelly)")
+	_assert(player.current_state == EevoPlayer.MoveState.IRON_BALL, "Midair LB must enter IRON_BALL directly")
+	_assert(player.velocity.y < -6.5, "Midair IRON_BALL must fall heavy (not stalled or capped)")
 	Input.action_release(&"bell_tuck")
-	Input.action_release(&"jump_glide")
 	await physics_frame
 
-	# 12f. 只按 A（不按 LB）正常起跳 / 开伞漂浮 / 水母上冲
+	# 12f. A / Space 100% 纯净：地面起跳 / 下落按住开伞漂浮 / 空中再按水母上冲
 	player.global_position = Vector3(-18.5, 0.7, 0.0)
 	player.velocity = Vector3.ZERO
 	player.normal_energy = 100.0
@@ -425,19 +416,19 @@ func _run_checks() -> void:
 	player.normal_energy = 50.0
 	player._energy_regen_delay = 10.0
 
-	# LB 缩钟/弹反被锁
+	# LB 缩钟黑铁球/弹反被锁（但免费静音敲钟仍放行）
 	Input.action_press(&"bell_tuck")
 	await physics_frame
-	_assert(player._parry_window_timer <= 0.0 and player.current_state != EevoPlayer.MoveState.BELL_TUCK, "Exhausted LB must NOT open parry window or enter BELL_TUCK")
+	_assert(player._parry_window_timer <= 0.0 and player.current_state != EevoPlayer.MoveState.IRON_BALL, "Exhausted LB must NOT open parry window or enter IRON_BALL")
 	Input.action_release(&"bell_tuck")
 	await physics_frame
 
-	# LB + A 不变黑铁球，且按 A 仍能正常起跳防卡坑
+	# LB 与 A 同按时不变黑铁球，且按 A 仍能正常起跳防卡坑
 	Input.action_press(&"bell_tuck")
 	Input.action_press(&"jump_glide")
 	await physics_frame
 	await physics_frame
-	_assert(player.current_state != EevoPlayer.MoveState.IRON_BALL and player.velocity.y > 10.0, "Exhausted LB + A must NOT enter IRON_BALL and must still allow normal jump")
+	_assert(player.current_state != EevoPlayer.MoveState.IRON_BALL and player.velocity.y > 10.0, "Exhausted LB with A must NOT enter IRON_BALL and must still allow normal jump")
 	Input.action_release(&"bell_tuck")
 	Input.action_release(&"jump_glide")
 
@@ -505,7 +496,7 @@ func _run_checks() -> void:
 	_assert(not player.energy_exhausted and is_equal_approx(player.normal_energy, 100.0) and player._has_any_energy(), "Stationary regen reaching 100.0 must clear energy_exhausted")
 	Input.action_press(&"bell_tuck")
 	await physics_frame
-	_assert(player._parry_window_timer > 0.0 and player.current_state == EevoPlayer.MoveState.BELL_TUCK, "Skills must work again once exhaustion clears")
+	_assert(player._parry_window_timer > 0.0 and player.current_state == EevoPlayer.MoveState.IRON_BALL, "Skills must work again once exhaustion clears (LB opens parry + enters IRON_BALL)")
 	Input.action_release(&"bell_tuck")
 	await physics_frame
 
@@ -589,134 +580,120 @@ func _run_checks() -> void:
 	player.energy_exhausted = false
 	player.stats_changed.emit()
 
-	# 15. 测试 D-37：LB+A 变成黑铁球后，只要按住 A，松开 RB 或 LB 不回退到常态/缩钟
-	var d37_toasts: Array[String] = []
-	var d37_on_feedback := func(msg: String, _col: Color) -> void:
-		d37_toasts.append(msg)
-	player.state_feedback.connect(d37_on_feedback)
+	# 15. 测试 D-52：单键 LB 黑铁球与 LB+RB 铁球喷气平滑过渡（松 RB 稳留 IRON_BALL，无闪烁/无重复提示）
+	var d52_toasts: Array[String] = []
+	var d52_on_feedback := func(msg: String, _col: Color) -> void:
+		d52_toasts.append(msg)
+	player.state_feedback.connect(d52_on_feedback)
 
-	# 15a. LB + A 进黑铁球 -> 按住 A 再按 RB 进喷气 -> 松 RB 仍稳居 IRON_BALL，且不重发“黑铁球形态”提示
+	# 15a. 按住 LB 进黑铁球 -> 再按 RB 进持续 IRON_JET -> 松 RB 仍稳居 IRON_BALL，且不重发“黑铁球形态”提示
 	player.reset_for_playground(Vector3(-18.5, 0.7, 0.0))
 	player.jet_mode_unlocked = true
 	for _f in range(5):
 		await physics_frame
 	Input.action_press(&"bell_tuck")
-	Input.action_press(&"jump_glide")
 	await physics_frame
-	_assert(player.current_state == EevoPlayer.MoveState.IRON_BALL and player._iron_ball_latched, "15a: LB+A should enter IRON_BALL and latch")
+	_assert(player.current_state == EevoPlayer.MoveState.IRON_BALL, "15a: Single LB should enter IRON_BALL directly")
 	_assert(player._normal_col.disabled and not player._iron_col.disabled, "15a: IRON_BALL should enable iron collider")
 
 	Input.action_press(&"dash_jet")
 	await physics_frame
-	_assert(player.current_state == EevoPlayer.MoveState.IRON_JET and player._continuous_jet_active, "15a: Pressing RB while in IRON_BALL should enter IRON_JET")
-	d37_toasts.clear()
+	_assert(player.current_state == EevoPlayer.MoveState.IRON_JET and player._continuous_jet_active, "15a: Pressing RB while holding LB should enter IRON_JET")
+	d52_toasts.clear()
 
 	Input.action_release(&"dash_jet")
 	await physics_frame
-	_assert(player.current_state == EevoPlayer.MoveState.IRON_BALL and player._iron_ball_latched, "15a: Releasing RB while holding LB+A must stay directly in IRON_BALL")
+	_assert(not player._continuous_jet_active and player.current_state == EevoPlayer.MoveState.IRON_BALL, "15a: Releasing RB while holding LB must stay smoothly in IRON_BALL")
 	_assert(player._normal_col.disabled and not player._iron_col.disabled, "15a: Releasing RB must keep iron collider enabled")
-	var re_toasted_15a: bool = d37_toasts.any(func(t: String) -> bool: return t.contains("黑铁球形态"))
+	var re_toasted_15a: bool = d52_toasts.any(func(t: String) -> bool: return t.contains("黑铁球形态"))
 	_assert(not re_toasted_15a, "15a: Returning from IRON_JET to IRON_BALL must NOT re-emit enter toast")
 
-	# 15b. 仍按住 A，松开 LB -> 必须继续锁在 IRON_BALL
+	# 15b. 松开 LB -> 干净退回 NORMAL，恢复普通碰撞、绝不误跳
 	Input.action_release(&"bell_tuck")
 	await physics_frame
-	await physics_frame
-	_assert(player.current_state == EevoPlayer.MoveState.IRON_BALL and player._iron_ball_latched, "15b: Releasing LB while keeping A held must stay in IRON_BALL")
-	_assert(player._normal_col.disabled and not player._iron_col.disabled, "15b: Iron collider must remain enabled while latched by A")
+	_assert(player.current_state == EevoPlayer.MoveState.NORMAL, "15b: Releasing LB must exit IRON_BALL to NORMAL")
+	_assert(not player._normal_col.disabled and player._iron_col.disabled, "15b: Exiting IRON_BALL must restore normal collider")
+	_assert(player.velocity.y <= 0.1, "15b: Releasing LB from IRON_BALL must NOT trigger accidental jump")
 
-	# 15c. 仅按住 A（LB 已松）时按 RB -> 进 IRON_JET；松开 RB 仍顺滑留在 IRON_BALL，且不重发提示
-	Input.action_press(&"dash_jet")
-	await physics_frame
-	_assert(player.current_state == EevoPlayer.MoveState.IRON_JET and player._continuous_jet_active, "15c: Pressing RB while latched by A must enter IRON_JET")
-	_assert(player._normal_col.disabled and not player._iron_col.disabled, "15c: IRON_JET from latched iron ball must keep iron collider")
-	d37_toasts.clear()
-
-	Input.action_release(&"dash_jet")
-	await physics_frame
-	_assert(not player._continuous_jet_active and player.current_state == EevoPlayer.MoveState.IRON_BALL and player._iron_ball_latched, "15c: Releasing RB with only A held must stay smoothly in IRON_BALL")
-	_assert(player._normal_col.disabled and not player._iron_col.disabled, "15c: Iron collider must remain enabled after RB release")
-	var re_toasted_15c: bool = d37_toasts.any(func(t: String) -> bool: return t.contains("黑铁球形态"))
-	_assert(not re_toasted_15c, "15c: Returning from IRON_JET to latched IRON_BALL must NOT re-emit enter toast")
-
-	# 15d. 松开 A -> 干净退回 NORMAL，解除锁定、恢复普通碰撞、绝不误跳
-	Input.action_release(&"jump_glide")
-	await physics_frame
-	_assert(player.current_state == EevoPlayer.MoveState.NORMAL and not player._iron_ball_latched, "15d: Releasing A must exit IRON_BALL to NORMAL and clear latch")
-	_assert(not player._normal_col.disabled and player._iron_col.disabled, "15d: Exiting IRON_BALL must restore normal collider")
-	_assert(player.velocity.y <= 0.1, "15d: Releasing A from latched IRON_BALL must NOT trigger accidental jump")
-
-	# 15e. 前期短冲模式（jet_mode_unlocked = false）：锁态按 RB 触发短距 IRON_JET，计时结束顺滑留在 IRON_BALL，松 A 退回 NORMAL
+	# 15c. 前期短冲模式（jet_mode_unlocked = false）：按住 LB 进黑铁球再按 RB 触发短距 IRON_JET，计时结束仍稳留 IRON_BALL 且不重发提示
 	player.reset_for_playground(Vector3(-18.5, 0.7, 0.0))
 	player.jet_mode_unlocked = false
 	for _f in range(5):
 		await physics_frame
 	Input.action_press(&"bell_tuck")
-	Input.action_press(&"jump_glide")
 	await physics_frame
-	Input.action_release(&"bell_tuck")
-	await physics_frame
-	_assert(player.current_state == EevoPlayer.MoveState.IRON_BALL and player._iron_ball_latched, "15e: Early mode should enter and latch IRON_BALL")
+	_assert(player.current_state == EevoPlayer.MoveState.IRON_BALL, "15c: Early mode should enter IRON_BALL via LB")
 
 	Input.action_press(&"dash_jet")
 	await physics_frame
-	_assert(player.current_state == EevoPlayer.MoveState.IRON_JET and player._jet_timer > 0.0, "15e: Pressing RB in early mode while latched must fire IRON_JET")
+	_assert(player.current_state == EevoPlayer.MoveState.IRON_JET and player._jet_timer > 0.0, "15c: Pressing RB in early mode while holding LB must fire IRON_JET")
 	Input.action_release(&"dash_jet")
-	d37_toasts.clear()
+	d52_toasts.clear()
 
 	var timer_frames: int = 0
 	while player._jet_timer > 0.0 and timer_frames < 45:
 		await physics_frame
 		timer_frames += 1
-	# 再多跑 2 帧验证不会重进/闪烁/重发提示
 	await physics_frame
 	await physics_frame
-	_assert(player._jet_timer <= 0.0 and player.current_state == EevoPlayer.MoveState.IRON_BALL and player._iron_ball_latched, "15e: When _jet_timer expires while A held, must stay smoothly in IRON_BALL")
-	_assert(player._normal_col.disabled and not player._iron_col.disabled, "15e: Iron collider must stay enabled after _jet_timer expires")
-	var re_toasted_15e: bool = d37_toasts.any(func(t: String) -> bool: return t.contains("黑铁球形态"))
-	_assert(not re_toasted_15e, "15e: Early _jet_timer expiry to IRON_BALL must NOT re-emit enter toast")
+	_assert(player._jet_timer <= 0.0 and player.current_state == EevoPlayer.MoveState.IRON_BALL, "15c: When _jet_timer expires while LB held, must stay smoothly in IRON_BALL")
+	_assert(player._normal_col.disabled and not player._iron_col.disabled, "15c: Iron collider must stay enabled after _jet_timer expires")
+	var re_toasted_15c: bool = d52_toasts.any(func(t: String) -> bool: return t.contains("黑铁球形态"))
+	_assert(not re_toasted_15c, "15c: Early _jet_timer expiry to IRON_BALL must NOT re-emit enter toast")
 
-	Input.action_release(&"jump_glide")
+	Input.action_release(&"bell_tuck")
 	await physics_frame
-	_assert(player.current_state == EevoPlayer.MoveState.NORMAL and not player._iron_ball_latched, "15e: Releasing A in early mode must exit IRON_BALL to NORMAL")
+	_assert(player.current_state == EevoPlayer.MoveState.NORMAL, "15c: Releasing LB in early mode must exit IRON_BALL to NORMAL")
 	player.jet_mode_unlocked = true
 
-	# 15f. 仅按住 A 锁在 IRON_BALL 期间能量耗尽 -> 立刻清除锁态并退出到 NORMAL
+	# 15d. 按住 LB 处在 IRON_BALL 期间能量耗尽 -> 立刻退出到 NORMAL 并恢复普通碰撞
 	player.reset_for_playground(Vector3(-18.5, 0.7, 0.0))
 	for _f in range(5):
 		await physics_frame
 	Input.action_press(&"bell_tuck")
-	Input.action_press(&"jump_glide")
 	await physics_frame
-	Input.action_release(&"bell_tuck")
-	await physics_frame
-	_assert(player.current_state == EevoPlayer.MoveState.IRON_BALL and player._iron_ball_latched, "15f: Setup latched IRON_BALL")
+	_assert(player.current_state == EevoPlayer.MoveState.IRON_BALL, "15d: Setup IRON_BALL via LB")
 	player.normal_energy = 0.4
 	player.overcharge_energy = 0.0
 	for _f in range(10):
 		await physics_frame
 		if player.energy_exhausted:
 			break
-	_assert(player.energy_exhausted and not player._iron_ball_latched and player.current_state == EevoPlayer.MoveState.NORMAL, "15f: Exhausting energy while latched must clear latch and exit to NORMAL")
-	_assert(not player._normal_col.disabled and player._iron_col.disabled, "15f: Exhaustion exit must restore normal collider")
-	Input.action_release(&"jump_glide")
+	_assert(player.energy_exhausted and player.current_state == EevoPlayer.MoveState.NORMAL, "15d: Exhausting energy while holding LB must exit to NORMAL")
+	_assert(not player._normal_col.disabled and player._iron_col.disabled, "15d: Exhaustion exit must restore normal collider")
+	Input.action_release(&"bell_tuck")
 	await physics_frame
 
-	# 15g. 纯 LB + RB（不按 A）松开后回到 NORMAL，绝不误锁进 IRON_BALL
+	# 15e. 同时按住 LB + RB 喷气，两者都松开后回到 NORMAL，绝不误停在 IRON_BALL
 	player.reset_for_playground(Vector3(-18.5, 0.7, 0.0))
 	for _f in range(5):
 		await physics_frame
 	Input.action_press(&"bell_tuck")
 	Input.action_press(&"dash_jet")
 	await physics_frame
-	_assert(player.current_state == EevoPlayer.MoveState.IRON_JET and not player._iron_ball_latched, "15g: Pure LB+RB without A must enter IRON_JET without latching")
+	_assert(player.current_state == EevoPlayer.MoveState.IRON_JET, "15e: Holding LB+RB must enter IRON_JET")
 	Input.action_release(&"dash_jet")
 	Input.action_release(&"bell_tuck")
 	await physics_frame
-	_assert(player.current_state == EevoPlayer.MoveState.NORMAL and not player._iron_ball_latched, "15g: Releasing pure LB+RB must return to NORMAL, not IRON_BALL")
-	_assert(not player._normal_col.disabled and player._iron_col.disabled, "15g: Returning to NORMAL must restore normal collider")
+	_assert(player.current_state == EevoPlayer.MoveState.NORMAL, "15e: Releasing both LB and RB must return to NORMAL, not IRON_BALL")
+	_assert(not player._normal_col.disabled and player._iron_col.disabled, "15e: Returning to NORMAL must restore normal collider")
 
-	player.state_feedback.disconnect(d37_on_feedback)
+	# 15f. 同时按住 LB + RB 喷气期间松开 LB（仍按住 RB）-> 平滑切回普通全向持续喷气 DASH
+	player.reset_for_playground(Vector3(-18.5, 0.7, 0.0))
+	for _f in range(5):
+		await physics_frame
+	Input.action_press(&"bell_tuck")
+	Input.action_press(&"dash_jet")
+	await physics_frame
+	_assert(player.current_state == EevoPlayer.MoveState.IRON_JET, "15f: Setup LB+RB IRON_JET")
+	Input.action_release(&"bell_tuck")
+	await physics_frame
+	_assert(player._continuous_jet_active and player.current_state == EevoPlayer.MoveState.DASH, "15f: Releasing LB while holding RB must transition to normal DASH jet")
+	_assert(not player._normal_col.disabled and player._iron_col.disabled, "15f: Normal DASH jet must restore normal collider")
+	Input.action_release(&"dash_jet")
+	await physics_frame
+
+	player.state_feedback.disconnect(d52_on_feedback)
 
 	# 16. 测试 D-38：B / F (magnet) 脚踝磁力环吸附、爬墙内角过渡、天花板倒走、静止 0 耗蓝与吸住禁跳
 	var magnet_wall := root_scene.get_node_or_null("Geometry/MagnetWall") as WallSurface
@@ -1005,18 +982,16 @@ func _run_checks() -> void:
 	_assert(player.hp == EevoPlayer.MAX_HP, "18f: Player must take 0 damage when tethered enemy blocks shot")
 	_assert(enemy.hp == enemy_hp_before_shield - 1, "18f: Tethered enemy must absorb 1 HP damage from blocked shot")
 
-	# 18g. 持怪时触发 LB + A -> 黑铁球重砸 2 HP、+1 爆槽并解除系住
+	# 18g. 持怪时单按 LB -> 黑铁球重砸 2 HP、+1 爆槽并解除系住
 	var enemy_hp_before_smash: int = enemy.hp
 	player.overcharge_energy = 0.0
 	Input.action_press(&"bell_tuck")
-	Input.action_press(&"jump_glide")
 	await physics_frame
-	_assert(enemy.hp == maxi(0, enemy_hp_before_smash - 2), "18g: LB+A iron-ball smash while grabbing must deal 2 HP heavy damage")
-	_assert(player.overcharge_energy >= 99.0, "18g: LB+A iron-ball smash must grant +1 overcharge slot")
-	_assert(player._grabbed_enemy == null, "18g: LB+A iron-ball smash must release tethered enemy")
+	_assert(enemy.hp == maxi(0, enemy_hp_before_smash - 2), "18g: LB iron-ball smash while grabbing must deal 2 HP heavy damage")
+	_assert(player.overcharge_energy >= 99.0, "18g: LB iron-ball smash must grant +1 overcharge slot")
+	_assert(player._grabbed_enemy == null, "18g: LB iron-ball smash must release tethered enemy")
 	Engine.time_scale = 1.0
 	Input.action_release(&"bell_tuck")
-	Input.action_release(&"jump_glide")
 	Input.action_release(&"grapple")
 	await physics_frame
 	await physics_frame
