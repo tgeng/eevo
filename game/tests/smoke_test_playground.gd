@@ -139,7 +139,205 @@ func _run_checks() -> void:
 	var star_count_dict: Dictionary = root_scene.get("_collected_stars")
 	_assert(star_count_dict.has("star_left"), "Collected stars must survive spike respawn (D-06)")
 
-	# 9. 恢复 Engine.time_scale 防止 hitstop 异步定时器残留
+	# 9. 测试 D-33 ①：上/斜向全向喷气向量正确（含默认朝向、正上方、斜向、LB+RB 铁球全向）
+	_assert(player.jet_mode_unlocked, "jet_mode_unlocked should default to true for D-33")
+	player.facing = -1.0
+	_assert(player.resolve_dash_direction(Vector2.ZERO).is_equal_approx(Vector3(-1.0, 0.0, 0.0)), "Zero input should fall back to facing")
+	_assert(player.resolve_dash_direction(Vector2(0.0, 1.0)).is_equal_approx(Vector3(0.0, 1.0, 0.0)), "Up input should resolve to (0,1,0)")
+	_assert(player.resolve_dash_direction(Vector2(1.0, 1.0)).is_equal_approx(Vector3(1.0, 1.0, 0.0).normalized()), "Diagonal input should normalize")
+
+	player.global_position = Vector3(0.0, 4.0, 0.0)
+	player.velocity = Vector3.ZERO
+	player.normal_energy = 100.0
+	player.overcharge_energy = 0.0
+	Input.action_press(&"move_up")
+	Input.action_press(&"dash_jet")
+	await physics_frame
+	_assert(player.current_state == EevoPlayer.MoveState.DASH and player._continuous_jet_active, "Holding RB in jet mode should start continuous jet")
+	_assert(absf(player.velocity.x) < 0.1 and player.velocity.y > 18.0, "Upward jet should fly straight up")
+
+	# 边按住 RB 边推右变成右上斜向喷气
+	Input.action_press(&"move_right")
+	await physics_frame
+	var expected_diag: Vector3 = Vector3(1.0, 1.0, 0.0).normalized() * player.dash_speed
+	_assert(player.velocity.distance_to(expected_diag) < 0.25, "Steering while holding RB should update jet vector diagonally")
+
+	# 同时按住 LB 进入铁球全向喷气
+	Input.action_press(&"bell_tuck")
+	await physics_frame
+	_assert(player.current_state == EevoPlayer.MoveState.IRON_JET, "Holding LB + RB should enter IRON_JET")
+	var expected_iron_diag: Vector3 = Vector3(1.0, 1.0, 0.0).normalized() * player.jet_speed
+	_assert(player.velocity.distance_to(expected_iron_diag) < 0.25, "LB+RB should use omni jet_speed vector")
+
+	Input.action_release(&"bell_tuck")
+	Input.action_release(&"move_up")
+	Input.action_release(&"move_right")
+	Input.action_release(&"dash_jet")
+	await physics_frame
+	_assert(not player._continuous_jet_active, "Releasing RB should immediately stop continuous jet")
+
+	# 10. 测试 D-33 ②：按住 RB 持续耗能（先扣普通蓝再扣爆槽），耗光后自动停止
+	# 放在高空 (-6, 14, 0) 避开场景中的 EnergyOrbSky (0.8, 8.8) 与 PowerZone (-11, 1.1)
+	player.global_position = Vector3(-6.0, 14.0, 0.0)
+	player.velocity = Vector3.ZERO
+	player.normal_energy = 8.0
+	player.overcharge_energy = 6.0
+	Input.action_press(&"move_up")
+	Input.action_press(&"dash_jet")
+	var jet_frames: int = 0
+	var saw_overcharge_drain: bool = false
+	while jet_frames < 90:
+		await physics_frame
+		jet_frames += 1
+		if is_zero_approx(player.normal_energy) and player.overcharge_energy > 0.0 and player.overcharge_energy < 6.0:
+			saw_overcharge_drain = true
+		if not player._continuous_jet_active:
+			break
+	_assert(saw_overcharge_drain, "Continuous jet should drain normal_energy first, then overcharge_energy")
+	_assert(not player._continuous_jet_active, "Continuous jet must auto-stop when all energy runs out")
+	_assert(player.normal_energy <= 0.01 and player.overcharge_energy <= 0.01, "All energy should be depleted upon auto-stop")
+	_assert(player._jet_lock_until_release, "Exhausted jet should stay locked until RB is released")
+	Input.action_release(&"move_up")
+	Input.action_release(&"dash_jet")
+	await physics_frame
+
+	# 11. 测试 D-33 ③：V 键在前期短冲与后期持续喷气之间切换正常，HUD 同步更新
+	var jet_label := root_scene.get_node_or_null("HUD/TopLeft/Panel/VBox/JetModeLabel") as Label
+	_assert(jet_label != null and jet_label.text.contains("后期"), "HUD should show late-game continuous jet mode by default")
+	var key_v := InputEventKey.new()
+	key_v.physical_keycode = KEY_V
+	key_v.pressed = true
+	root_scene._unhandled_input(key_v)
+	_assert(not player.jet_mode_unlocked, "Pressing V should switch jet_mode_unlocked to false")
+	_assert(jet_label != null and jet_label.text.contains("前期"), "HUD should update to early short-dash mode after V")
+
+	# 前期模式按住 RB 只触发短距冲刺，不开启持续喷气
+	player.global_position = Vector3(-6.0, 14.0, 0.0)
+	player.velocity = Vector3.ZERO
+	player.normal_energy = 100.0
+	player._dash_cooldown = 0.0
+	player._air_dash_available = true
+	Input.action_press(&"move_right")
+	Input.action_press(&"dash_jet")
+	await physics_frame
+	_assert(not player._continuous_jet_active and player._dash_timer > 0.0 and player.current_state == EevoPlayer.MoveState.DASH, "Early mode should trigger short timed dash, not continuous jet")
+	# 继续按住 RB 超过 dash_duration，确认前期模式不会持续喷气飞行
+	for _f in range(15):
+		await physics_frame
+	_assert(not player._continuous_jet_active and player._dash_timer <= 0.0, "Early mode must not sustain continuous jet while holding RB")
+	Input.action_release(&"move_right")
+	Input.action_release(&"dash_jet")
+	await physics_frame
+
+	# 再按一次 V 切回后期全向持续喷气模式
+	root_scene._unhandled_input(key_v)
+	_assert(player.jet_mode_unlocked, "Pressing V again should switch back to continuous jet mode")
+	_assert(jet_label != null and jet_label.text.contains("后期"), "HUD should update back to continuous jet mode")
+
+	# 12. 测试 D-34：黑铁球触发改为 LB + A（缩钟时按 A / Space），彻底替代旧 下+LB
+	# 12a. 确认场景提示牌与 HUD 已同步为 LB+A，不再保留旧 下+LB
+	var sign_enemy := root_scene.get_node_or_null("WorldSigns/SignEnemy") as Label3D
+	var sign_walls := root_scene.get_node_or_null("WorldSigns/SignWalls") as Label3D
+	var hint_line1 := root_scene.get_node_or_null("HUD/BottomLeft/HintPanel/VBox/Line1") as Label
+	_assert(sign_enemy != null and sign_enemy.text.contains("LB+A") and not sign_enemy.text.contains("下+LB"), "SignEnemy should show LB+A")
+	_assert(sign_walls != null and sign_walls.text.contains("LB+A") and not sign_walls.text.contains("下+LB"), "SignWalls should show LB+A")
+	_assert(hint_line1 != null and hint_line1.text.contains("LB+A") and not hint_line1.text.contains("下+LB"), "HUD Hint Line1 should show LB+A")
+
+	# 12b. 把玩家放在地面稳定站立，测试只按 LB + 下 绝不变重成黑铁球
+	player.global_position = Vector3(-18.5, 0.7, 0.0)
+	player.velocity = Vector3.ZERO
+	player.normal_energy = 100.0
+	for _f in range(5):
+		await physics_frame
+	_assert(player.is_on_floor(), "Player should settle on floor before D-34 ground tests")
+
+	Input.action_press(&"bell_tuck")
+	Input.action_press(&"move_down")
+	await physics_frame
+	await physics_frame
+	_assert(player.current_state == EevoPlayer.MoveState.BELL_TUCK, "LB + Down without A must stay BELL_TUCK, NOT IRON_BALL")
+	_assert(not player._normal_col.disabled and player._iron_col.disabled, "LB + Down must keep normal collider")
+	Input.action_release(&"move_down")
+
+	# 12c. 缩钟情况下按住 A（LB + A）变黑铁球，且绝不误起跳
+	Input.action_press(&"jump_glide")
+	await physics_frame
+	await physics_frame
+	_assert(player.current_state == EevoPlayer.MoveState.IRON_BALL, "LB + A must enter IRON_BALL")
+	_assert(player._normal_col.disabled and not player._iron_col.disabled, "IRON_BALL must enable IronBallCollider")
+	_assert(player.velocity.y <= 0.1, "LB + A on ground must NOT trigger normal jump")
+
+	# 松开 A 但仍按住 LB -> 平滑退回缩钟状态
+	Input.action_release(&"jump_glide")
+	await physics_frame
+	_assert(player.current_state == EevoPlayer.MoveState.BELL_TUCK, "Releasing A while holding LB must return to BELL_TUCK")
+	_assert(not player._normal_col.disabled and player._iron_col.disabled, "Returning to BELL_TUCK must restore normal collider")
+
+	# 两个都松 -> 回到常态（且无残留跳跃缓冲误跳）
+	Input.action_release(&"bell_tuck")
+	await physics_frame
+	_assert(player.current_state == EevoPlayer.MoveState.NORMAL, "Releasing both LB and A must return to NORMAL")
+	_assert(player.velocity.y <= 0.1, "Exiting LB+A must NOT leave buffered jump")
+
+	# 12d. 同帧同时按下 LB + A 也不误起跳
+	Input.action_press(&"bell_tuck")
+	Input.action_press(&"jump_glide")
+	await physics_frame
+	await physics_frame
+	_assert(player.current_state == EevoPlayer.MoveState.IRON_BALL, "Simultaneous LB + A must enter IRON_BALL")
+	_assert(player.velocity.y <= 0.1, "Simultaneous LB + A on ground must NOT jump")
+	Input.action_release(&"bell_tuck")
+	Input.action_release(&"jump_glide")
+	await physics_frame
+	await physics_frame
+
+	# 12e. 空中下落时 LB + A 变黑铁球，绝不误开伞（不会限制在 -3.6）或水母上冲（不会往上飞）
+	player.global_position = Vector3(-6.0, 12.0, 0.0)
+	player.velocity = Vector3(0.0, -5.0, 0.0)
+	player.normal_energy = 100.0
+	Input.action_press(&"bell_tuck")
+	Input.action_press(&"jump_glide")
+	for _f in range(3):
+		await physics_frame
+	_assert(player.current_state == EevoPlayer.MoveState.IRON_BALL, "Midair LB + A must enter IRON_BALL, not GLIDE or JELLY")
+	_assert(player.velocity.y < -6.5, "Midair IRON_BALL must fall heavy (not capped by glide_max_fall or boosted by jelly)")
+	Input.action_release(&"bell_tuck")
+	Input.action_release(&"jump_glide")
+	await physics_frame
+
+	# 12f. 只按 A（不按 LB）正常起跳 / 开伞漂浮 / 水母上冲
+	player.global_position = Vector3(-18.5, 0.7, 0.0)
+	player.velocity = Vector3.ZERO
+	player.normal_energy = 100.0
+	for _f in range(5):
+		await physics_frame
+	Input.action_press(&"jump_glide")
+	await physics_frame
+	await physics_frame
+	_assert(player.velocity.y > 10.0, "Pressing only A on floor must trigger normal jump")
+
+	# 起跳后继续按住 A 进入下落，正常触发开伞漂浮 (GLIDE)
+	# 先在空中跑 1 帧让 CharacterBody3D 更新 is_on_floor() == false，再检查开伞态
+	player.global_position = Vector3(-6.0, 12.0, 0.0)
+	player.velocity = Vector3(0.0, -5.0, 0.0)
+	await physics_frame
+	player.velocity = Vector3(0.0, -5.0, 0.0)
+	await physics_frame
+	_assert(player.current_state == EevoPlayer.MoveState.GLIDE, "Holding only A while falling must trigger GLIDE")
+	Input.action_release(&"jump_glide")
+	await physics_frame
+	await physics_frame
+
+	# 空中再次单按 A（不按 LB），正常触发水母上冲 (JELLY)
+	player.velocity = Vector3(0.0, -5.0, 0.0)
+	Input.action_press(&"jump_glide")
+	await physics_frame
+	await physics_frame
+	_assert(player.current_state == EevoPlayer.MoveState.JELLY and player.velocity.y > 8.0, "Pressing only A in midair must trigger JELLY boost")
+	Input.action_release(&"jump_glide")
+	await physics_frame
+
+	# 13. 恢复 Engine.time_scale 防止 hitstop 异步定时器残留
 	Engine.time_scale = 1.0
 	await create_timer(0.15, true, false, true).timeout
 	root_scene.queue_free()

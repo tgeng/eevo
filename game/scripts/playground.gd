@@ -15,9 +15,14 @@ extends Node3D
 @onready var overcharge_row: HBoxContainer = $HUD/TopLeft/Panel/VBox/OverchargeRow/Slots
 @onready var overcharge_text: Label = $HUD/TopLeft/Panel/VBox/OverchargeRow/OverchargeText
 @onready var star_label: Label = $HUD/TopLeft/Panel/VBox/MetaRow/StarLabel
+@onready var top_left_vbox: VBoxContainer = $HUD/TopLeft/Panel/VBox
 @onready var state_label: Label = $HUD/TopLeft/Panel/VBox/StateLabel
 @onready var toast_label: Label = $HUD/TopLeft/Panel/VBox/ToastLabel
+@onready var hint_line1: Label = $HUD/BottomLeft/HintPanel/VBox/Line1
+@onready var hint_line2: Label = $HUD/BottomLeft/HintPanel/VBox/Line2
 @onready var flash_overlay: ColorRect = $HUD/FlashOverlay
+
+var _jet_mode_label: Label = null
 
 var _start_spawn: Vector3 = Vector3(-18.5, 1.0, 0.0)
 var _collected_stars: Dictionary = {}
@@ -34,6 +39,7 @@ var _energy_border_power: StyleBoxFlat
 
 
 func _ready() -> void:
+	_setup_jet_mode_hud()
 	_apply_cjk_system_font()
 	_start_spawn = player.global_position
 	player.audio_chime = audio_chime
@@ -96,7 +102,7 @@ func _ready() -> void:
 			star.collected.connect(_on_star_collected)
 
 	_refresh_hud()
-	_show_toast("欢迎！左右逛逛测试各项能力（Y 敲钟 / LB 掐停 / 下+LB 铁球）", Color(0.55, 0.88, 0.90))
+	_show_toast("欢迎！左右逛逛测试各项能力（Y 敲钟 / LB 掐停 / LB+A 铁球）", Color(0.55, 0.88, 0.90))
 
 
 func _process(delta: float) -> void:
@@ -126,6 +132,9 @@ func _unhandled_input(event: InputEvent) -> void:
 				_reset_playground()
 			elif ke.physical_keycode == KEY_TAB:
 				player.cycle_overcharge_max()
+				get_viewport().set_input_as_handled()
+			elif ke.physical_keycode == KEY_V:
+				player.toggle_jet_mode()
 				get_viewport().set_input_as_handled()
 
 
@@ -199,7 +208,29 @@ func _refresh_hud() -> void:
 
 	overcharge_text.text = "%.1f / %d" % [filled_float, player.overcharge_max]
 	star_label.text = "金星 %d / %d" % [_collected_stars.size(), _total_stars]
+	if _jet_mode_label != null:
+		if player.jet_mode_unlocked:
+			_jet_mode_label.text = "冲刺模式：[后期 · 全向持续喷气]（V 切前期短冲）"
+			_jet_mode_label.add_theme_color_override("font_color", Color(0.46, 0.94, 0.96))
+		else:
+			_jet_mode_label.text = "冲刺模式：[前期 · 短距冲刺]（V 切后期持续喷气）"
+			_jet_mode_label.add_theme_color_override("font_color", Color(0.84, 0.88, 0.94))
 	state_label.text = "状态：" + player.get_state_label_text()
+
+
+## 初始化 D-33 喷气模式标签与底部热键提示（不改动场景文件，直接动态注入）
+func _setup_jet_mode_hud() -> void:
+	if top_left_vbox != null and _jet_mode_label == null:
+		_jet_mode_label = Label.new()
+		_jet_mode_label.name = "JetModeLabel"
+		_jet_mode_label.add_theme_font_size_override("font_size", 14)
+		top_left_vbox.add_child(_jet_mode_label)
+		var state_idx: int = state_label.get_index() if state_label != null else top_left_vbox.get_child_count() - 1
+		top_left_vbox.move_child(_jet_mode_label, state_idx)
+	if hint_line1 != null:
+		hint_line1.text = "移动 WASD/方向键/摇杆 ｜ 跳/开伞/水母 A/Space ｜ 缩钟/弹反/哑钟 LB/L ｜ 黑铁球 LB+A / L+Space ｜ 全向冲刺/持续喷气 RB/Shift ｜ 缩钟喷气 LB+RB ｜ 敲钟(免费) Y/K"
+	if hint_line2 != null:
+		hint_line2.text = "测试热键：V 切短冲/持续喷气 ｜ Tab 切换爆槽上限(1~5) ｜ R 重置位置、脆墙、小怪与移动台 ｜ Esc 连按两次退出"
 
 
 func _show_toast(message: String, color: Color) -> void:

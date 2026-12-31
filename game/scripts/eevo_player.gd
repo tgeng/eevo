@@ -2,11 +2,11 @@ class_name EevoPlayer
 extends CharacterBody3D
 
 ## eevo 核心角色控制器（锁 XY 平面 z=0 · 自定义重力 · 极简纯几何可变形态）
-## 已完整对齐 D-06 / D-17 / D-18 / D-30 / D-31：
+## 已完整对齐 D-06 / D-17 / D-18 / D-30 / D-31 / D-34：
 ## - A / Space：起跳（变高跳 + 0.12s 土狼/缓冲）、下落按住开伞漂浮、空中再按水母上冲（0.12~0.35s 节奏窗口 +20% 升力 & 耗能减半！）
 ## - LB / L：缩钟防身 + 头 0.25s 精准弹反（不变重！空中微停，挡住攻击 +1 爆槽并震晕敌人 2.0s！）+ 立刻掐停 Y 敲钟声！
-## - 下 + LB：变重成无四肢黑铁球（禁走跳、平地推左右滑稽微晃、斜坡加速滚动、保留水平动能、撞墙三态！）
-## - RB / Shift：短距水平冲刺（短暂无敌 + 残影）；LB + RB 同时按 = 缩钟/铁球喷气冲撞！
+## - LB + A（缩钟时按 A / Space）：变重成无四肢黑铁球（解放方向键！禁走跳、平地推左右滑稽微晃、斜坡加速滚动、保留水平动能、撞墙三态！）
+## - RB / Shift：前期短距水平冲刺；后期（默认开启，V 键可切对比）全向冲刺 + 按住持续喷气；LB + RB = 缩钟/铁球全向喷气重撞！
 ## - Y / K：免费敲钟（0 耗蓝），发出扩散金色声波环与程序化合成小铜钟音！
 
 signal stats_changed
@@ -46,6 +46,9 @@ const MAX_NORMAL_ENERGY: float = 100.0
 @export var jet_speed: float = 24.0
 @export var jet_duration: float = 0.25
 @export var jet_cost: float = 22.0
+@export var jet_mode_unlocked: bool = true # D-33：默认开启后期全向持续喷气，按 V 切回前期短冲
+@export var jet_continuous_drain: float = 34.0
+@export var iron_jet_continuous_drain: float = 42.0
 
 enum MoveState { NORMAL, GLIDE, JELLY, BELL_TUCK, IRON_BALL, DASH, IRON_JET, RESPAWN }
 
@@ -71,6 +74,11 @@ var _dash_timer: float = 0.0
 var _dash_cooldown: float = 0.0
 var _air_dash_available: bool = true
 var _jet_timer: float = 0.0
+var _continuous_jet_active: bool = false
+var _continuous_jet_is_iron: bool = false
+var _jet_lock_until_release: bool = false
+var _dash_was_pressed: bool = false
+var _jet_dir: Vector3 = Vector3(1.0, 0.0, 0.0)
 var _invuln_timer: float = 0.0
 var _respawn_timer: float = 0.0
 var _chime_timer: float = 0.0
@@ -180,53 +188,87 @@ func _physics_process(delta: float) -> void:
 	_handle_chime_input()
 
 	var move_x: float = Input.get_axis(&"move_left", &"move_right")
+	var aim_input: Vector2 = get_dash_aim_vector()
 	var holding_down: bool = Input.is_action_pressed(&"move_down")
 	var holding_tuck: bool = Input.is_action_pressed(&"bell_tuck")
 	var just_tuck: bool = Input.is_action_just_pressed(&"bell_tuck")
-	var just_dash: bool = Input.is_action_just_pressed(&"dash_jet")
 	var holding_dash: bool = Input.is_action_pressed(&"dash_jet")
+	var just_dash: bool = Input.is_action_just_pressed(&"dash_jet") or (holding_dash and not _dash_was_pressed)
+	_dash_was_pressed = holding_dash
 	var just_jump: bool = Input.is_action_just_pressed(&"jump_glide")
 	var holding_jump: bool = Input.is_action_pressed(&"jump_glide")
 	var released_jump: bool = Input.is_action_just_released(&"jump_glide")
 
+	if not holding_dash:
+		_jet_lock_until_release = false
+
 	if absf(move_x) > 0.1 and current_state != MoveState.IRON_BALL and current_state != MoveState.BELL_TUCK:
 		facing = 1.0 if move_x > 0.0 else -1.0
 
-	# 记录土狼时间 & 跳跃缓冲
+	# 记录土狼时间 & 跳跃缓冲（按住 LB 缩钟时按 A 变黑铁球，绝不触发起跳缓冲）
 	if is_on_floor():
 		_coyote_timer = coyote_time
 		_air_dash_available = true
-	if just_jump:
+	if just_jump and not holding_tuck:
 		_jump_buffer_timer = jump_buffer_time
+	elif holding_tuck:
+		_jump_buffer_timer = 0.0
+
+	var want_iron_ball: bool = holding_tuck and (holding_jump or just_jump)
 
 	# 1. 按下 LB（缩钟/弹反/哑钟）：立刻掐断钟声 + 开启 0.25s 弹反窗！
 	if just_tuck:
 		stop_chime(true)
 		_parry_window_timer = 0.25
 		_flash_parry_ring()
-		if not holding_down and not is_on_floor():
+		if not (holding_jump or just_jump) and not is_on_floor():
 			# 纯 LB 空中微停：防止点弹反直接砸坑！
 			velocity.y = maxf(velocity.y, -1.2)
 		_check_melee_parry_enemy()
 
-	# 2. 检查 LB + RB 同时按（或按住 LB 点 RB / 按住 RB 点 LB）→ 缩钟/铁球喷气冲撞！
+	# 2. 冲刺 / 喷气触发（D-33：后期全向持续喷气 vs 前期短距冲刺）
 	var combo_jet: bool = (
 		(holding_tuck and just_dash)
 		or (holding_dash and just_tuck)
 	)
-	if combo_jet and _dash_cooldown <= 0.0 and _has_any_energy():
-		_start_iron_jet(move_x, holding_down)
-	elif just_dash and _dash_cooldown <= 0.0 and (_air_dash_available or is_on_floor()) and _has_any_energy() and not holding_tuck:
-		_start_dash(move_x)
+	if jet_mode_unlocked:
+		if not holding_dash:
+			if _continuous_jet_active:
+				_stop_continuous_jet(false, holding_tuck, holding_jump or just_jump)
+		elif not _jet_lock_until_release and not _continuous_jet_active and _has_any_energy():
+			_start_continuous_jet(aim_input, holding_tuck)
+	else:
+		if combo_jet and _dash_cooldown <= 0.0 and _has_any_energy():
+			_start_iron_jet(move_x, holding_down)
+		elif just_dash and _dash_cooldown <= 0.0 and (_air_dash_available or is_on_floor()) and _has_any_energy() and not holding_tuck:
+			_start_dash(move_x)
 
 	# 3. 执行当前状态机与物理运动
-	if _jet_timer > 0.0:
+	if _continuous_jet_active and jet_mode_unlocked:
+		var is_iron_jet: bool = holding_tuck
+		_continuous_jet_is_iron = is_iron_jet
+		var drain_rate: float = iron_jet_continuous_drain if is_iron_jet else jet_continuous_drain
+		var spent_ok: bool = _spend_energy(drain_rate * delta)
+		var has_energy_left: bool = in_power_zone or (normal_energy + overcharge_energy) > 0.001
+		if not spent_ok or not has_energy_left:
+			_stop_continuous_jet(true, holding_tuck, holding_jump or just_jump)
+		else:
+			if aim_input.length_squared() > 0.0225:
+				_jet_dir = Vector3(aim_input.x, aim_input.y, 0.0).normalized()
+				if absf(_jet_dir.x) > 0.15:
+					facing = 1.0 if _jet_dir.x > 0.0 else -1.0
+			_apply_collider_mode(is_iron_jet)
+			current_state = MoveState.IRON_JET if is_iron_jet else MoveState.DASH
+			var active_speed: float = jet_speed if is_iron_jet else dash_speed
+			velocity = _jet_dir * active_speed
+			floor_snap_length = 0.0
+	elif _jet_timer > 0.0:
 		current_state = MoveState.IRON_JET
 		_jet_timer -= delta
 		floor_snap_length = 0.0
 		if _jet_timer <= 0.0:
 			velocity.x *= 0.65
-			if not (holding_tuck and holding_down):
+			if not want_iron_ball:
 				_apply_collider_mode(false)
 	elif _dash_timer > 0.0:
 		current_state = MoveState.DASH
@@ -234,8 +276,8 @@ func _physics_process(delta: float) -> void:
 		floor_snap_length = 0.0
 		if _dash_timer <= 0.0:
 			velocity.x *= 0.55
-	elif holding_tuck and holding_down and (_has_any_energy() or current_state == MoveState.IRON_BALL and in_power_zone):
-		# 只有同时按住 下 + LB 才变重成无四肢黑铁球！
+	elif want_iron_ball and (_has_any_energy() or current_state == MoveState.IRON_BALL and in_power_zone):
+		# 只有同时按住 LB + A（缩钟情况下按 A / Space）才变重成无四肢黑铁球！
 		if current_state != MoveState.IRON_BALL:
 			_enter_iron_ball()
 		if not _spend_energy(iron_drain * delta):
@@ -243,8 +285,8 @@ func _physics_process(delta: float) -> void:
 			state_feedback.emit("能量耗尽，铁球弹回常态", Color(0.65, 0.85, 0.90))
 		else:
 			_process_iron_ball(delta, move_x)
-	elif holding_tuck and not holding_down and _has_any_energy():
-		# 纯按 LB：缩钟防身/弹反/哑钟，不变重、极低耗能！
+	elif holding_tuck and not (holding_jump or just_jump) and _has_any_energy():
+		# 纯按 LB（含 LB+下）：缩钟防身/弹反/哑钟，不变重、极低耗能！
 		if current_state == MoveState.IRON_BALL:
 			_exit_iron_ball()
 		current_state = MoveState.BELL_TUCK
@@ -255,7 +297,7 @@ func _physics_process(delta: float) -> void:
 	else:
 		if current_state == MoveState.IRON_BALL:
 			_exit_iron_ball()
-		_process_normal_air_ground(delta, move_x, just_jump, holding_jump, released_jump)
+		_process_normal_air_ground(delta, move_x, just_jump and not holding_tuck, holding_jump and not holding_tuck, released_jump)
 
 	# 4. 移动与碰撞（高速铁球/喷气启用多子步防穿墙 + 撞前速度判定三态墙！）
 	_perform_move_and_collide(delta, move_x)
@@ -310,7 +352,7 @@ func _handle_energy_regen(delta: float) -> void:
 		normal_energy = MAX_NORMAL_ENERGY
 		return
 	# 平时缓慢自动回普通蓝，永远不爆槽！
-	if _energy_regen_delay <= 0.0 and current_state != MoveState.GLIDE and current_state != MoveState.IRON_BALL and current_state != MoveState.BELL_TUCK:
+	if _energy_regen_delay <= 0.0 and not _continuous_jet_active and current_state != MoveState.GLIDE and current_state != MoveState.IRON_BALL and current_state != MoveState.BELL_TUCK and current_state != MoveState.DASH and current_state != MoveState.IRON_JET:
 		normal_energy = minf(MAX_NORMAL_ENERGY, normal_energy + 18.0 * delta)
 
 
@@ -419,11 +461,13 @@ func _process_bell_tuck(delta: float) -> void:
 
 
 func _enter_iron_ball() -> void:
-	# 保留进入前的全部水平动能！
+	# 保留进入前的全部水平动能，并清空跳跃缓冲与水母/滑翔残留！
 	current_state = MoveState.IRON_BALL
 	_was_gliding = false
+	_jelly_pulse_timer = 0.0
+	_jump_buffer_timer = 0.0
 	_apply_collider_mode(true)
-	state_feedback.emit("黑铁球形态（仅 下+LB 变重！）", Color(0.84, 0.86, 0.92))
+	state_feedback.emit("黑铁球形态（LB+A / L+Space 变重！）", Color(0.84, 0.86, 0.92))
 
 
 func _exit_iron_ball() -> void:
@@ -466,11 +510,60 @@ func _process_iron_ball(delta: float, move_x: float) -> void:
 			velocity = velocity.normalized() * 34.0
 
 
+## 读取完整二维方向输入（支持左摇杆 360° 与键盘 8 向）
+func get_dash_aim_vector() -> Vector2:
+	return Input.get_vector(&"move_left", &"move_right", &"move_down", &"move_up")
+
+
+## 将二维方向输入解析为单位三维冲刺向量（未推方向时沿当前水平朝向 facing 冲出）
+func resolve_dash_direction(aim_input: Vector2) -> Vector3:
+	if aim_input.length_squared() > 0.0225:
+		return Vector3(aim_input.x, aim_input.y, 0.0).normalized()
+	return Vector3(facing, 0.0, 0.0)
+
+
+func _is_iron_jet_active() -> bool:
+	return _jet_timer > 0.0 or (_continuous_jet_active and _continuous_jet_is_iron)
+
+
+func _start_continuous_jet(aim_input: Vector2, is_iron: bool) -> void:
+	_jet_dir = resolve_dash_direction(aim_input)
+	if absf(_jet_dir.x) > 0.15:
+		facing = 1.0 if _jet_dir.x > 0.0 else -1.0
+	_continuous_jet_active = true
+	_continuous_jet_is_iron = is_iron
+	_afterimage_timer = 0.0
+	if _dash_cooldown <= 0.0:
+		_dash_cooldown = 0.42
+		_invuln_timer = maxf(_invuln_timer, 0.18)
+	_apply_collider_mode(is_iron)
+	current_state = MoveState.IRON_JET if is_iron else MoveState.DASH
+	if is_iron:
+		camera_shake_requested.emit(0.18, 0.14)
+		state_feedback.emit("铁球全向持续喷气！(LB+RB)", Color(1.0, 0.72, 0.24))
+	else:
+		state_feedback.emit("全向持续喷气！（按住 RB 任意方向）", Color(0.50, 0.88, 0.92))
+
+
+func _stop_continuous_jet(exhausted: bool, holding_tuck: bool, holding_jump: bool) -> void:
+	_continuous_jet_active = false
+	_continuous_jet_is_iron = false
+	velocity *= 0.55
+	if not (holding_tuck and holding_jump):
+		_apply_collider_mode(false)
+	if current_state == MoveState.DASH or current_state == MoveState.IRON_JET:
+		current_state = MoveState.NORMAL
+	if exhausted:
+		_jet_lock_until_release = true
+		state_feedback.emit("能量耗尽，喷气停止", Color(0.65, 0.85, 0.90))
+
+
 func _start_dash(move_x: float) -> void:
 	if not _spend_energy(dash_cost):
 		return
 	var dir_x: float = signf(move_x) if absf(move_x) > 0.1 else facing
 	facing = dir_x
+	_jet_dir = Vector3(dir_x, 0.0, 0.0)
 	_dash_timer = dash_duration
 	_dash_cooldown = 0.42
 	_invuln_timer = maxf(_invuln_timer, dash_duration + 0.06)
@@ -491,6 +584,7 @@ func _start_iron_jet(move_x: float, holding_down: bool) -> void:
 	_dash_cooldown = 0.50
 	_invuln_timer = maxf(_invuln_timer, jet_duration + 0.08)
 	var dir := Vector3(dir_x, -0.18 if (holding_down and not is_on_floor()) else 0.0, 0.0).normalized()
+	_jet_dir = dir
 	velocity = dir * jet_speed
 	_apply_collider_mode(true)
 	current_state = MoveState.IRON_JET
@@ -501,7 +595,7 @@ func _start_iron_jet(move_x: float, holding_down: bool) -> void:
 
 ## 执行带多子步防穿墙的移动，并在碰撞前后用「碰撞前一帧速度」判定三态撞墙！
 func _perform_move_and_collide(delta: float, move_x: float) -> void:
-	if _bounce_unsnap_timer > 0.0 or _dash_timer > 0.0 or _jet_timer > 0.0 or velocity.y > 0.5:
+	if _bounce_unsnap_timer > 0.0 or _dash_timer > 0.0 or _jet_timer > 0.0 or _continuous_jet_active or velocity.y > 0.5:
 		floor_snap_length = 0.0
 	elif current_state == MoveState.IRON_BALL and is_on_floor():
 		floor_snap_length = 0.42
@@ -566,7 +660,7 @@ func _resolve_single_collision(collider_obj: Object, raw_normal: Vector3, contac
 	# 直接高速撞到练习偶：2 HP + 震飞 + +1 爆槽！
 	if collider_obj is TestEnemy:
 		var enemy := collider_obj as TestEnemy
-		if not enemy.is_defeated and (pre_vel.length() >= 6.8 or _jet_timer > 0.0):
+		if not enemy.is_defeated and (pre_vel.length() >= 6.8 or _is_iron_jet_active()):
 			if enemy.take_damage(2, pre_vel, true, false):
 				_on_heavy_enemy_impact(enemy)
 		return false
@@ -579,7 +673,7 @@ func _resolve_single_collision(collider_obj: Object, raw_normal: Vector3, contac
 
 	# 1. 乳白脆墙：高速撞碎穿过去 + 回普通蓝 + 短顿帧！
 	if wall.surface_kind == WallSurface.SurfaceKind.BRITTLE and not wall.is_broken:
-		if impact_normal_speed >= 8.2 or total_speed >= 10.0 or _jet_timer > 0.0:
+		if impact_normal_speed >= 8.2 or total_speed >= 10.0 or _is_iron_jet_active():
 			wall.shatter(pre_vel)
 			velocity = pre_vel * 0.80
 			_refill_normal_energy(28.0)
@@ -602,6 +696,9 @@ func _resolve_single_collision(collider_obj: Object, raw_normal: Vector3, contac
 		if impact_normal_speed >= 3.2:
 			wall.trigger_iron_impact(contact_pos, n)
 			_jet_timer = 0.0
+			_continuous_jet_active = false
+			_continuous_jet_is_iron = false
+			_jet_lock_until_release = true
 			velocity = pre_vel.slide(n) * 0.15 + n * minf(1.8, impact_normal_speed * 0.10)
 			if audio_chime != null:
 				audio_chime.play_iron_clang()
@@ -633,6 +730,9 @@ func _resolve_single_collision(collider_obj: Object, raw_normal: Vector3, contac
 			_bounce_unsnap_timer = 0.16
 			_air_dash_available = true
 			_jet_timer = 0.0
+			_continuous_jet_active = false
+			_continuous_jet_is_iron = false
+			_jet_lock_until_release = true
 			_last_bounce_wall = wall
 			_bounce_same_wall_cd = 0.08
 			wall.trigger_bounce(contact_pos, n)
@@ -666,13 +766,13 @@ func _check_enemy_overlap() -> void:
 				velocity.y = 12.2
 				_air_dash_available = true
 				hitstop_requested.emit(0.035)
-				state_feedback.emit("跳踩命中！（试试 LB 弹反或 下+LB 撞）", Color(0.95, 0.85, 0.42))
+				state_feedback.emit("跳踩命中！（试试 LB 弹反或 LB+A 铁球撞）", Color(0.95, 0.85, 0.42))
 				if audio_chime != null:
 					audio_chime.play_bounce_boing()
 			continue
 
 		# 2. 黑铁球 / 喷气冲撞（+1 爆槽！）
-		if (current_state == MoveState.IRON_BALL or current_state == MoveState.IRON_JET) and (velocity.length() >= 6.0 or _jet_timer > 0.0):
+		if (current_state == MoveState.IRON_BALL or current_state == MoveState.IRON_JET) and (velocity.length() >= 6.0 or _is_iron_jet_active()):
 			if enemy.take_damage(2, Vector3(signf(velocity.x if absf(velocity.x) > 0.1 else -diff.x), 0.3, 0.0), true, false):
 				_on_heavy_enemy_impact(enemy)
 			continue
@@ -787,6 +887,9 @@ func _start_respawn(msg: String) -> void:
 	velocity = Vector3.ZERO
 	_jet_timer = 0.0
 	_dash_timer = 0.0
+	_continuous_jet_active = false
+	_continuous_jet_is_iron = false
+	_jet_lock_until_release = false
 	respawn_flash_requested.emit()
 	state_feedback.emit(msg, Color(1.0, 0.88, 0.62))
 
@@ -843,6 +946,19 @@ func cycle_overcharge_max() -> void:
 	stats_changed.emit()
 
 
+## 切换 D-33 测试模式：前期短距冲刺 <-> 后期全向持续喷气
+func toggle_jet_mode() -> void:
+	jet_mode_unlocked = not jet_mode_unlocked
+	if not jet_mode_unlocked and _continuous_jet_active:
+		_stop_continuous_jet(false, Input.is_action_pressed(&"bell_tuck"), Input.is_action_pressed(&"jump_glide"))
+	_jet_lock_until_release = false
+	if jet_mode_unlocked:
+		state_feedback.emit("模式切换：后期全向持续喷气（按住 RB 任意方向一直冲！）", Color(0.46, 0.94, 0.96))
+	else:
+		state_feedback.emit("模式切换：前期短距冲刺（点按 RB 短冲）", Color(0.82, 0.88, 0.94))
+	stats_changed.emit()
+
+
 func reset_for_playground(start_pos: Vector3) -> void:
 	respawn_position = start_pos
 	global_position = start_pos
@@ -853,6 +969,10 @@ func reset_for_playground(start_pos: Vector3) -> void:
 	current_state = MoveState.NORMAL
 	_jet_timer = 0.0
 	_dash_timer = 0.0
+	_continuous_jet_active = false
+	_continuous_jet_is_iron = false
+	_jet_lock_until_release = false
+	_jet_dir = Vector3(facing, 0.0, 0.0)
 	_parry_window_timer = 0.0
 	_invuln_timer = 0.0
 	_air_dash_available = true
@@ -909,8 +1029,12 @@ func get_state_label_text() -> String:
 		MoveState.IRON_BALL:
 			return "黑铁球（重态滚动 · 三态撞墙）"
 		MoveState.DASH:
+			if jet_mode_unlocked and _continuous_jet_active:
+				return "全向持续喷气！（按住 RB 任意方向）"
 			return "短距冲刺！"
 		MoveState.IRON_JET:
+			if jet_mode_unlocked and _continuous_jet_active:
+				return "铁球全向持续喷气！（LB+RB）"
 			return "缩钟/铁球喷气冲撞！（LB+RB）"
 		MoveState.RESPAWN:
 			return "无损闪回中..."
@@ -1021,12 +1145,17 @@ func _update_visuals(delta: float) -> void:
 			_scarf_wing_l.rotation.z = lerpf(_scarf_wing_l.rotation.z, 0.22 + flutter if spread > 0.5 else -facing * 0.15 + flutter, minf(1.0, delta * 12.0))
 			_scarf_wing_r.rotation.z = lerpf(_scarf_wing_r.rotation.z, -0.22 - flutter if spread > 0.5 else -facing * 0.24 - flutter, minf(1.0, delta * 12.0))
 
-	# 喷气尾焰
+	# 喷气尾焰（铁球喷气或后期持续喷气均显示，并沿 360° 反方向喷出）
 	if _jet_cone != null:
-		_jet_cone.visible = current_state == MoveState.IRON_JET
-		if _jet_cone.visible:
-			_jet_cone.position = Vector3(-facing * 0.78, 0.0, 0.0)
-			_jet_cone.rotation.z = -facing * PI * 0.5
+		var show_jet_cone: bool = current_state == MoveState.IRON_JET or (_continuous_jet_active and current_state == MoveState.DASH)
+		_jet_cone.visible = show_jet_cone
+		if show_jet_cone:
+			var cone_dir: Vector3 = _jet_dir if _jet_dir.length_squared() > 0.01 else Vector3(facing, 0.0, 0.0)
+			if not _continuous_jet_active and _jet_timer <= 0.0:
+				cone_dir = Vector3(facing, 0.0, 0.0)
+			cone_dir = cone_dir.normalized()
+			_jet_cone.position = -cone_dir * 0.78
+			_jet_cone.rotation.z = atan2(-cone_dir.x, cone_dir.y)
 
 	# 敲钟扩散金色声波环（按下 LB 立刻收拢隐藏）
 	if _chime_ring != null and _chime_ring_2 != null:
