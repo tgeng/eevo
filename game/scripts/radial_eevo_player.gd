@@ -93,6 +93,7 @@ var _scarf_wing_l: MeshInstance3D
 var _scarf_wing_r: MeshInstance3D
 var _iron_ball_root: Node3D
 var _iron_wobble_pivot: Node3D
+var _iron_bell_cap: Node3D
 var _parry_ring: MeshInstance3D
 var _jelly_ring: MeshInstance3D
 var _chime_ring: MeshInstance3D
@@ -331,6 +332,52 @@ func _build_eevo_visuals() -> void:
 	seam.rotation.x = deg_to_rad(90.0)
 	seam.material_override = mat_brass
 	_iron_wobble_pivot.add_child(seam)
+
+	# D-53：独立挂在 IronBallRoot 下不随球打滚的瓷白铃铛（含红围巾束带与发光金缮能量环）
+	_iron_bell_cap = Node3D.new()
+	_iron_bell_cap.name = "IronBellCap"
+	_iron_bell_cap.position = Vector3(0.0, 0.36, 0.0)
+	_iron_ball_root.add_child(_iron_bell_cap)
+
+	var cap_bell := MeshInstance3D.new()
+	var cap_mesh := CylinderMesh.new()
+	cap_mesh.top_radius = 0.20
+	cap_mesh.bottom_radius = 0.44
+	cap_mesh.height = 0.46
+	cap_bell.mesh = cap_mesh
+	cap_bell.scale = Vector3(0.98, 0.72, 0.98)
+	cap_bell.position = Vector3(0.0, 0.14, 0.0)
+	cap_bell.material_override = mat_porcelain
+	_iron_bell_cap.add_child(cap_bell)
+
+	var cap_loop := MeshInstance3D.new()
+	var cap_loop_mesh := TorusMesh.new()
+	cap_loop_mesh.inner_radius = 0.07
+	cap_loop_mesh.outer_radius = 0.11
+	cap_loop.mesh = cap_loop_mesh
+	cap_loop.position = Vector3(0.0, 0.40, 0.0)
+	cap_loop.material_override = mat_brass
+	_iron_bell_cap.add_child(cap_loop)
+
+	var cap_band := MeshInstance3D.new()
+	var cap_band_mesh := TorusMesh.new()
+	cap_band_mesh.inner_radius = 0.35
+	cap_band_mesh.outer_radius = 0.41
+	cap_band.mesh = cap_band_mesh
+	cap_band.rotation.x = deg_to_rad(90.0)
+	cap_band.position = Vector3(0.0, -0.02, 0.0)
+	cap_band.material_override = mat_scarf
+	_iron_bell_cap.add_child(cap_band)
+
+	var cap_ring := MeshInstance3D.new()
+	var cap_ring_mesh := TorusMesh.new()
+	cap_ring_mesh.inner_radius = 0.30
+	cap_ring_mesh.outer_radius = 0.34
+	cap_ring.mesh = cap_ring_mesh
+	cap_ring.rotation.x = deg_to_rad(90.0)
+	cap_ring.position = Vector3(0.0, 0.06, 0.0)
+	cap_ring.material_override = _waist_ring_mat
+	_iron_bell_cap.add_child(cap_ring)
 
 	# 6. 特效环（弹反金环 / 水母青环 / 敲钟扩散声波 / 喷气尾焰）
 	var vfx_root := Node3D.new()
@@ -911,7 +958,14 @@ func _update_visuals(delta: float) -> void:
 
 	# 黑铁球滑稽微晃
 	if _iron_wobble_pivot != null:
-		_iron_wobble_pivot.rotation.z = sin(_wobble_time) * 0.16 if _wobble_time > 0.0 else 0.0
+		if _wobble_time > 0.0:
+			_iron_wobble_pivot.rotation.z = sin(_wobble_time) * 0.16
+		elif is_ball:
+			var roll_spd: float = velocity.dot(_visual_root.global_transform.basis.x) if _visual_root != null else velocity.x
+			_iron_wobble_pivot.rotation.z -= roll_spd * 1.55 * delta
+	if _iron_bell_cap != null:
+		var cap_tilt: float = sin(_wobble_time) * 0.12 if _wobble_time > 0.0 else 0.0
+		_iron_bell_cap.rotation.z = lerp_angle(_iron_bell_cap.rotation.z, cap_tilt, minf(1.0, delta * 16.0))
 
 	# 双腿迈步摆动
 	if _left_leg != null and _right_leg != null:

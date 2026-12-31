@@ -152,6 +152,7 @@ var _scarf_wing_l: MeshInstance3D
 var _scarf_wing_r: MeshInstance3D
 var _iron_ball_root: Node3D
 var _iron_wobble_pivot: Node3D
+var _iron_bell_cap: Node3D
 var _parry_ring: MeshInstance3D
 var _jelly_ring: MeshInstance3D
 var _chime_ring: MeshInstance3D
@@ -169,6 +170,7 @@ func _ready() -> void:
 	respawn_position = global_position
 	_bind_nodes()
 	_setup_magnet_ankle_arcs()
+	_setup_iron_bell_cap()
 	_setup_scarf_tether()
 	_apply_collider_mode(false)
 	_update_visuals(0.016)
@@ -213,6 +215,78 @@ func _bind_nodes() -> void:
 		_chime_ring_2.visible = false
 	if _jet_cone != null:
 		_jet_cone.visible = false
+
+
+## D-53：把瓷白铃铛（含红围巾束带与发光金缮能量环）独立挂在 IronBallRoot 下不随黑球滚动，始终稳稳顶在球正上方！
+func _setup_iron_bell_cap() -> void:
+	if _iron_ball_root == null:
+		return
+	# 隐藏旧版绑在 WobblePivot 下会跟着打滚埋地底的 PorcelainCap / TightRedBand
+	if _iron_wobble_pivot != null:
+		for child_name in ["PorcelainCap", "TightRedBand"]:
+			var old_part := _iron_wobble_pivot.get_node_or_null(child_name) as Node3D
+			if old_part != null:
+				old_part.visible = false
+	_iron_bell_cap = Node3D.new()
+	_iron_bell_cap.name = "IronBellCap"
+	_iron_bell_cap.position = Vector3(0.0, 0.36, 0.0)
+	_iron_ball_root.add_child(_iron_bell_cap)
+
+	var bell := MeshInstance3D.new()
+	if _bell_head != null and _bell_head.mesh != null:
+		bell.mesh = _bell_head.mesh
+		var bell_mat := _bell_head.get_surface_override_material(0)
+		if bell_mat != null:
+			bell.material_override = bell_mat
+	else:
+		var cyl := CylinderMesh.new()
+		cyl.top_radius = 0.22
+		cyl.bottom_radius = 0.44
+		cyl.height = 0.46
+		bell.mesh = cyl
+	bell.scale = Vector3(0.98, 0.72, 0.98)
+	bell.position = Vector3(0.0, 0.14, 0.0)
+	_iron_bell_cap.add_child(bell)
+
+	# 顶部小铜提环
+	var loop := MeshInstance3D.new()
+	var loop_mesh := TorusMesh.new()
+	loop_mesh.inner_radius = 0.07
+	loop_mesh.outer_radius = 0.11
+	loop.mesh = loop_mesh
+	var brass_mat := StandardMaterial3D.new()
+	brass_mat.albedo_color = Color(0.88, 0.72, 0.34)
+	brass_mat.metallic = 0.78
+	brass_mat.roughness = 0.28
+	loop.material_override = brass_mat
+	loop.position = Vector3(0.0, 0.40, 0.0)
+	_iron_bell_cap.add_child(loop)
+
+	# 钟沿朱红束带
+	var band := MeshInstance3D.new()
+	var band_mesh := TorusMesh.new()
+	band_mesh.inner_radius = 0.35
+	band_mesh.outer_radius = 0.41
+	band.mesh = band_mesh
+	band.rotation.x = deg_to_rad(90.0)
+	var red_mat := StandardMaterial3D.new()
+	red_mat.albedo_color = Color(0.79, 0.27, 0.19)
+	red_mat.roughness = 0.68
+	band.material_override = red_mat
+	band.position = Vector3(0.0, -0.02, 0.0)
+	_iron_bell_cap.add_child(band)
+
+	# 复用发光金缮能量环（身体即 UI：变球滚动时依然看得见蓝量/力竭/爆槽！）
+	var ring := MeshInstance3D.new()
+	var ring_mesh := TorusMesh.new()
+	ring_mesh.inner_radius = 0.30
+	ring_mesh.outer_radius = 0.34
+	ring.mesh = ring_mesh
+	ring.rotation.x = deg_to_rad(90.0)
+	ring.position = Vector3(0.0, 0.06, 0.0)
+	if _waist_ring_mat != null:
+		ring.material_override = _waist_ring_mat
+	_iron_bell_cap.add_child(ring)
 
 
 ## 在左右脚踝底端挂上极简青蓝发光圆环（平时隐藏，进入 MAGNET 时亮起，零 .tscn 改动）
@@ -1878,6 +1952,31 @@ func _update_visuals(delta: float) -> void:
 	if _magnet_ankle_arc_r != null:
 		_magnet_ankle_arc_r.visible = current_state == MoveState.MAGNET
 
+	# 身体金缮细腰环直接显示能量高低（常态与黑铁球顶钟共用同一材质！）
+	if _waist_ring_mat != null:
+		var ratio: float = clampf(normal_energy / maxf(1.0, max_normal_energy), 0.0, 1.0)
+		if energy_exhausted:
+			var pulse: float = 0.55 + 0.35 * sin(_anim_time * 6.0)
+			_waist_ring_mat.emission = Color(0.88, 0.30, 0.22)
+			_waist_ring_mat.emission_energy_multiplier = pulse
+		elif current_state == MoveState.MAGNET:
+			var mag_glow: float = 1.4 + 0.35 * sin(_anim_time * 6.0)
+			_waist_ring_mat.emission = Color(0.24, 0.90, 0.88)
+			_waist_ring_mat.emission_energy_multiplier = mag_glow
+		elif is_regenerating:
+			var glow: float = 1.25 + 0.35 * sin(_anim_time * 4.5)
+			_waist_ring_mat.emission = Color(0.36, 0.90, 0.92)
+			_waist_ring_mat.emission_energy_multiplier = glow
+		elif overcharge_energy > 1.0:
+			_waist_ring_mat.emission = Color(1.0, 0.86, 0.24)
+			_waist_ring_mat.emission_energy_multiplier = 2.6
+		elif in_power_zone:
+			_waist_ring_mat.emission = Color(1.0, 0.80, 0.30)
+			_waist_ring_mat.emission_energy_multiplier = 2.0
+		else:
+			_waist_ring_mat.emission = Color(0.32, 0.82, 0.86)
+			_waist_ring_mat.emission_energy_multiplier = 0.2 + ratio * 1.3
+
 	if is_ball:
 		if _normal_rig != null:
 			_normal_rig.rotation.z = lerp_angle(_normal_rig.rotation.z, 0.0, minf(1.0, delta * 14.0))
@@ -1887,6 +1986,10 @@ func _update_visuals(delta: float) -> void:
 				_iron_wobble_pivot.rotation.z = sin(_wobble_time) * 0.24
 			else:
 				_iron_wobble_pivot.rotation.z -= (velocity.x * 1.65) * delta
+		if _iron_bell_cap != null:
+			# D-53：铃铛永远朝上顶在黑球上面，只在平地推左右时轻轻跟着歪一下保持俏皮感
+			var target_cap_tilt: float = sin(_wobble_time) * 0.14 if _wobble_time > 0.0 else clampf(-velocity.x * 0.012, -0.14, 0.14)
+			_iron_bell_cap.rotation.z = lerp_angle(_iron_bell_cap.rotation.z, target_cap_tilt, minf(1.0, delta * 16.0))
 	else:
 		# 磁吸时整个立绘骨架对齐贴面法线（墙面横贴、天花板倒挂）；松手后平滑回正
 		if _normal_rig != null:
@@ -1908,31 +2011,6 @@ func _update_visuals(delta: float) -> void:
 				target_y = 0.06
 			_bell_head.scale = _bell_head.scale.lerp(target_scale, minf(1.0, delta * 15.0))
 			_bell_head.position.y = lerpf(_bell_head.position.y, target_y, minf(1.0, delta * 15.0))
-
-		# 身体金缮细腰环直接显示能量高低（「身体即 UI」）
-		if _waist_ring_mat != null:
-			var ratio: float = clampf(normal_energy / maxf(1.0, max_normal_energy), 0.0, 1.0)
-			if energy_exhausted:
-				var pulse: float = 0.55 + 0.35 * sin(_anim_time * 6.0)
-				_waist_ring_mat.emission = Color(0.88, 0.30, 0.22)
-				_waist_ring_mat.emission_energy_multiplier = pulse
-			elif current_state == MoveState.MAGNET:
-				var mag_glow: float = 1.4 + 0.35 * sin(_anim_time * 6.0)
-				_waist_ring_mat.emission = Color(0.24, 0.90, 0.88)
-				_waist_ring_mat.emission_energy_multiplier = mag_glow
-			elif is_regenerating:
-				var glow: float = 1.25 + 0.35 * sin(_anim_time * 4.5)
-				_waist_ring_mat.emission = Color(0.36, 0.90, 0.92)
-				_waist_ring_mat.emission_energy_multiplier = glow
-			elif overcharge_energy > 1.0:
-				_waist_ring_mat.emission = Color(1.0, 0.86, 0.24)
-				_waist_ring_mat.emission_energy_multiplier = 2.6
-			elif in_power_zone:
-				_waist_ring_mat.emission = Color(1.0, 0.80, 0.30)
-				_waist_ring_mat.emission_energy_multiplier = 2.0
-			else:
-				_waist_ring_mat.emission = Color(0.32, 0.82, 0.86)
-				_waist_ring_mat.emission_energy_multiplier = 0.2 + ratio * 1.3
 
 		# 摆锤单眸随重力与横向加速摆动
 		if _pendulum_pivot != null:
