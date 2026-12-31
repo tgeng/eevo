@@ -1,17 +1,19 @@
 class_name WallSurface
 extends StaticBody3D
 
-## 三态墙面与普通地台基类（全部纯几何体占位，一眼区分功能）
+## 三态墙面与导磁/普通地台基类（全部纯几何体占位，一眼区分功能）
 ## SOLID = 普通地台/边框
 ## BRITTLE = 乳白半透锯齿裂纹脆墙（高速铁球/喷气碎穿，回普通蓝）
-## IRON = 深炭黑金属墙（撞上「咣！」停住迸火星）
+## IRON = 深炭黑金属墙（撞上「咣！」停住迸火星，同时可磁吸）
 ## ORANGE_BOUNCE = 亮柿子橙弹性墙（仅铁球 100% 无损弹性反弹，普通形态不弹！）
+## MAGNETIC = 导磁合金墙/天花板（可按住 B/F 磁吸攀爬与倒走）
 
 signal shattered(wall: WallSurface)
 
-enum SurfaceKind { SOLID, BRITTLE, IRON, ORANGE_BOUNCE }
+enum SurfaceKind { SOLID, BRITTLE, IRON, ORANGE_BOUNCE, MAGNETIC }
 
 @export var surface_kind: SurfaceKind = SurfaceKind.SOLID
+@export var is_magnetic: bool = false
 @export var bounce_speed_min: float = 15.8
 @export var bounce_speed_max: float = 27.0
 @export var block_size: Vector3 = Vector3(1.0, 1.0, 2.0)
@@ -36,6 +38,12 @@ func _ready() -> void:
 		add_to_group(&"iron_walls")
 	elif surface_kind == SurfaceKind.ORANGE_BOUNCE:
 		add_to_group(&"orange_bounce_walls")
+
+	# 铁墙与专门的导磁合金面都允许脚踝磁力环吸附
+	if surface_kind == SurfaceKind.IRON or surface_kind == SurfaceKind.MAGNETIC:
+		is_magnetic = true
+	if is_magnetic:
+		add_to_group(&"magnetic_surfaces")
 
 
 ## 脆墙高速撞碎：隐藏主体、禁用碰撞并喷出乳白碎片

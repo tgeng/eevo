@@ -718,7 +718,94 @@ func _run_checks() -> void:
 
 	player.state_feedback.disconnect(d37_on_feedback)
 
-	# 16. 恢复 Engine.time_scale 防止 hitstop 异步定时器残留
+	# 16. 测试 D-38：B / F (magnet) 脚踝磁力环吸附、爬墙内角过渡、天花板倒走、静止 0 耗蓝与吸住禁跳
+	var magnet_wall := root_scene.get_node_or_null("Geometry/MagnetWall") as WallSurface
+	var magnet_ceil := root_scene.get_node_or_null("Geometry/MagnetCeiling") as WallSurface
+
+	# 16a. IronWall / MagnetWall / MagnetCeiling 均具备 is_magnetic 且在 magnetic_surfaces 组内
+	_assert(iron.is_magnetic and iron.is_in_group(&"magnetic_surfaces"), "16a: IronWall must be magnetic and in magnetic_surfaces group")
+	_assert(magnet_wall != null and magnet_wall.surface_kind == WallSurface.SurfaceKind.MAGNETIC and magnet_wall.is_magnetic and magnet_wall.is_in_group(&"magnetic_surfaces"), "16a: MagnetWall must be MAGNETIC and in magnetic_surfaces group")
+	_assert(magnet_ceil != null and magnet_ceil.surface_kind == WallSurface.SurfaceKind.MAGNETIC and magnet_ceil.is_magnetic and magnet_ceil.is_in_group(&"magnetic_surfaces"), "16a: MagnetCeiling must be MAGNETIC and in magnetic_surfaces group")
+
+	# 16b. 贴近 MagnetWall 右侧面 (x ~ -6.2, y = 3.5) 按住 magnet -> 进入 MAGNET 且法线朝右 (+X)
+	player.reset_for_playground(Vector3(-6.2, 3.5, 0.0))
+	player.normal_energy = 100.0
+	player.overcharge_energy = 0.0
+	Input.action_press(&"magnet")
+	await physics_frame
+	_assert(player.current_state == EevoPlayer.MoveState.MAGNET and player._magnet_normal.x > 0.8, "16b: Holding magnet next to MagnetWall right face should enter MAGNET with +X normal")
+	_assert(player._magnet_ankle_arc_l != null and player._magnet_ankle_arc_l.visible and player._magnet_ankle_arc_r != null and player._magnet_ankle_arc_r.visible, "16b: Ankle magnet rings should become visible in MAGNET")
+
+	# 16c. 磁吸完全静止 10 帧 -> normal_energy 纹丝不动 (0 耗蓝) 且位置无漂移
+	var mag_idle_energy: float = player.normal_energy
+	var mag_idle_pos: Vector3 = player.global_position
+	for _f in range(10):
+		await physics_frame
+	_assert(is_equal_approx(player.normal_energy, mag_idle_energy), "16c: Idle while magnetized must cost 0 normal_energy")
+	_assert(player.global_position.distance_to(mag_idle_pos) < 0.001, "16c: Idle while magnetized must have zero drift")
+	_assert(not player._magnet_is_moving, "16c: _magnet_is_moving must be false while idle")
+
+	# 16d. 磁吸状态下按跳跃键 A -> 绝对禁跳，留在 MAGNET 且不向上跳起
+	Input.action_press(&"jump_glide")
+	await physics_frame
+	await physics_frame
+	_assert(player.current_state == EevoPlayer.MoveState.MAGNET and player.velocity.y <= 0.1, "16d: Pressing jump while magnetized must NEVER jump")
+	Input.action_release(&"jump_glide")
+	await physics_frame
+
+	# 16e. 吸在墙面时按上方向键 -> 向上攀爬、消耗普通能量并内角平滑过渡到 MagnetCeiling 下表面（倒挂！）
+	var energy_before_climb: float = player.normal_energy
+	Input.action_press(&"move_up")
+	var reached_ceiling: bool = false
+	for _f in range(45):
+		await physics_frame
+		if player.current_state == EevoPlayer.MoveState.MAGNET and player._magnet_normal.y < -0.8:
+			reached_ceiling = true
+			break
+	Input.action_release(&"move_up")
+	_assert(reached_ceiling, "16e: Climbing up MagnetWall must smoothly wrap onto MagnetCeiling underside (_magnet_normal.y < -0.8)")
+	_assert(player.normal_energy < energy_before_climb, "16e: Climbing while magnetized must drain normal_energy")
+
+	# 16f. 倒挂在 MagnetCeiling 下表面时按右方向键 -> 倒走向右移动并消耗普通能量
+	var ceil_x0: float = player.global_position.x
+	var energy_before_ceil_walk: float = player.normal_energy
+	Input.action_press(&"move_right")
+	for _f in range(18):
+		await physics_frame
+	Input.action_release(&"move_right")
+	_assert(player.current_state == EevoPlayer.MoveState.MAGNET and player._magnet_normal.y < -0.8, "16f: Should remain magnetized upside-down on MagnetCeiling")
+	_assert(player.global_position.x > ceil_x0 + 0.4, "16f: Holding move_right on MagnetCeiling must walk upside-down to the right")
+	_assert(player.normal_energy < energy_before_ceil_walk, "16f: Walking upside-down on MagnetCeiling must drain normal_energy")
+
+	# 16g. 松开 magnet -> 干净退出回 NORMAL，_normal_rig.rotation.z 平滑回正到 0
+	var rot_upside_down: float = absf(wrapf(player._normal_rig.rotation.z, -PI, PI))
+	Input.action_release(&"magnet")
+	await physics_frame
+	_assert(player.current_state == EevoPlayer.MoveState.NORMAL, "16g: Releasing magnet must exit cleanly to NORMAL")
+	_assert(player._magnet_ankle_arc_l != null and not player._magnet_ankle_arc_l.visible, "16g: Ankle magnet rings must hide after exiting MAGNET")
+	for _f in range(15):
+		await physics_frame
+	var rot_recovered: float = absf(wrapf(player._normal_rig.rotation.z, -PI, PI))
+	_assert(rot_recovered < rot_upside_down and rot_recovered < 0.25, "16g: _normal_rig.rotation.z should rotate back toward 0 after releasing magnet")
+
+	# 16h. 能量耗尽状态下贴墙按 magnet -> 必须被 D-35 拦截，保持 NORMAL
+	player.reset_for_playground(Vector3(-6.2, 3.5, 0.0))
+	player.normal_energy = 0.0
+	player.overcharge_energy = 0.0
+	player.energy_exhausted = true
+	Input.action_press(&"magnet")
+	await physics_frame
+	await physics_frame
+	_assert(player.current_state == EevoPlayer.MoveState.NORMAL, "16h: Exhausted player must be blocked from entering MAGNET (D-35)")
+	Input.action_release(&"magnet")
+	await physics_frame
+
+	# 恢复状态
+	player.energy_exhausted = false
+	player.normal_energy = 100.0
+	player.stats_changed.emit()
+
+	# 17. 恢复 Engine.time_scale 防止 hitstop 异步定时器残留
 	Engine.time_scale = 1.0
 	await create_timer(0.15, true, false, true).timeout
 	root_scene.queue_free()

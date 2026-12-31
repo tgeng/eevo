@@ -1,4 +1,4 @@
-[gd_scene load_steps=64 format=3]
+[gd_scene load_steps=109 format=3]
 
 [ext_resource type="Script" path="res://scripts/playground.gd" id="1_pg"]
 [ext_resource type="Script" path="res://scripts/audio_chime.gd" id="2_audio"]
@@ -436,6 +436,36 @@ corner_radius_top_right = 3
 corner_radius_bottom_right = 3
 corner_radius_bottom_left = 3
 
+[sub_resource type="StandardMaterial3D" id="Mat_magnet_body"]
+albedo_color = Color(0.14, 0.24, 0.34, 1)
+metallic = 0.78
+roughness = 0.32
+
+[sub_resource type="StandardMaterial3D" id="Mat_magnet_rail"]
+albedo_color = Color(0.24, 0.88, 0.86, 1)
+roughness = 0.28
+emission_enabled = true
+emission = Color(0.24, 0.88, 0.86, 1)
+emission_energy_multiplier = 0.95
+
+[sub_resource type="BoxShape3D" id="Shape_magnet_wall"]
+size = Vector3(0.65, 3.4, 2.6)
+
+[sub_resource type="BoxMesh" id="Mesh_magnet_wall"]
+size = Vector3(0.65, 3.4, 2.6)
+
+[sub_resource type="BoxMesh" id="Mesh_magnet_wall_rail"]
+size = Vector3(0.08, 3.2, 2.66)
+
+[sub_resource type="BoxShape3D" id="Shape_magnet_ceil"]
+size = Vector3(7.0, 0.65, 2.6)
+
+[sub_resource type="BoxMesh" id="Mesh_magnet_ceil"]
+size = Vector3(7.0, 0.65, 2.6)
+
+[sub_resource type="BoxMesh" id="Mesh_magnet_ceil_rail"]
+size = Vector3(6.8, 0.08, 2.66)
+
 [node name="Playground" type="Node3D"]
 script = ExtResource("1_pg")
 
@@ -828,6 +858,48 @@ shape = SubResource("Shape_sky_plat")
 [node name="Body" type="MeshInstance3D" parent="Geometry/SkyPlatform/VisualRoot"]
 mesh = SubResource("Mesh_sky_plat")
 surface_material_override/0 = SubResource("Mat_solid")
+
+[node name="MagnetWall" type="StaticBody3D" parent="Geometry"]
+position = Vector3(-7.0, 3.6, 0.0)
+script = ExtResource("4_wall")
+surface_kind = 4
+is_magnetic = true
+block_size = Vector3(0.65, 3.4, 2.6)
+
+[node name="CollisionShape3D" type="CollisionShape3D" parent="Geometry/MagnetWall"]
+shape = SubResource("Shape_magnet_wall")
+
+[node name="VisualRoot" type="Node3D" parent="Geometry/MagnetWall"]
+
+[node name="Body" type="MeshInstance3D" parent="Geometry/MagnetWall/VisualRoot"]
+mesh = SubResource("Mesh_magnet_wall")
+surface_material_override/0 = SubResource("Mat_magnet_body")
+
+[node name="RailStrip" type="MeshInstance3D" parent="Geometry/MagnetWall/VisualRoot"]
+position = Vector3(0.31, 0.0, 0.0)
+mesh = SubResource("Mesh_magnet_wall_rail")
+surface_material_override/0 = SubResource("Mat_magnet_rail")
+
+[node name="MagnetCeiling" type="StaticBody3D" parent="Geometry"]
+position = Vector3(-3.8, 5.2, 0.0)
+script = ExtResource("4_wall")
+surface_kind = 4
+is_magnetic = true
+block_size = Vector3(7.0, 0.65, 2.6)
+
+[node name="CollisionShape3D" type="CollisionShape3D" parent="Geometry/MagnetCeiling"]
+shape = SubResource("Shape_magnet_ceil")
+
+[node name="VisualRoot" type="Node3D" parent="Geometry/MagnetCeiling"]
+
+[node name="Body" type="MeshInstance3D" parent="Geometry/MagnetCeiling/VisualRoot"]
+mesh = SubResource("Mesh_magnet_ceil")
+surface_material_override/0 = SubResource("Mat_magnet_body")
+
+[node name="RailStrip" type="MeshInstance3D" parent="Geometry/MagnetCeiling/VisualRoot"]
+position = Vector3(0.0, -0.31, 0.0)
+mesh = SubResource("Mesh_magnet_ceil_rail")
+surface_material_override/0 = SubResource("Mat_magnet_rail")
 
 [node name="LeftBoundary" type="StaticBody3D" parent="Geometry"]
 position = Vector3(-26.0, 8.0, 0.0)
@@ -1365,6 +1437,15 @@ pixel_size = 0.012
 modulate = Color(1.0, 0.56, 0.62, 1)
 text = "尖刺坑
 碰刺 0.35s 无损秒复活"
+font_size = 30
+outline_size = 8
+
+[node name="SignMagnet" type="Label3D" parent="WorldSigns"]
+position = Vector3(-3.8, 6.35, 0.0)
+pixel_size = 0.012
+modulate = Color(0.32, 0.92, 0.90, 1)
+text = "导磁合金轨｜按住 B/F 吸墙与天花板倒走
+静止 0 耗蓝 · 移动耗蓝 · 吸住禁跳"
 font_size = 30
 outline_size = 8
 

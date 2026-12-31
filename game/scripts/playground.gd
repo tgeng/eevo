@@ -254,7 +254,7 @@ func _setup_jet_mode_hud() -> void:
 		var state_idx: int = state_label.get_index() if state_label != null else top_left_vbox.get_child_count() - 1
 		top_left_vbox.move_child(_jet_mode_label, state_idx)
 	if hint_line1 != null:
-		hint_line1.text = "移动 WASD/方向键/摇杆 ｜ 跳/开伞/水母 A/Space ｜ 缩钟/弹反/哑钟 LB/L ｜ 黑铁球 LB+A / L+Space ｜ 全向冲刺/持续喷气 RB/Shift ｜ 缩钟喷气 LB+RB ｜ 敲钟(免费) Y/K"
+		hint_line1.text = "移动 WASD/方向键/摇杆 ｜ 跳/开伞/水母 A/Space ｜ 磁吸(按住) B/F ｜ 缩钟/弹反/哑钟 LB/L ｜ 黑铁球 LB+A / L+Space ｜ 全向冲刺/持续喷气 RB/Shift ｜ 缩钟喷气 LB+RB ｜ 敲钟(免费) Y/K"
 	if hint_line2 != null:
 		hint_line2.text = "测试热键：V 切短冲/持续喷气 ｜ Tab 切换爆槽上限(1~5) ｜ R 重置位置、脆墙、小怪与移动台 ｜ Esc 连按两次退出"
 

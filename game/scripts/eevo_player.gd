@@ -2,8 +2,9 @@ class_name EevoPlayer
 extends CharacterBody3D
 
 ## eevo 核心角色控制器（锁 XY 平面 z=0 · 自定义重力 · 极简纯几何可变形态）
-## 已完整对齐 D-06 / D-17 / D-18 / D-30 / D-31 / D-34 / D-35 / D-36 / D-37：
+## 已完整对齐 D-06 / D-17 / D-18 / D-20 / D-30 / D-31 / D-34 / D-35 / D-36 / D-37 / D-38：
 ## - A / Space：起跳（变高跳 + 0.12s 土狼/缓冲）、下落按住开伞漂浮、空中再按水母上冲（0.12~0.35s 节奏窗口 +20% 升力 & 耗能减半！）
+## - B / F：脚踝磁力环吸附导磁/铁墙表面（贴墙攀爬、内角过渡到天花板倒走；静止 0 耗蓝、移动耗蓝、吸住禁跳！）
 ## - LB / L：缩钟防身 + 头 0.25s 精准弹反（不变重！空中微停，挡住攻击 +1 爆槽并震晕敌人 2.0s！）+ 立刻掐停 Y 敲钟声！
 ## - LB + A（缩钟时按 A / Space）：变重成无四肢黑铁球（解放方向键！禁走跳、平地推左右滑稽微晃、斜坡加速滚动、保留水平动能、撞墙三态！）
 ## - RB / Shift：前期短距水平冲刺；后期（默认开启，V 键可切对比）全向冲刺 + 按住持续喷气；LB + RB = 缩钟/铁球全向喷气重撞！
@@ -49,13 +50,16 @@ const MAX_NORMAL_ENERGY: float = 100.0
 @export var jet_mode_unlocked: bool = true # D-33：默认开启后期全向持续喷气，按 V 切回前期短冲
 @export var jet_continuous_drain: float = 34.0
 @export var iron_jet_continuous_drain: float = 42.0
+@export var magnet_move_speed: float = 5.4
+@export var magnet_move_drain: float = 16.0
+@export var magnet_detect_distance: float = 0.92
 
 # D-36：可变普通能量上限 & 百分比静止回能参数（默认 5.0 秒从 0% 回满至 100%，即 20% / 秒）
 @export var max_normal_energy: float = MAX_NORMAL_ENERGY
 @export var base_regen_duration: float = 5.0
 @export var regen_duration_multiplier: float = 1.0 # 越小回能越快，例如 0.6 表示回满耗时缩短 40%
 
-enum MoveState { NORMAL, GLIDE, JELLY, BELL_TUCK, IRON_BALL, DASH, IRON_JET, RESPAWN }
+enum MoveState { NORMAL, GLIDE, JELLY, BELL_TUCK, IRON_BALL, DASH, IRON_JET, MAGNET, RESPAWN }
 
 var audio_chime: AudioChime = null
 
@@ -104,6 +108,13 @@ var _chime_ring_progress: float = 0.0
 var _anim_time: float = 0.0
 var _last_bounce_wall: Node = null
 var _bounce_same_wall_cd: float = 0.0
+var _magnet_normal: Vector3 = Vector3.UP
+var _magnet_surface: WallSurface = null
+var _magnet_is_moving: bool = false
+var _magnet_was_pressed: bool = false
+var _magnet_jump_warn_cd: float = 0.0
+var _magnet_ankle_arc_l: MeshInstance3D = null
+var _magnet_ankle_arc_r: MeshInstance3D = null
 
 # 形态子部件（纯 MeshInstance3D 可变造型）
 var _normal_col: CollisionShape3D
@@ -138,6 +149,7 @@ func _ready() -> void:
 	normal_energy = max_normal_energy
 	respawn_position = global_position
 	_bind_nodes()
+	_setup_magnet_ankle_arcs()
 	_apply_collider_mode(false)
 	_update_visuals(0.016)
 	stats_changed.emit()
@@ -183,6 +195,40 @@ func _bind_nodes() -> void:
 		_jet_cone.visible = false
 
 
+## 在左右脚踝底端挂上极简青蓝发光圆环（平时隐藏，进入 MAGNET 时亮起，零 .tscn 改动）
+func _setup_magnet_ankle_arcs() -> void:
+	var ring_mesh := TorusMesh.new()
+	ring_mesh.inner_radius = 0.052
+	ring_mesh.outer_radius = 0.088
+	ring_mesh.rings = 16
+	ring_mesh.ring_segments = 8
+
+	var ring_mat := StandardMaterial3D.new()
+	ring_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	ring_mat.albedo_color = Color(0.28, 0.92, 0.90, 0.92)
+	ring_mat.emission_enabled = true
+	ring_mat.emission = Color(0.24, 0.88, 0.86)
+	ring_mat.emission_energy_multiplier = 2.0
+
+	if _left_leg != null and _magnet_ankle_arc_l == null:
+		_magnet_ankle_arc_l = MeshInstance3D.new()
+		_magnet_ankle_arc_l.name = "MagnetAnkleArcL"
+		_magnet_ankle_arc_l.mesh = ring_mesh
+		_magnet_ankle_arc_l.position = Vector3(0.0, -0.14, 0.0)
+		_magnet_ankle_arc_l.set_surface_override_material(0, ring_mat)
+		_magnet_ankle_arc_l.visible = false
+		_left_leg.add_child(_magnet_ankle_arc_l)
+
+	if _right_leg != null and _magnet_ankle_arc_r == null:
+		_magnet_ankle_arc_r = MeshInstance3D.new()
+		_magnet_ankle_arc_r.name = "MagnetAnkleArcR"
+		_magnet_ankle_arc_r.mesh = ring_mesh
+		_magnet_ankle_arc_r.position = Vector3(0.0, -0.14, 0.0)
+		_magnet_ankle_arc_r.set_surface_override_material(0, ring_mat)
+		_magnet_ankle_arc_r.visible = false
+		_right_leg.add_child(_magnet_ankle_arc_r)
+
+
 func _physics_process(delta: float) -> void:
 	_anim_time += delta
 
@@ -215,18 +261,21 @@ func _physics_process(delta: float) -> void:
 	var holding_jump: bool = Input.is_action_pressed(&"jump_glide")
 	var released_jump: bool = Input.is_action_just_released(&"jump_glide")
 	var holding_a: bool = holding_jump or just_jump
+	var holding_magnet: bool = Input.is_action_pressed(&"magnet")
+	var just_magnet: bool = Input.is_action_just_pressed(&"magnet") or (holding_magnet and not _magnet_was_pressed)
+	_magnet_was_pressed = holding_magnet
 
 	if not holding_dash:
 		_jet_lock_until_release = false
 
-	if absf(move_x) > 0.1 and current_state != MoveState.IRON_BALL and current_state != MoveState.BELL_TUCK:
+	if absf(move_x) > 0.1 and current_state != MoveState.IRON_BALL and current_state != MoveState.BELL_TUCK and current_state != MoveState.MAGNET:
 		facing = 1.0 if move_x > 0.0 else -1.0
 
-	# 记录土狼时间 & 跳跃缓冲（按住 LB 缩钟或铁球锁态时按住 A，绝不触发起跳缓冲；力竭时放行普通跳跃以防卡坑）
+	# 记录土狼时间 & 跳跃缓冲（按住 LB 缩钟、铁球锁态、或磁吸时按住 A，绝不触发起跳缓冲；力竭时放行普通跳跃以防卡坑）
 	var can_use_energy: bool = _has_any_energy()
 	if not holding_a or not can_use_energy:
 		_iron_ball_latched = false
-	var allow_tuck_block_jump: bool = (holding_tuck or _iron_ball_latched) and can_use_energy
+	var allow_tuck_block_jump: bool = ((holding_tuck or _iron_ball_latched) and can_use_energy) or (current_state == MoveState.MAGNET and holding_magnet and can_use_energy)
 	if is_on_floor():
 		_coyote_timer = coyote_time
 		_air_dash_available = true
@@ -237,19 +286,23 @@ func _physics_process(delta: float) -> void:
 
 	var want_iron_ball: bool = can_use_energy and holding_a and (holding_tuck or _iron_ball_latched)
 
-	# 1. 按下 LB（缩钟/弹反/哑钟）：永远允许掐停 Y 钟声；仅在有可用能量且未力竭时开弹反窗
+	if just_magnet and not can_use_energy:
+		state_feedback.emit("能量耗尽中，需完全静止回满才可磁吸", Color(0.95, 0.42, 0.36))
+
+	# 1. 按下 LB（缩钟/弹反/哑钟）：永远允许掐停 Y 钟声；磁吸中不触发弹反，仅在有可用能量且未力竭时开弹反窗
 	if just_tuck:
 		var was_chiming: bool = is_chiming
 		stop_chime(true)
-		if _has_any_energy():
-			_parry_window_timer = 0.25
-			_flash_parry_ring()
-			if not holding_a and not is_on_floor():
-				# 纯 LB 空中微停：防止点弹反直接砸坑！
-				velocity.y = maxf(velocity.y, -1.2)
-			_check_melee_parry_enemy()
-		elif not was_chiming:
-			state_feedback.emit("能量耗尽中，需完全静止回满才可缩钟/弹反", Color(0.95, 0.42, 0.36))
+		if current_state != MoveState.MAGNET:
+			if _has_any_energy():
+				_parry_window_timer = 0.25
+				_flash_parry_ring()
+				if not holding_a and not is_on_floor():
+					# 纯 LB 空中微停：防止点弹反直接砸坑！
+					velocity.y = maxf(velocity.y, -1.2)
+				_check_melee_parry_enemy()
+			elif not was_chiming:
+				state_feedback.emit("能量耗尽中，需完全静止回满才可缩钟/弹反", Color(0.95, 0.42, 0.36))
 
 	# 2. 冲刺 / 喷气触发（D-33：后期全向持续喷气 vs 前期短距冲刺）
 	var combo_jet: bool = (
@@ -325,6 +378,8 @@ func _physics_process(delta: float) -> void:
 				state_feedback.emit("能量耗尽，铁球弹回常态", Color(0.65, 0.85, 0.90))
 		else:
 			_process_iron_ball(delta, move_x)
+	elif _should_process_magnet(holding_magnet):
+		_process_magnet(delta, move_x, aim_input, just_jump)
 	elif holding_tuck and not holding_a and _has_any_energy():
 		# 纯按 LB（含 LB+下）：缩钟防身/弹反/哑钟，不变重、极低耗能！
 		if current_state == MoveState.IRON_BALL:
@@ -349,8 +404,8 @@ func _physics_process(delta: float) -> void:
 	# 5. 检查是否碰触到练习偶（踩头/铁球撞/冲刺撞/受伤）
 	_check_enemy_overlap()
 
-	# 6. 弹反窗内持续扫描近身预告小怪（容错超友好）
-	if _parry_window_timer > 0.0:
+	# 6. 弹反窗内持续扫描近身预告小怪（容错超友好；磁吸时不触发）
+	if _parry_window_timer > 0.0 and current_state != MoveState.MAGNET:
 		_check_melee_parry_enemy()
 
 	# 7. 残影生成
@@ -381,6 +436,7 @@ func _tick_timers(delta: float) -> void:
 	_creak_cooldown = maxf(0.0, _creak_cooldown - delta)
 	_enemy_hit_cooldown = maxf(0.0, _enemy_hit_cooldown - delta)
 	_bounce_same_wall_cd = maxf(0.0, _bounce_same_wall_cd - delta)
+	_magnet_jump_warn_cd = maxf(0.0, _magnet_jump_warn_cd - delta)
 	if _bounce_same_wall_cd <= 0.0:
 		_last_bounce_wall = null
 	if is_chiming:
@@ -549,7 +605,8 @@ func _process_bell_tuck(delta: float) -> void:
 
 
 func _enter_iron_ball() -> void:
-	# 保留进入前的全部水平动能，并清空跳跃缓冲与水母/滑翔残留！
+	# 保留进入前的全部水平动能，并清空跳跃缓冲与水母/滑翔/磁吸残留！
+	_exit_magnet()
 	current_state = MoveState.IRON_BALL
 	_iron_ball_latched = true
 	_was_gliding = false
@@ -564,6 +621,196 @@ func _exit_iron_ball() -> void:
 	current_state = MoveState.NORMAL
 	_apply_collider_mode(false)
 	_wobble_time = 0.0
+
+
+## 判断本帧是否进入或维持磁吸状态；松开 B/F 或没能量时立即干净退出
+func _should_process_magnet(holding_magnet: bool) -> bool:
+	if current_state == MoveState.MAGNET:
+		if not holding_magnet or not _has_any_energy():
+			_exit_magnet()
+			return false
+		return true
+	if holding_magnet and _has_any_energy():
+		var hit: Dictionary = _find_magnetic_surface(global_position)
+		if not hit.is_empty():
+			_enter_magnet(hit)
+			return true
+	return false
+
+
+## 在 XY 平面内做 8 向射线探测，寻找最近的可磁吸 WallSurface
+func _find_magnetic_surface(origin: Vector3, preferred_normal: Vector3 = Vector3.ZERO) -> Dictionary:
+	var world_3d := get_world_3d()
+	if world_3d == null:
+		return {}
+	var space_state := world_3d.direct_space_state
+	if space_state == null:
+		return {}
+
+	var ray_origin := Vector3(origin.x, origin.y, 0.0)
+	var dirs: Array[Vector3] = [
+		Vector3.UP,
+		Vector3.DOWN,
+		Vector3.LEFT,
+		Vector3.RIGHT,
+		Vector3(1.0, 1.0, 0.0).normalized(),
+		Vector3(-1.0, 1.0, 0.0).normalized(),
+		Vector3(1.0, -1.0, 0.0).normalized(),
+		Vector3(-1.0, -1.0, 0.0).normalized(),
+	]
+	var has_pref: bool = preferred_normal.length_squared() > 0.01
+	var pref_norm: Vector3 = preferred_normal.normalized() if has_pref else Vector3.ZERO
+	var probe_dist: float = magnet_detect_distance + (0.25 if has_pref else 0.0)
+	var exclude_rids: Array[RID] = [get_rid()]
+
+	var best_hit: Dictionary = {}
+	var best_score: float = INF
+	for dir in dirs:
+		var query := PhysicsRayQueryParameters3D.create(ray_origin, ray_origin + dir * probe_dist)
+		query.exclude = exclude_rids
+		var res: Dictionary = space_state.intersect_ray(query)
+		if res.is_empty():
+			continue
+		var collider_obj: Object = res.get("collider")
+		if not (collider_obj is WallSurface):
+			continue
+		var wall := collider_obj as WallSurface
+		if not wall.is_magnetic or wall.is_broken:
+			continue
+		var raw_n: Vector3 = res.get("normal", Vector3.ZERO)
+		var hit_normal := Vector3(raw_n.x, raw_n.y, 0.0)
+		if hit_normal.length_squared() < 0.0001:
+			continue
+		hit_normal = hit_normal.normalized()
+		var hit_pos: Vector3 = res.get("position", ray_origin)
+		var dist: float = ray_origin.distance_to(hit_pos)
+		var score: float = dist
+		if has_pref:
+			score -= hit_normal.dot(pref_norm) * 0.12
+		if score < best_score:
+			best_score = score
+			best_hit = {
+				"surface": wall,
+				"normal": hit_normal,
+				"position": hit_pos,
+			}
+	return best_hit
+
+
+func _enter_magnet(hit: Dictionary) -> void:
+	current_state = MoveState.MAGNET
+	_magnet_surface = hit.get("surface") as WallSurface
+	var n: Vector3 = hit.get("normal", Vector3.UP)
+	_magnet_normal = n.normalized() if n.length_squared() > 0.0001 else Vector3.UP
+	_magnet_is_moving = false
+	_was_gliding = false
+	_jelly_pulse_timer = 0.0
+	_jump_buffer_timer = 0.0
+	_coyote_timer = 0.0
+	_parry_window_timer = 0.0
+	_iron_ball_latched = false
+	velocity = Vector3.ZERO
+	_apply_collider_mode(false)
+	floor_snap_length = 0.0
+	state_feedback.emit("磁力吸附！移动耗蓝 · 静止 0 耗蓝 · 禁跳", Color(0.28, 0.92, 0.90))
+
+
+func _exit_magnet() -> void:
+	if current_state == MoveState.MAGNET:
+		current_state = MoveState.NORMAL
+	_magnet_surface = null
+	_magnet_is_moving = false
+	_magnet_normal = Vector3.UP
+	_jump_buffer_timer = 0.0
+
+
+func _process_magnet(delta: float, move_x: float, aim_input: Vector2, just_jump: bool) -> void:
+	_apply_collider_mode(false)
+	floor_snap_length = 0.0
+
+	# 磁吸铁律：吸住时绝对禁跳！
+	if just_jump:
+		_jump_buffer_timer = 0.0
+		if _magnet_jump_warn_cd <= 0.0:
+			_magnet_jump_warn_cd = 1.0
+			state_feedback.emit("磁吸时不能跳！松开 B/F 下落再跳", Color(0.98, 0.78, 0.32))
+
+	var input_vec := Vector3(move_x, aim_input.y, 0.0)
+	var ray_origin := Vector3(global_position.x, global_position.y, 0.0)
+	var world_3d := get_world_3d()
+	var space_state: PhysicsDirectSpaceState3D = world_3d.direct_space_state if world_3d != null else null
+	var exclude_rids: Array[RID] = [get_rid()]
+
+	# 1. 内角平滑过渡：往前推方向碰到垂直的下一面导磁墙/天花板时顺滑拐过去
+	var wrapped: bool = false
+	if input_vec.length_squared() > 0.04 and space_state != null:
+		var wrap_query := PhysicsRayQueryParameters3D.create(
+			ray_origin,
+			ray_origin + input_vec.normalized() * (magnet_detect_distance + 0.15)
+		)
+		wrap_query.exclude = exclude_rids
+		var wrap_hit: Dictionary = space_state.intersect_ray(wrap_query)
+		if not wrap_hit.is_empty():
+			var hit_col: Object = wrap_hit.get("collider")
+			if hit_col is WallSurface and (hit_col as WallSurface).is_magnetic and not (hit_col as WallSurface).is_broken:
+				var raw_n: Vector3 = wrap_hit.get("normal", Vector3.ZERO)
+				var hit_normal := Vector3(raw_n.x, raw_n.y, 0.0)
+				if hit_normal.length_squared() > 0.0001:
+					hit_normal = hit_normal.normalized()
+					if hit_normal.dot(_magnet_normal) < 0.35:
+						_magnet_normal = hit_normal
+						_magnet_surface = hit_col as WallSurface
+						wrapped = true
+
+	# 2. 持续确认当前吸附表面仍在脚下（若脱离且附近无导磁面则退出磁吸）
+	if not wrapped:
+		var still_attached: bool = false
+		if space_state != null:
+			var hold_query := PhysicsRayQueryParameters3D.create(
+				ray_origin,
+				ray_origin - _magnet_normal * (magnet_detect_distance + 0.25)
+			)
+			hold_query.exclude = exclude_rids
+			var hold_hit: Dictionary = space_state.intersect_ray(hold_query)
+			if not hold_hit.is_empty():
+				var hit_col: Object = hold_hit.get("collider")
+				if hit_col is WallSurface and (hit_col as WallSurface).is_magnetic and not (hit_col as WallSurface).is_broken:
+					var raw_n: Vector3 = hold_hit.get("normal", _magnet_normal)
+					var hit_normal := Vector3(raw_n.x, raw_n.y, 0.0)
+					if hit_normal.length_squared() > 0.0001:
+						_magnet_normal = hit_normal.normalized()
+					_magnet_surface = hit_col as WallSurface
+					still_attached = true
+		if not still_attached:
+			var fallback: Dictionary = _find_magnetic_surface(global_position, _magnet_normal)
+			if fallback.is_empty():
+				_exit_magnet()
+				return
+			_magnet_normal = fallback["normal"] as Vector3
+			_magnet_surface = fallback["surface"] as WallSurface
+
+	# 3. 沿切线移动（耗蓝）vs 完全静止挂壁（0 耗蓝、0 漂移）
+	var tangent := Vector3(_magnet_normal.y, -_magnet_normal.x, 0.0)
+	if tangent.length_squared() < 0.0001:
+		tangent = Vector3.RIGHT
+	else:
+		tangent = tangent.normalized()
+
+	var tangent_input: float = input_vec.dot(tangent)
+	if absf(tangent_input) > 0.08:
+		_magnet_is_moving = true
+		if not _spend_energy(magnet_move_drain * delta) or not _has_any_energy():
+			_exit_magnet()
+			return
+		var move_dir: Vector3 = tangent * clampf(tangent_input, -1.0, 1.0)
+		velocity = move_dir * magnet_move_speed - _magnet_normal * 2.2
+		floor_snap_length = 0.0
+		if absf(_magnet_normal.y) > 0.5 and absf(tangent_input) > 0.1:
+			facing = 1.0 if move_dir.x > 0.0 else -1.0
+	else:
+		_magnet_is_moving = false
+		velocity = Vector3.ZERO
+		floor_snap_length = 0.0
 
 
 func _process_iron_ball(delta: float, move_x: float) -> void:
@@ -617,6 +864,7 @@ func _is_iron_jet_active() -> bool:
 
 
 func _start_continuous_jet(aim_input: Vector2, is_iron: bool) -> void:
+	_exit_magnet()
 	_jet_dir = resolve_dash_direction(aim_input)
 	if absf(_jet_dir.x) > 0.15:
 		facing = 1.0 if _jet_dir.x > 0.0 else -1.0
@@ -658,6 +906,7 @@ func _stop_continuous_jet(exhausted: bool, holding_tuck: bool, holding_jump: boo
 func _start_dash(move_x: float) -> void:
 	if not _spend_energy(dash_cost):
 		return
+	_exit_magnet()
 	var dir_x: float = signf(move_x) if absf(move_x) > 0.1 else facing
 	facing = dir_x
 	_jet_dir = Vector3(dir_x, 0.0, 0.0)
@@ -675,6 +924,7 @@ func _start_dash(move_x: float) -> void:
 func _start_iron_jet(move_x: float, holding_down: bool, latch_iron_ball: bool = false) -> void:
 	if not _spend_energy(jet_cost):
 		return
+	_exit_magnet()
 	if latch_iron_ball and _has_any_energy():
 		_iron_ball_latched = true
 	var dir_x: float = signf(move_x) if absf(move_x) > 0.1 else facing
@@ -694,7 +944,7 @@ func _start_iron_jet(move_x: float, holding_down: bool, latch_iron_ball: bool = 
 
 ## 执行带多子步防穿墙的移动，并在碰撞前后用「碰撞前一帧速度」判定三态撞墙！
 func _perform_move_and_collide(delta: float, move_x: float) -> void:
-	if _bounce_unsnap_timer > 0.0 or _dash_timer > 0.0 or _jet_timer > 0.0 or _continuous_jet_active or velocity.y > 0.5:
+	if current_state == MoveState.MAGNET or _bounce_unsnap_timer > 0.0 or _dash_timer > 0.0 or _jet_timer > 0.0 or _continuous_jet_active or velocity.y > 0.5:
 		floor_snap_length = 0.0
 	elif current_state == MoveState.IRON_BALL and is_on_floor():
 		floor_snap_length = 0.42
@@ -991,6 +1241,7 @@ func hit_spike() -> void:
 
 func _start_respawn(msg: String) -> void:
 	stop_chime(false)
+	_exit_magnet()
 	current_state = MoveState.RESPAWN
 	_respawn_timer = 0.35
 	velocity = Vector3.ZERO
@@ -1109,6 +1360,11 @@ func reset_for_playground(start_pos: Vector3) -> void:
 	_parry_window_timer = 0.0
 	_invuln_timer = 0.0
 	_air_dash_available = true
+	_magnet_was_pressed = false
+	_magnet_jump_warn_cd = 0.0
+	_exit_magnet()
+	if _normal_rig != null:
+		_normal_rig.rotation.z = 0.0
 	stop_chime(false)
 	_apply_collider_mode(false)
 	stats_changed.emit()
@@ -1122,6 +1378,7 @@ func _enter_exhausted_state() -> void:
 	_continuous_jet_active = false
 	_continuous_jet_is_iron = false
 	_iron_ball_latched = false
+	_exit_magnet()
 	state_feedback.emit("能量耗尽！需完全静止回满能量后才能再用技能", Color(0.95, 0.42, 0.36))
 
 
@@ -1199,6 +1456,11 @@ func get_state_label_text() -> String:
 				base_text = "铁球全向持续喷气！（LB+RB）"
 			else:
 				base_text = "缩钟/铁球喷气冲撞！（LB+RB）"
+		MoveState.MAGNET:
+			if _magnet_is_moving:
+				base_text = "磁力吸附 · 移动（耗蓝 · 禁跳）"
+			else:
+				base_text = "磁力吸附 · 静止（0 耗蓝 · 禁跳）"
 		MoveState.RESPAWN:
 			base_text = "无损闪回中..."
 		_:
@@ -1231,7 +1493,14 @@ func _update_visuals(delta: float) -> void:
 		else:
 			_visual_root.visible = true
 
+	if _magnet_ankle_arc_l != null:
+		_magnet_ankle_arc_l.visible = current_state == MoveState.MAGNET
+	if _magnet_ankle_arc_r != null:
+		_magnet_ankle_arc_r.visible = current_state == MoveState.MAGNET
+
 	if is_ball:
+		if _normal_rig != null:
+			_normal_rig.rotation.z = lerp_angle(_normal_rig.rotation.z, 0.0, minf(1.0, delta * 14.0))
 		if _iron_wobble_pivot != null:
 			# 滚动时顺速度旋转；平地推左右时滑稽微晃！
 			if _wobble_time > 0.0:
@@ -1239,6 +1508,11 @@ func _update_visuals(delta: float) -> void:
 			else:
 				_iron_wobble_pivot.rotation.z -= (velocity.x * 1.65) * delta
 	else:
+		# 磁吸时整个立绘骨架对齐贴面法线（墙面横贴、天花板倒挂）；松手后平滑回正
+		if _normal_rig != null:
+			var target_rig_rot: float = atan2(-_magnet_normal.x, _magnet_normal.y) if current_state == MoveState.MAGNET else 0.0
+			_normal_rig.rotation.z = lerp_angle(_normal_rig.rotation.z, target_rig_rot, minf(1.0, delta * 14.0))
+
 		# 瓷钟罩变形：开伞向下外展成伞灯、缩钟微压、常态饱满
 		if _bell_head != null:
 			var target_scale := Vector3.ONE
@@ -1262,6 +1536,10 @@ func _update_visuals(delta: float) -> void:
 				var pulse: float = 0.55 + 0.35 * sin(_anim_time * 6.0)
 				_waist_ring_mat.emission = Color(0.88, 0.30, 0.22)
 				_waist_ring_mat.emission_energy_multiplier = pulse
+			elif current_state == MoveState.MAGNET:
+				var mag_glow: float = 1.4 + 0.35 * sin(_anim_time * 6.0)
+				_waist_ring_mat.emission = Color(0.24, 0.90, 0.88)
+				_waist_ring_mat.emission_energy_multiplier = mag_glow
 			elif is_regenerating:
 				var glow: float = 1.25 + 0.35 * sin(_anim_time * 4.5)
 				_waist_ring_mat.emission = Color(0.36, 0.90, 0.92)
@@ -1299,6 +1577,16 @@ func _update_visuals(delta: float) -> void:
 				_right_leg.rotation.z = lerpf(_right_leg.rotation.z, -0.25, minf(1.0, delta * 14.0))
 				_left_leg.position.y = lerpf(_left_leg.position.y, -0.34, minf(1.0, delta * 14.0))
 				_right_leg.position.y = lerpf(_right_leg.position.y, -0.34, minf(1.0, delta * 14.0))
+			elif current_state == MoveState.MAGNET:
+				if _magnet_is_moving:
+					var mag_swing: float = sin(_anim_time * 16.0) * 0.52
+					_left_leg.rotation.z = mag_swing
+					_right_leg.rotation.z = -mag_swing
+				else:
+					_left_leg.rotation.z = lerpf(_left_leg.rotation.z, 0.0, minf(1.0, delta * 14.0))
+					_right_leg.rotation.z = lerpf(_right_leg.rotation.z, 0.0, minf(1.0, delta * 14.0))
+				_left_leg.position.y = lerpf(_left_leg.position.y, -0.45, minf(1.0, delta * 14.0))
+				_right_leg.position.y = lerpf(_right_leg.position.y, -0.45, minf(1.0, delta * 14.0))
 			elif is_on_floor() and speed_ratio > 0.08:
 				var leg_swing: float = sin(_anim_time * 16.0) * 0.55 * speed_ratio
 				_left_leg.rotation.z = leg_swing
