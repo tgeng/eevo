@@ -956,16 +956,29 @@ func _update_visuals(delta: float) -> void:
 		var target_scale_y: float = 0.72 if current_state == MoveState.BELL_TUCK else 1.0
 		_normal_rig.scale.y = move_toward(_normal_rig.scale.y, target_scale_y, delta * 9.0)
 
-	# 黑铁球滑稽微晃
+	# 黑铁球滑稽微晃 + D-55 弹反窗内缩藏进铃铛、窗后掉出滚动
+	var in_parry_tuck: bool = is_ball and _parry_window_timer > 0.0
 	if _iron_wobble_pivot != null:
+		var target_ball_scale: Vector3 = Vector3(0.14, 0.14, 0.14) if in_parry_tuck else Vector3.ONE
+		var target_ball_y: float = 0.22 if in_parry_tuck else 0.0
+		_iron_wobble_pivot.scale = _iron_wobble_pivot.scale.lerp(target_ball_scale, minf(1.0, delta * 26.0))
+		_iron_wobble_pivot.position.y = lerpf(_iron_wobble_pivot.position.y, target_ball_y, minf(1.0, delta * 26.0))
+		_iron_wobble_pivot.visible = (not in_parry_tuck) or _iron_wobble_pivot.scale.x > 0.26
 		if _wobble_time > 0.0:
 			_iron_wobble_pivot.rotation.z = sin(_wobble_time) * 0.16
 		elif is_ball:
 			var roll_spd: float = velocity.dot(_visual_root.global_transform.basis.x) if _visual_root != null else velocity.x
 			_iron_wobble_pivot.rotation.z -= roll_spd * 1.55 * delta
 	if _iron_bell_cap != null:
-		var cap_tilt: float = sin(_wobble_time) * 0.12 if _wobble_time > 0.0 else 0.0
+		var target_cap_y: float = -0.04 if in_parry_tuck else 0.36
+		var target_cap_scale: Vector3 = Vector3(1.24, 1.18, 1.24) if in_parry_tuck else Vector3.ONE
+		_iron_bell_cap.position.y = lerpf(_iron_bell_cap.position.y, target_cap_y, minf(1.0, delta * 24.0))
+		_iron_bell_cap.scale = _iron_bell_cap.scale.lerp(target_cap_scale, minf(1.0, delta * 24.0))
+		var cap_tilt: float = 0.0 if in_parry_tuck else (sin(_wobble_time) * 0.12 if _wobble_time > 0.0 else 0.0)
 		_iron_bell_cap.rotation.z = lerp_angle(_iron_bell_cap.rotation.z, cap_tilt, minf(1.0, delta * 16.0))
+	if in_parry_tuck and _waist_ring_mat != null:
+		_waist_ring_mat.emission = Color(1.0, 0.90, 0.28)
+		_waist_ring_mat.emission_energy_multiplier = 3.2
 
 	# 双腿迈步摆动
 	if _left_leg != null and _right_leg != null:

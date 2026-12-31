@@ -176,7 +176,7 @@ func _run_checks() -> void:
 	await physics_frame
 	_assert(not player._continuous_jet_active, "Releasing RB should immediately stop continuous jet")
 
-	# 10. 测试 D-33 ②：按住 RB 持续耗能（先扣普通蓝再扣爆槽），耗光后自动停止
+	# 10. 测试 D-33 ② / D-54：按住 RB 持续耗能（先扣普通蓝，归零瞬间激活爆槽补满普通蓝再继续扣），耗光后自动停止
 	# 放在高空 (-6, 14, 0) 避开场景中的 EnergyOrbSky (0.8, 8.8) 与 PowerZone (-11, 1.1)
 	player.global_position = Vector3(-6.0, 14.0, 0.0)
 	player.velocity = Vector3.ZERO
@@ -185,17 +185,19 @@ func _run_checks() -> void:
 	Input.action_press(&"move_up")
 	Input.action_press(&"dash_jet")
 	var jet_frames: int = 0
-	var saw_overcharge_drain: bool = false
+	var prev_normal: float = player.normal_energy
+	var saw_overcharge_refill: bool = false
 	while jet_frames < 90:
 		await physics_frame
 		jet_frames += 1
-		if is_zero_approx(player.normal_energy) and player.overcharge_energy > 0.0 and player.overcharge_energy < 6.0:
-			saw_overcharge_drain = true
+		if player.overcharge_energy <= 0.001 and player.normal_energy > prev_normal:
+			saw_overcharge_refill = true
+		prev_normal = player.normal_energy
 		if not player._continuous_jet_active:
 			break
-	_assert(saw_overcharge_drain, "Continuous jet should drain normal_energy first, then overcharge_energy")
+	_assert(saw_overcharge_refill, "Continuous jet should drain normal_energy first, then convert overcharge_energy into normal_energy")
 	_assert(not player._continuous_jet_active, "Continuous jet must auto-stop when all energy runs out")
-	_assert(player.normal_energy <= 0.01 and player.overcharge_energy <= 0.01, "All energy should be depleted upon auto-stop")
+	_assert(player.energy_exhausted and player.normal_energy <= 0.01 and player.overcharge_energy <= 0.01, "All energy should be depleted upon auto-stop")
 	_assert(player._jet_lock_until_release, "Exhausted jet should stay locked until RB is released")
 	Input.action_release(&"move_up")
 	Input.action_release(&"dash_jet")
@@ -1015,15 +1017,85 @@ func _run_checks() -> void:
 	Input.action_release(&"move_right")
 	await physics_frame
 
+	# 19. 测试 D-54：精准弹反回满普通蓝 + 爆槽备用电池机制 + 未卡准弹反窗硬扛大额耗蓝
+	Engine.time_scale = 1.0
+	player.reset_for_playground(Vector3(-18.5, 0.7, 0.0))
+	player.set_in_power_zone(false)
+	player._invuln_timer = 0.0
+	player.hp = EevoPlayer.MAX_HP
+	player.max_normal_energy = 100.0
+	player.overcharge_max = 1
+
+	# 19a. 精准弹反（头 0.25s 窗）-> normal_energy 回满至 100.0 且 overcharge_energy == 100.0
+	player._parry_window_timer = 0.25
+	player.normal_energy = 25.0
+	player.overcharge_energy = 0.0
+	var d54_parry_proj := EnemyProjectile.new()
+	d54_parry_proj.velocity = Vector3(-6.4, 0.0, 0.0)
+	var d54_parry_res: String = player.receive_projectile(d54_parry_proj)
+	d54_parry_proj.free()
+	_assert(d54_parry_res == "parried", "19a: Projectile in 0.25s parry window must return parried")
+	_assert(is_equal_approx(player.normal_energy, 100.0), "19a: Perfect parry must refill normal_energy to 100.0 FULL")
+	_assert(is_equal_approx(player.overcharge_energy, 100.0), "19a: Perfect parry must grant +1 overcharge slot (100.0)")
+
+	# 19b. 爆槽备用电池：normal_energy=10, overcharge_energy=100 花费 15 -> 激活 1 格爆槽补满并扣除剩余 5 -> normal_energy=95, overcharge=0
+	player.normal_energy = 10.0
+	player.overcharge_energy = 100.0
+	player.energy_exhausted = false
+	var spent_battery_ok: bool = player._spend_energy(15.0)
+	_assert(spent_battery_ok, "19b: _spend_energy(15.0) with battery must succeed")
+	_assert(is_equal_approx(player.normal_energy, 95.0), "19b: Consuming 1 overcharge slot must refill max_normal_energy minus 5.0 remainder (=95.0)")
+	_assert(is_equal_approx(player.overcharge_energy, 0.0), "19b: Consumed overcharge slot must become 0.0")
+	_assert(not player.energy_exhausted, "19b: Player must NOT be exhausted after overcharge refill")
+
+	# 19c. 未卡准弹反窗硬扛（IRON_BALL 且 _parry_window_timer=0.0）挡下光弹 -> 0 扣血、耗能 45%（~55.0）
+	player.current_state = EevoPlayer.MoveState.IRON_BALL
+	player._parry_window_timer = 0.0
+	player.hp = EevoPlayer.MAX_HP
+	player.normal_energy = 100.0
+	player.overcharge_energy = 0.0
+	player.energy_exhausted = false
+	var d54_block_proj := EnemyProjectile.new()
+	d54_block_proj.velocity = Vector3(-6.4, 0.0, 0.0)
+	var d54_block_res: String = player.receive_projectile(d54_block_proj)
+	d54_block_proj.free()
+	_assert(d54_block_res == "blocked", "19c: Missed parry in IRON_BALL with energy must return blocked")
+	_assert(player.hp == EevoPlayer.MAX_HP, "19c: Missed parry block must deal 0 HP damage")
+	_assert(is_equal_approx(player.normal_energy, 55.0), "19c: Missed parry block must drain 45% of max_normal_energy (100 -> 55)")
+
+	# 19d. 残余 30.0 能量时再次未卡准硬扛 -> 能量耗尽触发 energy_exhausted=true，但该次仍保住不扣血
+	player.current_state = EevoPlayer.MoveState.IRON_BALL
+	player._parry_window_timer = 0.0
+	player.normal_energy = 30.0
+	player.overcharge_energy = 0.0
+	player.energy_exhausted = false
+	var d54_exhaust_proj := EnemyProjectile.new()
+	d54_exhaust_proj.velocity = Vector3(-6.4, 0.0, 0.0)
+	var d54_exhaust_res: String = player.receive_projectile(d54_exhaust_proj)
+	d54_exhaust_proj.free()
+	_assert(d54_exhaust_res == "blocked", "19d: Final block with 30.0 energy must still block the shot")
+	_assert(player.hp == EevoPlayer.MAX_HP, "19d: Final block must still take 0 HP damage")
+	_assert(player.normal_energy <= 0.001 and player.energy_exhausted, "19d: Draining last 30.0 energy on block must trigger energy_exhausted == true")
+
+	# 19e. 空能量/力竭状态下被光弹击中 -> 直接扣 1 HP
+	player._invuln_timer = 0.0
+	var d54_hit_proj := EnemyProjectile.new()
+	d54_hit_proj.velocity = Vector3(-6.4, 0.0, 0.0)
+	var d54_hit_res: String = player.receive_projectile(d54_hit_proj)
+	d54_hit_proj.free()
+	_assert(d54_hit_res == "hit", "19e: Projectile while energy_exhausted must return hit")
+	_assert(player.hp == EevoPlayer.MAX_HP - 1, "19e: Projectile while energy_exhausted must deal 1 HP damage")
+
 	# 清理并恢复测试状态
 	enemy.reset_enemy()
 	player.reset_for_playground(Vector3(-18.5, 0.7, 0.0))
 	player.normal_energy = 100.0
 	player.overcharge_energy = 0.0
 	player.energy_exhausted = false
+	player.hp = EevoPlayer.MAX_HP
 	player.stats_changed.emit()
 
-	# 19. 恢复 Engine.time_scale 防止 hitstop 异步定时器残留
+	# 20. 恢复 Engine.time_scale 防止 hitstop 异步定时器残留
 	Engine.time_scale = 1.0
 	await create_timer(0.15, true, false, true).timeout
 	root_scene.queue_free()

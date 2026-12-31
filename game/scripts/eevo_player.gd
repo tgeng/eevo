@@ -41,6 +41,7 @@ const MAX_NORMAL_ENERGY: float = 100.0
 @export var tuck_drain: float = 4.0
 @export var iron_drain: float = 16.0
 @export var iron_fall_mult: float = 1.95
+@export var iron_block_drain_ratio: float = 0.45
 @export var dash_speed: float = 20.5
 @export var dash_duration: float = 0.17
 @export var dash_cost: float = 14.0
@@ -1568,6 +1569,25 @@ func _check_enemy_overlap() -> void:
 			_trigger_parry_success(enemy)
 			continue
 
+		# 4.5. 未卡准弹反窗的低速/静止黑铁球碰敌 → 缩钟硬扛大幅耗能（空蓝则掉血，D-54）
+		if current_state == MoveState.IRON_BALL and velocity.length() < 6.0 and _parry_window_timer <= 0.0 and enemy.stun_timer <= 0.0 and _enemy_hit_cooldown <= 0.0:
+			_enemy_hit_cooldown = 0.55
+			var push_dir: float = signf(diff.x) if absf(diff.x) > 0.05 else -facing
+			if absf(push_dir) < 0.1:
+				push_dir = -1.0
+			if _has_any_energy():
+				_spend_energy(max_normal_energy * iron_block_drain_ratio)
+				if audio_chime != null:
+					audio_chime.play_iron_clang()
+				camera_shake_requested.emit(0.16, 0.12)
+				velocity = Vector3(push_dir * 5.5, maxf(velocity.y, 3.0), 0.0)
+				state_feedback.emit("缩钟硬扛！大幅消耗能量（未卡准弹反窗）", Color(0.95, 0.72, 0.42))
+				if energy_exhausted:
+					_exit_iron_ball()
+			else:
+				take_damage(1, Vector3(push_dir, 0.5, 0.0))
+			continue
+
 		# 5. 普通碰触（未晕的敌人）→ 玩家受伤
 		if enemy.stun_timer <= 0.0 and _invuln_timer <= 0.0 and _enemy_hit_cooldown <= 0.0:
 			_enemy_hit_cooldown = 0.6
@@ -1605,7 +1625,7 @@ func _trigger_parry_success(enemy: TestEnemy = null) -> void:
 	_parry_window_timer = 0.0
 	_air_dash_available = true
 	gain_overcharge(1)
-	_refill_normal_energy(20.0)
+	_refill_normal_energy(max_normal_energy)
 	if enemy != null:
 		enemy.apply_stun(2.0, enemy.global_position - global_position)
 	_flash_parry_ring(true)
@@ -1613,7 +1633,7 @@ func _trigger_parry_success(enemy: TestEnemy = null) -> void:
 		audio_chime.play_parry_ding()
 	hitstop_requested.emit(0.075)
 	camera_shake_requested.emit(0.28, 0.18)
-	state_feedback.emit("精准弹反！震晕 2.0s & +1 爆槽能量！", Color(1.0, 0.88, 0.28))
+	state_feedback.emit("精准弹反！普通能量回满 & 震晕 2.0s & +1 爆槽能量！", Color(1.0, 0.88, 0.28))
 
 
 ## 光弹撞击回调（返回 "parried" / "blocked" / "hit"）
@@ -1636,7 +1656,17 @@ func receive_projectile(proj: EnemyProjectile) -> String:
 			camera_shake_requested.emit(0.14, 0.10)
 			state_feedback.emit("围巾肉盾挡下光弹！", Color(0.95, 0.68, 0.34))
 		return "blocked"
-	if current_state == MoveState.IRON_BALL or current_state == MoveState.IRON_JET or current_state == MoveState.DASH:
+	if current_state == MoveState.IRON_BALL:
+		if not energy_exhausted and (normal_energy > 0.001 or overcharge_energy > 0.001):
+			_spend_energy(max_normal_energy * iron_block_drain_ratio)
+			if audio_chime != null:
+				audio_chime.play_iron_clang()
+			camera_shake_requested.emit(0.16, 0.12)
+			state_feedback.emit("缩钟硬扛！大幅消耗能量（未卡准弹反窗）", Color(0.95, 0.72, 0.42))
+			if energy_exhausted:
+				_exit_iron_ball()
+			return "blocked"
+	elif current_state == MoveState.IRON_JET or current_state == MoveState.DASH:
 		if audio_chime != null:
 			audio_chime.play_iron_clang()
 		state_feedback.emit("硬扛光弹！（想拿爆槽请按 LB 精准弹反）", Color(0.84, 0.88, 0.94))
@@ -1833,7 +1863,7 @@ func _has_any_energy() -> bool:
 	return in_power_zone or (not energy_exhausted and (normal_energy > 0.001 or overcharge_energy > 0.001))
 
 
-## 优先花普通能量条；不够再扣爆槽（通电区普通条锁 100%，正常不会扣爆槽）
+## 优先花普通能量条；普通能量归零瞬间立刻消耗 1 格爆槽补满普通能量（D-54 备用电池制）
 func _spend_energy(cost: float) -> bool:
 	if in_power_zone:
 		normal_energy = max_normal_energy
@@ -1843,20 +1873,42 @@ func _spend_energy(cost: float) -> bool:
 		return false
 	if cost <= 0.0:
 		return true
-	var total: float = normal_energy + overcharge_energy
-	if total <= 0.001:
+	if normal_energy <= 0.001 and overcharge_energy <= 0.001:
 		normal_energy = 0.0
 		overcharge_energy = 0.0
 		_enter_exhausted_state()
 		return false
+
 	_energy_regen_delay = 0.25
-	if normal_energy >= cost:
-		normal_energy -= cost
-	else:
-		var remain: float = cost - normal_energy
-		normal_energy = 0.0
-		overcharge_energy = maxf(0.0, overcharge_energy - remain)
-	if normal_energy + overcharge_energy <= 0.001:
+	var remaining_cost: float = cost
+	var guard: int = 0
+	var overcharge_activated: bool = false
+
+	while remaining_cost > 0.0001 and guard < 6:
+		guard += 1
+		if normal_energy > 0.001:
+			var spent: float = minf(normal_energy, remaining_cost)
+			normal_energy -= spent
+			remaining_cost -= spent
+		if normal_energy <= 0.001:
+			normal_energy = 0.0
+			if overcharge_energy > 0.001:
+				if overcharge_energy >= 100.0:
+					overcharge_energy -= 100.0
+					normal_energy = max_normal_energy
+				else:
+					normal_energy = (overcharge_energy / 100.0) * max_normal_energy
+					overcharge_energy = 0.0
+				overcharge_activated = true
+			else:
+				break
+
+	if overcharge_activated:
+		state_feedback.emit("爆槽激活！普通能量瞬间补满", Color(1.0, 0.84, 0.28))
+		if audio_chime != null:
+			audio_chime.play_orb_pickup()
+
+	if normal_energy <= 0.001 and overcharge_energy <= 0.001:
 		normal_energy = 0.0
 		overcharge_energy = 0.0
 		_enter_exhausted_state()
@@ -1952,10 +2004,14 @@ func _update_visuals(delta: float) -> void:
 	if _magnet_ankle_arc_r != null:
 		_magnet_ankle_arc_r.visible = current_state == MoveState.MAGNET
 
-	# 身体金缮细腰环直接显示能量高低（常态与黑铁球顶钟共用同一材质！）
+	# 身体金缮细腰环直接显示能量高低（常态与黑铁球顶钟共用同一材质；弹反窗内亮金！）
+	var in_parry_tuck: bool = is_ball and current_state == MoveState.IRON_BALL and _parry_window_timer > 0.0
 	if _waist_ring_mat != null:
 		var ratio: float = clampf(normal_energy / maxf(1.0, max_normal_energy), 0.0, 1.0)
-		if energy_exhausted:
+		if in_parry_tuck:
+			_waist_ring_mat.emission = Color(1.0, 0.90, 0.28)
+			_waist_ring_mat.emission_energy_multiplier = 3.2
+		elif energy_exhausted:
 			var pulse: float = 0.55 + 0.35 * sin(_anim_time * 6.0)
 			_waist_ring_mat.emission = Color(0.88, 0.30, 0.22)
 			_waist_ring_mat.emission_energy_multiplier = pulse
@@ -1981,14 +2037,24 @@ func _update_visuals(delta: float) -> void:
 		if _normal_rig != null:
 			_normal_rig.rotation.z = lerp_angle(_normal_rig.rotation.z, 0.0, minf(1.0, delta * 14.0))
 		if _iron_wobble_pivot != null:
+			# D-55：弹反窗内整颗黑球缩藏进瓷铃铛里；弹反窗一过再“嘭”地掉出显形滚动！
+			var target_ball_scale: Vector3 = Vector3(0.14, 0.14, 0.14) if in_parry_tuck else Vector3.ONE
+			var target_ball_y: float = 0.22 if in_parry_tuck else 0.0
+			_iron_wobble_pivot.scale = _iron_wobble_pivot.scale.lerp(target_ball_scale, minf(1.0, delta * 26.0))
+			_iron_wobble_pivot.position.y = lerpf(_iron_wobble_pivot.position.y, target_ball_y, minf(1.0, delta * 26.0))
+			_iron_wobble_pivot.visible = (not in_parry_tuck) or _iron_wobble_pivot.scale.x > 0.26
 			# 滚动时顺速度旋转；平地推左右时滑稽微晃！
 			if _wobble_time > 0.0:
 				_iron_wobble_pivot.rotation.z = sin(_wobble_time) * 0.24
 			else:
 				_iron_wobble_pivot.rotation.z -= (velocity.x * 1.65) * delta
 		if _iron_bell_cap != null:
-			# D-53：铃铛永远朝上顶在黑球上面，只在平地推左右时轻轻跟着歪一下保持俏皮感
-			var target_cap_tilt: float = sin(_wobble_time) * 0.14 if _wobble_time > 0.0 else clampf(-velocity.x * 0.012, -0.14, 0.14)
+			# D-53 / D-55：弹反窗内铃铛扣低略撑宽，护住缩在里面的身体；窗过后抬回球顶！
+			var target_cap_y: float = -0.04 if in_parry_tuck else 0.36
+			var target_cap_scale: Vector3 = Vector3(1.24, 1.18, 1.24) if in_parry_tuck else Vector3.ONE
+			_iron_bell_cap.position.y = lerpf(_iron_bell_cap.position.y, target_cap_y, minf(1.0, delta * 24.0))
+			_iron_bell_cap.scale = _iron_bell_cap.scale.lerp(target_cap_scale, minf(1.0, delta * 24.0))
+			var target_cap_tilt: float = 0.0 if in_parry_tuck else (sin(_wobble_time) * 0.14 if _wobble_time > 0.0 else clampf(-velocity.x * 0.012, -0.14, 0.14))
 			_iron_bell_cap.rotation.z = lerp_angle(_iron_bell_cap.rotation.z, target_cap_tilt, minf(1.0, delta * 16.0))
 	else:
 		# 磁吸时整个立绘骨架对齐贴面法线（墙面横贴、天花板倒挂）；松手后平滑回正

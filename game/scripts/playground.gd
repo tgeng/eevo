@@ -201,11 +201,6 @@ func _refresh_hud() -> void:
 			power_badge.text = "力竭：需完全静止回满 100% 才可再用技能"
 		power_badge.add_theme_color_override("font_color", Color(0.95, 0.40, 0.34, 1.0))
 		power_badge.visible = true
-	elif player.normal_energy <= 0.05 and player.overcharge_energy > 0.05:
-		energy_panel.add_theme_stylebox_override("panel", _energy_border_power)
-		power_badge.text = "消耗爆槽中（普通蓝已空 · 耗尽后需回满 100%）"
-		power_badge.add_theme_color_override("font_color", Color(1.0, 0.84, 0.28, 1.0))
-		power_badge.visible = true
 	elif player.is_regenerating:
 		energy_panel.add_theme_stylebox_override("panel", _energy_border_normal)
 		power_badge.text = "回能：静止自动恢复中"
