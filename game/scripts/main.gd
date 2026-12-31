@@ -13,8 +13,8 @@ const ACTION_DESCRIPTIONS: Array[Dictionary] = [
 	{"name": &"magnet", "label": "磁力吸附（按住）", "keys": "手柄 B / F"},
 	{"name": &"grapple", "label": "红围巾抓钩", "keys": "手柄 X / J"},
 	{"name": &"chime", "label": "敲钟（0 耗蓝）", "keys": "手柄 Y / K"},
-	{"name": &"bell_tuck", "label": "缩钟 / 弹反 / 哑钟（下+LB=铁球）", "keys": "手柄 LB / L"},
-	{"name": &"dash_jet", "label": "冲刺 / 喷气（LB+RB=缩钟喷气）", "keys": "手柄 RB / Shift"},
+	{"name": &"bell_tuck", "label": "缩钟 / 弹反 / 哑钟（LB+A=铁球）", "keys": "手柄 LB / L"},
+	{"name": &"dash_jet", "label": "全向冲刺 / 按住持续喷气（LB+RB=缩钟喷气）", "keys": "手柄 RB / Shift"},
 	{"name": &"pause", "label": "暂停 / 退出（连按两次退出）", "keys": "手柄 Start / Esc"},
 ]
 
