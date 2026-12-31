@@ -1,0 +1,38 @@
+[gd_scene load_steps=4 format=3]
+
+[ext_resource type="Script" path="res://scripts/proto_radial_gravity.gd" id="1_proto"]
+[ext_resource type="Script" path="res://scripts/radial_eevo_player.gd" id="2_player"]
+
+[sub_resource type="Environment" id="Env_orbital"]
+background_mode = 1
+background_color = Color(0.043, 0.071, 0.133, 1)
+ambient_light_source = 2
+ambient_light_color = Color(0.32, 0.42, 0.56, 1)
+ambient_light_energy = 0.92
+
+[node name="ProtoRadialGravity" type="Node3D"]
+script = ExtResource("1_proto")
+
+[node name="WorldEnvironment" type="WorldEnvironment" parent="."]
+environment = SubResource("Env_orbital")
+
+[node name="SunLight" type="DirectionalLight3D" parent="."]
+transform = Transform3D(0.866025, -0.353553, 0.353553, 0, 0.707107, 0.707107, -0.5, -0.612372, 0.612372, 0, 12, 18)
+light_color = Color(1, 0.94, 0.82, 1)
+light_energy = 1.35
+
+[node name="FillLight" type="DirectionalLight3D" parent="."]
+transform = Transform3D(0.866025, 0.353553, -0.353553, 0, 0.707107, 0.707107, 0.5, -0.612372, 0.612372, 0, -8, 12)
+light_color = Color(0.56, 0.82, 0.96, 1)
+light_energy = 0.48
+
+[node name="Camera3D" type="Camera3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, -18.2, 24.5)
+current = true
+fov = 54.0
+
+[node name="EevoPlayer" type="CharacterBody3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, -20.4, 0)
+script = ExtResource("2_player")
+
+[node name="HUD" type="CanvasLayer" parent="."]
