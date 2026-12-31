@@ -1,0 +1,1560 @@
+[gd_scene load_steps=64 format=3]
+
+[ext_resource type="Script" path="res://scripts/playground.gd" id="1_pg"]
+[ext_resource type="Script" path="res://scripts/audio_chime.gd" id="2_audio"]
+[ext_resource type="Script" path="res://scripts/eevo_player.gd" id="3_player"]
+[ext_resource type="Script" path="res://scripts/wall_surface.gd" id="4_wall"]
+[ext_resource type="Script" path="res://scripts/save_bell.gd" id="5_save"]
+[ext_resource type="Script" path="res://scripts/power_zone.gd" id="6_power"]
+[ext_resource type="Script" path="res://scripts/chime_platform.gd" id="7_chimeplat"]
+[ext_resource type="Script" path="res://scripts/test_enemy.gd" id="8_enemy"]
+[ext_resource type="Script" path="res://scripts/spike_hazard.gd" id="9_spike"]
+[ext_resource type="Script" path="res://scripts/energy_orb.gd" id="10_orb"]
+[ext_resource type="Script" path="res://scripts/star_pickup.gd" id="11_star"]
+
+[sub_resource type="Environment" id="Env_ge"]
+background_mode = 1
+background_color = Color(0.062, 0.094, 0.156, 1)
+ambient_light_source = 2
+ambient_light_color = Color(0.28, 0.36, 0.50, 1)
+ambient_light_energy = 0.85
+
+[sub_resource type="StandardMaterial3D" id="Mat_solid"]
+albedo_color = Color(0.18, 0.25, 0.37, 1)
+roughness = 0.82
+
+[sub_resource type="StandardMaterial3D" id="Mat_trim_gold"]
+albedo_color = Color(0.76, 0.62, 0.33, 1)
+roughness = 0.45
+emission_enabled = true
+emission = Color(0.84, 0.66, 0.28, 1)
+emission_energy_multiplier = 0.28
+
+[sub_resource type="StandardMaterial3D" id="Mat_bg_ring_gold"]
+albedo_color = Color(0.32, 0.28, 0.22, 1)
+roughness = 0.6
+emission_enabled = true
+emission = Color(0.68, 0.52, 0.24, 1)
+emission_energy_multiplier = 0.18
+
+[sub_resource type="StandardMaterial3D" id="Mat_bg_ring_teal"]
+albedo_color = Color(0.14, 0.24, 0.32, 1)
+roughness = 0.7
+
+[sub_resource type="StandardMaterial3D" id="Mat_brittle"]
+transparency = 1
+albedo_color = Color(0.92, 0.94, 0.96, 0.72)
+roughness = 0.22
+emission_enabled = true
+emission = Color(0.72, 0.86, 0.94, 1)
+emission_energy_multiplier = 0.25
+
+[sub_resource type="StandardMaterial3D" id="Mat_crack"]
+albedo_color = Color(0.20, 0.26, 0.34, 1)
+roughness = 0.8
+
+[sub_resource type="StandardMaterial3D" id="Mat_iron"]
+albedo_color = Color(0.13, 0.14, 0.17, 1)
+metallic = 0.75
+roughness = 0.38
+
+[sub_resource type="StandardMaterial3D" id="Mat_rivet"]
+albedo_color = Color(0.62, 0.55, 0.42, 1)
+metallic = 0.8
+roughness = 0.35
+
+[sub_resource type="StandardMaterial3D" id="Mat_orange"]
+albedo_color = Color(0.95, 0.47, 0.14, 1)
+roughness = 0.38
+emission_enabled = true
+emission = Color(0.96, 0.42, 0.10, 1)
+emission_energy_multiplier = 0.38
+
+[sub_resource type="StandardMaterial3D" id="Mat_orange_stripe"]
+albedo_color = Color(1.0, 0.90, 0.66, 1)
+roughness = 0.4
+emission_enabled = true
+emission = Color(1.0, 0.85, 0.50, 1)
+emission_energy_multiplier = 0.55
+
+[sub_resource type="StandardMaterial3D" id="Mat_power_strip"]
+albedo_color = Color(1.0, 0.84, 0.26, 1)
+roughness = 0.3
+emission_enabled = true
+emission = Color(1.0, 0.80, 0.22, 1)
+emission_energy_multiplier = 1.3
+
+[sub_resource type="StandardMaterial3D" id="Mat_chime_plat"]
+albedo_color = Color(0.21, 0.29, 0.39, 1)
+roughness = 0.65
+
+[sub_resource type="StandardMaterial3D" id="Mat_chime_trim"]
+albedo_color = Color(0.32, 0.44, 0.56, 1)
+roughness = 0.4
+emission_enabled = true
+emission = Color(0.24, 0.36, 0.48, 1)
+emission_energy_multiplier = 0.25
+
+[sub_resource type="StandardMaterial3D" id="Mat_porcelain"]
+albedo_color = Color(0.93, 0.90, 0.83, 1)
+roughness = 0.42
+
+[sub_resource type="StandardMaterial3D" id="Mat_kintsugi"]
+albedo_color = Color(0.95, 0.78, 0.30, 1)
+metallic = 0.7
+roughness = 0.25
+emission_enabled = true
+emission = Color(0.32, 0.82, 0.86, 1)
+emission_energy_multiplier = 1.2
+
+[sub_resource type="StandardMaterial3D" id="Mat_gold_eye"]
+albedo_color = Color(0.96, 0.76, 0.26, 1)
+roughness = 0.3
+emission_enabled = true
+emission = Color(0.98, 0.74, 0.24, 1)
+emission_energy_multiplier = 1.2
+
+[sub_resource type="StandardMaterial3D" id="Mat_charcoal"]
+albedo_color = Color(0.11, 0.12, 0.15, 1)
+roughness = 0.75
+
+[sub_resource type="StandardMaterial3D" id="Mat_cinnabar"]
+albedo_color = Color(0.79, 0.27, 0.19, 1)
+roughness = 0.72
+
+[sub_resource type="StandardMaterial3D" id="Mat_iron_ball"]
+albedo_color = Color(0.16, 0.18, 0.22, 1)
+metallic = 0.86
+roughness = 0.26
+
+[sub_resource type="StandardMaterial3D" id="Mat_spike"]
+albedo_color = Color(0.86, 0.18, 0.34, 1)
+roughness = 0.32
+emission_enabled = true
+emission = Color(0.92, 0.16, 0.36, 1)
+emission_energy_multiplier = 0.85
+
+[sub_resource type="StandardMaterial3D" id="Mat_orb_core"]
+albedo_color = Color(0.36, 0.94, 0.86, 1)
+roughness = 0.2
+emission_enabled = true
+emission = Color(0.28, 0.92, 0.82, 1)
+emission_energy_multiplier = 1.8
+
+[sub_resource type="StandardMaterial3D" id="Mat_star"]
+albedo_color = Color(1.0, 0.86, 0.28, 1)
+metallic = 0.55
+roughness = 0.22
+emission_enabled = true
+emission = Color(1.0, 0.80, 0.22, 1)
+emission_energy_multiplier = 1.6
+
+[sub_resource type="StandardMaterial3D" id="Mat_save_bell"]
+albedo_color = Color(0.92, 0.74, 0.30, 1)
+metallic = 0.65
+roughness = 0.30
+emission_enabled = true
+emission = Color(0.95, 0.72, 0.24, 1)
+emission_energy_multiplier = 0.45
+
+[sub_resource type="StandardMaterial3D" id="Mat_ring_gold"]
+transparency = 1
+albedo_color = Color(1.0, 0.84, 0.28, 0.85)
+emission_enabled = true
+emission = Color(1.0, 0.80, 0.24, 1)
+emission_energy_multiplier = 2.0
+
+[sub_resource type="StandardMaterial3D" id="Mat_ring_gold_2"]
+transparency = 1
+albedo_color = Color(1.0, 0.84, 0.28, 0.7)
+emission_enabled = true
+emission = Color(1.0, 0.80, 0.24, 1)
+emission_energy_multiplier = 1.8
+
+[sub_resource type="StandardMaterial3D" id="Mat_ring_parry"]
+transparency = 1
+albedo_color = Color(1.0, 0.86, 0.26, 0.85)
+emission_enabled = true
+emission = Color(1.0, 0.84, 0.22, 1)
+emission_energy_multiplier = 2.6
+
+[sub_resource type="StandardMaterial3D" id="Mat_ring_jelly"]
+transparency = 1
+albedo_color = Color(0.94, 0.98, 1.0, 0.9)
+emission_enabled = true
+emission = Color(0.88, 0.96, 1.0, 1)
+emission_energy_multiplier = 2.4
+
+[sub_resource type="StandardMaterial3D" id="Mat_ring_save"]
+transparency = 1
+albedo_color = Color(1.0, 0.86, 0.36, 0.8)
+emission_enabled = true
+emission = Color(1.0, 0.84, 0.32, 1)
+emission_energy_multiplier = 2.0
+
+[sub_resource type="StandardMaterial3D" id="Mat_jet_cone"]
+transparency = 1
+albedo_color = Color(1.0, 0.62, 0.16, 0.85)
+emission_enabled = true
+emission = Color(1.0, 0.56, 0.12, 1)
+emission_energy_multiplier = 2.8
+
+[sub_resource type="StandardMaterial3D" id="Mat_enemy_body"]
+albedo_color = Color(0.46, 0.33, 0.22, 1)
+metallic = 0.45
+roughness = 0.52
+
+[sub_resource type="StandardMaterial3D" id="Mat_enemy_eye"]
+albedo_color = Color(1.0, 0.42, 0.22, 1)
+emission_enabled = true
+emission = Color(1.0, 0.34, 0.16, 1)
+emission_energy_multiplier = 1.5
+
+[sub_resource type="CapsuleShape3D" id="Shape_player_normal"]
+radius = 0.34
+height = 1.24
+
+[sub_resource type="SphereShape3D" id="Shape_player_iron"]
+radius = 0.46
+
+[sub_resource type="CapsuleShape3D" id="Shape_enemy"]
+radius = 0.46
+height = 1.48
+
+[sub_resource type="BoxShape3D" id="Shape_floor_left"]
+size = Vector3(19, 5, 3.2)
+
+[sub_resource type="BoxMesh" id="Mesh_floor_left"]
+size = Vector3(19, 5, 3.2)
+
+[sub_resource type="BoxMesh" id="Mesh_trim_left"]
+size = Vector3(19, 0.16, 3.28)
+
+[sub_resource type="BoxShape3D" id="Shape_ledge_left"]
+size = Vector3(4.4, 0.7, 2.8)
+
+[sub_resource type="BoxMesh" id="Mesh_ledge_left"]
+size = Vector3(4.4, 0.7, 2.8)
+
+[sub_resource type="BoxShape3D" id="Shape_floor_mid"]
+size = Vector3(10.6, 5, 3.2)
+
+[sub_resource type="BoxMesh" id="Mesh_floor_mid"]
+size = Vector3(10.6, 5, 3.2)
+
+[sub_resource type="BoxMesh" id="Mesh_trim_mid"]
+size = Vector3(10.6, 0.16, 3.28)
+
+[sub_resource type="BoxShape3D" id="Shape_floor_right"]
+size = Vector3(23.8, 5, 3.2)
+
+[sub_resource type="BoxMesh" id="Mesh_floor_right"]
+size = Vector3(23.8, 5, 3.2)
+
+[sub_resource type="BoxMesh" id="Mesh_trim_right"]
+size = Vector3(23.8, 0.16, 3.28)
+
+[sub_resource type="BoxShape3D" id="Shape_ramp_up"]
+size = Vector3(4.72, 0.8, 3.2)
+
+[sub_resource type="BoxMesh" id="Mesh_ramp_up"]
+size = Vector3(4.72, 0.8, 3.2)
+
+[sub_resource type="BoxShape3D" id="Shape_deck_top"]
+size = Vector3(1.8, 2.8, 3.2)
+
+[sub_resource type="BoxMesh" id="Mesh_deck_top"]
+size = Vector3(1.8, 2.8, 3.2)
+
+[sub_resource type="BoxShape3D" id="Shape_ramp_down"]
+size = Vector3(5.56, 0.8, 3.2)
+
+[sub_resource type="BoxMesh" id="Mesh_ramp_down"]
+size = Vector3(5.56, 0.8, 3.2)
+
+[sub_resource type="BoxShape3D" id="Shape_ramp_bevel"]
+size = Vector3(1.78, 0.4, 3.2)
+
+[sub_resource type="BoxMesh" id="Mesh_ramp_bevel"]
+size = Vector3(1.78, 0.4, 3.2)
+
+[sub_resource type="BoxShape3D" id="Shape_brittle"]
+size = Vector3(0.75, 2.9, 2.4)
+
+[sub_resource type="BoxMesh" id="Mesh_brittle"]
+size = Vector3(0.75, 2.9, 2.4)
+
+[sub_resource type="BoxShape3D" id="Shape_iron"]
+size = Vector3(0.9, 2.7, 2.4)
+
+[sub_resource type="BoxMesh" id="Mesh_iron"]
+size = Vector3(0.9, 2.7, 2.4)
+
+[sub_resource type="BoxShape3D" id="Shape_orange_kicker"]
+size = Vector3(3.8, 0.55, 2.6)
+
+[sub_resource type="BoxMesh" id="Mesh_orange_kicker"]
+size = Vector3(3.8, 0.55, 2.6)
+
+[sub_resource type="BoxShape3D" id="Shape_orange_wall"]
+size = Vector3(0.65, 4.8, 2.6)
+
+[sub_resource type="BoxMesh" id="Mesh_orange_wall"]
+size = Vector3(0.65, 4.8, 2.6)
+
+[sub_resource type="BoxShape3D" id="Shape_boundary"]
+size = Vector3(2, 28, 3.4)
+
+[sub_resource type="BoxMesh" id="Mesh_boundary"]
+size = Vector3(2, 28, 3.4)
+
+[sub_resource type="BoxShape3D" id="Shape_sky_plat"]
+size = Vector3(4.8, 0.7, 2.8)
+
+[sub_resource type="BoxMesh" id="Mesh_sky_plat"]
+size = Vector3(4.8, 0.7, 2.8)
+
+[sub_resource type="BoxShape3D" id="Shape_chime_plat"]
+size = Vector3(3.4, 0.6, 2.6)
+
+[sub_resource type="BoxMesh" id="Mesh_chime_plat"]
+size = Vector3(3.4, 0.6, 2.6)
+
+[sub_resource type="BoxShape3D" id="Shape_power_zone"]
+size = Vector3(6.4, 2.2, 2.6)
+
+[sub_resource type="BoxShape3D" id="Shape_save_bell"]
+size = Vector3(1.8, 2.8, 2.4)
+
+[sub_resource type="BoxShape3D" id="Shape_spikes"]
+size = Vector3(3.9, 1.15, 2.6)
+
+[sub_resource type="SphereShape3D" id="Shape_orb"]
+radius = 0.55
+
+[sub_resource type="SphereShape3D" id="Shape_star"]
+radius = 0.62
+
+[sub_resource type="CylinderMesh" id="Mesh_bell_head"]
+top_radius = 0.22
+bottom_radius = 0.46
+height = 0.66
+radial_segments = 24
+
+[sub_resource type="TorusMesh" id="Mesh_torus_thin"]
+inner_radius = 0.34
+outer_radius = 0.40
+rings = 24
+ring_segments = 12
+
+[sub_resource type="TorusMesh" id="Mesh_torus_ring"]
+inner_radius = 0.42
+outer_radius = 0.48
+rings = 28
+ring_segments = 10
+
+[sub_resource type="SphereMesh" id="Mesh_eye"]
+radius = 0.13
+height = 0.26
+
+[sub_resource type="CapsuleMesh" id="Mesh_body_drop"]
+radius = 0.14
+height = 0.52
+
+[sub_resource type="CylinderMesh" id="Mesh_leg"]
+top_radius = 0.045
+bottom_radius = 0.035
+height = 0.34
+
+[sub_resource type="BoxMesh" id="Mesh_scarf_wing"]
+size = Vector3(0.95, 0.11, 0.08)
+
+[sub_resource type="SphereMesh" id="Mesh_iron_ball"]
+radius = 0.46
+height = 0.92
+radial_segments = 24
+rings = 14
+
+[sub_resource type="BoxShape3D" id="Shape_pit_bottom"]
+size = Vector3(5.0, 1.0, 3.2)
+
+[sub_resource type="BoxMesh" id="Mesh_pit_bottom"]
+size = Vector3(5.0, 1.0, 3.2)
+
+[sub_resource type="BoxMesh" id="Mesh_star_gem"]
+size = Vector3(0.62, 0.62, 0.62)
+
+[sub_resource type="CylinderMesh" id="Mesh_cone"]
+top_radius = 0.0
+bottom_radius = 0.28
+height = 0.85
+radial_segments = 16
+
+[sub_resource type="StyleBoxFlat" id="Style_hud_panel"]
+bg_color = Color(0.055, 0.085, 0.145, 0.82)
+border_width_left = 1
+border_width_top = 1
+border_width_right = 1
+border_width_bottom = 1
+border_color = Color(0.82, 0.66, 0.32, 0.52)
+corner_radius_top_left = 10
+corner_radius_top_right = 10
+corner_radius_bottom_right = 10
+corner_radius_bottom_left = 10
+content_margin_left = 16.0
+content_margin_top = 12.0
+content_margin_right = 16.0
+content_margin_bottom = 12.0
+
+[sub_resource type="StyleBoxFlat" id="Style_hint_panel"]
+bg_color = Color(0.05, 0.08, 0.13, 0.78)
+border_width_left = 1
+border_width_top = 1
+border_width_right = 1
+border_width_bottom = 1
+border_color = Color(0.32, 0.62, 0.70, 0.42)
+corner_radius_top_left = 8
+corner_radius_top_right = 8
+corner_radius_bottom_right = 8
+corner_radius_bottom_left = 8
+content_margin_left = 14.0
+content_margin_top = 8.0
+content_margin_right = 14.0
+content_margin_bottom = 8.0
+
+[sub_resource type="StyleBoxFlat" id="Style_bar_bg"]
+bg_color = Color(0.08, 0.14, 0.20, 0.9)
+corner_radius_top_left = 3
+corner_radius_top_right = 3
+corner_radius_bottom_right = 3
+corner_radius_bottom_left = 3
+
+[sub_resource type="StyleBoxFlat" id="Style_bar_fill"]
+bg_color = Color(0.28, 0.86, 0.84, 1)
+corner_radius_top_left = 3
+corner_radius_top_right = 3
+corner_radius_bottom_right = 3
+corner_radius_bottom_left = 3
+
+[node name="Playground" type="Node3D"]
+script = ExtResource("1_pg")
+
+[node name="AudioChime" type="Node" parent="."]
+script = ExtResource("2_audio")
+
+[node name="WorldEnvironment" type="WorldEnvironment" parent="."]
+environment = SubResource("Env_ge")
+
+[node name="SunLight" type="DirectionalLight3D" parent="."]
+rotation = Vector3(-0.48, 0.45, 0.0)
+light_color = Color(1.0, 0.92, 0.78, 1)
+light_energy = 1.35
+shadow_enabled = true
+
+[node name="RimLight" type="DirectionalLight3D" parent="."]
+rotation = Vector3(-0.30, -2.55, 0.0)
+light_color = Color(0.45, 0.84, 0.92, 1)
+light_energy = 0.48
+
+[node name="Camera3D" type="Camera3D" parent="."]
+position = Vector3(-14.0, 2.8, 20.5)
+fov = 42.0
+
+[node name="BackgroundRings" type="Node3D" parent="."]
+
+[node name="OuterGoldRing" type="MeshInstance3D" parent="BackgroundRings"]
+position = Vector3(3.0, 7.0, -14.0)
+rotation = Vector3(1.5708, 0.0, 0.0)
+scale = Vector3(38.0, 1.0, 38.0)
+mesh = SubResource("Mesh_torus_thin")
+surface_material_override/0 = SubResource("Mat_bg_ring_gold")
+
+[node name="InnerTealRing" type="MeshInstance3D" parent="BackgroundRings"]
+position = Vector3(3.0, 7.0, -10.5)
+rotation = Vector3(1.5708, 0.0, 0.0)
+scale = Vector3(24.0, 1.0, 24.0)
+mesh = SubResource("Mesh_torus_thin")
+surface_material_override/0 = SubResource("Mat_bg_ring_teal")
+
+[node name="Geometry" type="Node3D" parent="."]
+
+[node name="FloorLeft" type="StaticBody3D" parent="Geometry"]
+position = Vector3(-15.5, -2.5, 0.0)
+script = ExtResource("4_wall")
+
+[node name="CollisionShape3D" type="CollisionShape3D" parent="Geometry/FloorLeft"]
+shape = SubResource("Shape_floor_left")
+
+[node name="VisualRoot" type="Node3D" parent="Geometry/FloorLeft"]
+
+[node name="Body" type="MeshInstance3D" parent="Geometry/FloorLeft/VisualRoot"]
+mesh = SubResource("Mesh_floor_left")
+surface_material_override/0 = SubResource("Mat_solid")
+
+[node name="Trim" type="MeshInstance3D" parent="Geometry/FloorLeft/VisualRoot"]
+position = Vector3(0.0, 2.42, 0.0)
+mesh = SubResource("Mesh_trim_left")
+surface_material_override/0 = SubResource("Mat_trim_gold")
+
+[node name="LedgeLeftStar" type="StaticBody3D" parent="Geometry"]
+position = Vector3(-17.0, 6.25, 0.0)
+script = ExtResource("4_wall")
+
+[node name="CollisionShape3D" type="CollisionShape3D" parent="Geometry/LedgeLeftStar"]
+shape = SubResource("Shape_ledge_left")
+
+[node name="VisualRoot" type="Node3D" parent="Geometry/LedgeLeftStar"]
+
+[node name="Body" type="MeshInstance3D" parent="Geometry/LedgeLeftStar/VisualRoot"]
+mesh = SubResource("Mesh_ledge_left")
+surface_material_override/0 = SubResource("Mat_solid")
+
+[node name="PitBottom" type="StaticBody3D" parent="Geometry"]
+position = Vector3(-3.9, -4.6, 0.0)
+script = ExtResource("4_wall")
+
+[node name="CollisionShape3D" type="CollisionShape3D" parent="Geometry/PitBottom"]
+shape = SubResource("Shape_pit_bottom")
+
+[node name="VisualRoot" type="Node3D" parent="Geometry/PitBottom"]
+
+[node name="Body" type="MeshInstance3D" parent="Geometry/PitBottom/VisualRoot"]
+mesh = SubResource("Mesh_pit_bottom")
+surface_material_override/0 = SubResource("Mat_solid")
+
+[node name="FloorCourtyard" type="StaticBody3D" parent="Geometry"]
+position = Vector3(3.5, -2.5, 0.0)
+script = ExtResource("4_wall")
+
+[node name="CollisionShape3D" type="CollisionShape3D" parent="Geometry/FloorCourtyard"]
+shape = SubResource("Shape_floor_mid")
+
+[node name="VisualRoot" type="Node3D" parent="Geometry/FloorCourtyard"]
+
+[node name="Body" type="MeshInstance3D" parent="Geometry/FloorCourtyard/VisualRoot"]
+mesh = SubResource("Mesh_floor_mid")
+surface_material_override/0 = SubResource("Mat_solid")
+
+[node name="Trim" type="MeshInstance3D" parent="Geometry/FloorCourtyard/VisualRoot"]
+position = Vector3(0.0, 2.42, 0.0)
+mesh = SubResource("Mesh_trim_mid")
+surface_material_override/0 = SubResource("Mat_trim_gold")
+
+[node name="FloorRightRunway" type="StaticBody3D" parent="Geometry"]
+position = Vector3(20.7, -2.5, 0.0)
+script = ExtResource("4_wall")
+
+[node name="CollisionShape3D" type="CollisionShape3D" parent="Geometry/FloorRightRunway"]
+shape = SubResource("Shape_floor_right")
+
+[node name="VisualRoot" type="Node3D" parent="Geometry/FloorRightRunway"]
+
+[node name="Body" type="MeshInstance3D" parent="Geometry/FloorRightRunway/VisualRoot"]
+mesh = SubResource("Mesh_floor_right")
+surface_material_override/0 = SubResource("Mat_solid")
+
+[node name="Trim" type="MeshInstance3D" parent="Geometry/FloorRightRunway/VisualRoot"]
+position = Vector3(0.0, 2.42, 0.0)
+mesh = SubResource("Mesh_trim_right")
+surface_material_override/0 = SubResource("Mat_trim_gold")
+
+[node name="RampUp" type="StaticBody3D" parent="Geometry"]
+position = Vector3(10.94, 1.08, 0.0)
+rotation = Vector3(0.0, 0.0, 0.635)
+script = ExtResource("4_wall")
+
+[node name="CollisionShape3D" type="CollisionShape3D" parent="Geometry/RampUp"]
+shape = SubResource("Shape_ramp_up")
+
+[node name="VisualRoot" type="Node3D" parent="Geometry/RampUp"]
+
+[node name="Body" type="MeshInstance3D" parent="Geometry/RampUp/VisualRoot"]
+mesh = SubResource("Mesh_ramp_up")
+surface_material_override/0 = SubResource("Mat_solid")
+
+[node name="SlopeDeck" type="StaticBody3D" parent="Geometry"]
+position = Vector3(13.5, 1.4, 0.0)
+script = ExtResource("4_wall")
+
+[node name="CollisionShape3D" type="CollisionShape3D" parent="Geometry/SlopeDeck"]
+shape = SubResource("Shape_deck_top")
+
+[node name="VisualRoot" type="Node3D" parent="Geometry/SlopeDeck"]
+
+[node name="Body" type="MeshInstance3D" parent="Geometry/SlopeDeck/VisualRoot"]
+mesh = SubResource("Mesh_deck_top")
+surface_material_override/0 = SubResource("Mat_solid")
+
+[node name="RampDown" type="StaticBody3D" parent="Geometry"]
+position = Vector3(16.6, 1.05, 0.0)
+rotation = Vector3(0.0, 0.0, -0.528)
+script = ExtResource("4_wall")
+
+[node name="CollisionShape3D" type="CollisionShape3D" parent="Geometry/RampDown"]
+shape = SubResource("Shape_ramp_down")
+
+[node name="VisualRoot" type="Node3D" parent="Geometry/RampDown"]
+
+[node name="Body" type="MeshInstance3D" parent="Geometry/RampDown/VisualRoot"]
+mesh = SubResource("Mesh_ramp_down")
+surface_material_override/0 = SubResource("Mat_solid")
+
+[node name="RampDownBevel" type="StaticBody3D" parent="Geometry"]
+position = Vector3(18.7, 0.05, 0.0)
+rotation = Vector3(0.0, 0.0, -0.22)
+script = ExtResource("4_wall")
+
+[node name="CollisionShape3D" type="CollisionShape3D" parent="Geometry/RampDownBevel"]
+shape = SubResource("Shape_ramp_bevel")
+
+[node name="VisualRoot" type="Node3D" parent="Geometry/RampDownBevel"]
+
+[node name="Body" type="MeshInstance3D" parent="Geometry/RampDownBevel/VisualRoot"]
+mesh = SubResource("Mesh_ramp_bevel")
+surface_material_override/0 = SubResource("Mat_solid")
+
+[node name="BrittleWall" type="StaticBody3D" parent="Geometry"]
+position = Vector3(20.8, 1.45, 0.0)
+script = ExtResource("4_wall")
+surface_kind = 1
+block_size = Vector3(0.75, 2.9, 2.4)
+
+[node name="CollisionShape3D" type="CollisionShape3D" parent="Geometry/BrittleWall"]
+shape = SubResource("Shape_brittle")
+
+[node name="VisualRoot" type="Node3D" parent="Geometry/BrittleWall"]
+
+[node name="Body" type="MeshInstance3D" parent="Geometry/BrittleWall/VisualRoot"]
+mesh = SubResource("Mesh_brittle")
+surface_material_override/0 = SubResource("Mat_brittle")
+
+[node name="Crack1" type="MeshInstance3D" parent="Geometry/BrittleWall/VisualRoot"]
+position = Vector3(0.0, 0.65, 1.21)
+rotation = Vector3(0.0, 0.0, 0.58)
+scale = Vector3(0.10, 1.1, 0.06)
+mesh = SubResource("Mesh_scarf_wing")
+surface_material_override/0 = SubResource("Mat_crack")
+
+[node name="Crack2" type="MeshInstance3D" parent="Geometry/BrittleWall/VisualRoot"]
+position = Vector3(0.02, -0.15, 1.21)
+rotation = Vector3(0.0, 0.0, -0.62)
+scale = Vector3(0.10, 1.2, 0.06)
+mesh = SubResource("Mesh_scarf_wing")
+surface_material_override/0 = SubResource("Mat_crack")
+
+[node name="Crack3" type="MeshInstance3D" parent="Geometry/BrittleWall/VisualRoot"]
+position = Vector3(-0.04, -0.82, 1.21)
+rotation = Vector3(0.0, 0.0, 0.44)
+scale = Vector3(0.10, 0.9, 0.06)
+mesh = SubResource("Mesh_scarf_wing")
+surface_material_override/0 = SubResource("Mat_crack")
+
+[node name="IronWall" type="StaticBody3D" parent="Geometry"]
+position = Vector3(23.6, 1.35, 0.0)
+script = ExtResource("4_wall")
+surface_kind = 2
+block_size = Vector3(0.9, 2.7, 2.4)
+
+[node name="CollisionShape3D" type="CollisionShape3D" parent="Geometry/IronWall"]
+shape = SubResource("Shape_iron")
+
+[node name="VisualRoot" type="Node3D" parent="Geometry/IronWall"]
+
+[node name="Body" type="MeshInstance3D" parent="Geometry/IronWall/VisualRoot"]
+mesh = SubResource("Mesh_iron")
+surface_material_override/0 = SubResource("Mat_iron")
+
+[node name="RivetTL" type="MeshInstance3D" parent="Geometry/IronWall/VisualRoot"]
+position = Vector3(-0.26, 1.0, 1.22)
+scale = Vector3(0.7, 0.7, 0.5)
+mesh = SubResource("Mesh_eye")
+surface_material_override/0 = SubResource("Mat_rivet")
+
+[node name="RivetTR" type="MeshInstance3D" parent="Geometry/IronWall/VisualRoot"]
+position = Vector3(0.26, 1.0, 1.22)
+scale = Vector3(0.7, 0.7, 0.5)
+mesh = SubResource("Mesh_eye")
+surface_material_override/0 = SubResource("Mat_rivet")
+
+[node name="RivetBL" type="MeshInstance3D" parent="Geometry/IronWall/VisualRoot"]
+position = Vector3(-0.26, -1.0, 1.22)
+scale = Vector3(0.7, 0.7, 0.5)
+mesh = SubResource("Mesh_eye")
+surface_material_override/0 = SubResource("Mat_rivet")
+
+[node name="RivetBR" type="MeshInstance3D" parent="Geometry/IronWall/VisualRoot"]
+position = Vector3(0.26, -1.0, 1.22)
+scale = Vector3(0.7, 0.7, 0.5)
+mesh = SubResource("Mesh_eye")
+surface_material_override/0 = SubResource("Mat_rivet")
+
+[node name="OrangeKicker" type="StaticBody3D" parent="Geometry"]
+position = Vector3(28.2, 0.42, 0.0)
+rotation = Vector3(0.0, 0.0, 0.14)
+script = ExtResource("4_wall")
+surface_kind = 3
+bounce_speed_min = 16.5
+bounce_speed_max = 26.5
+
+[node name="CollisionShape3D" type="CollisionShape3D" parent="Geometry/OrangeKicker"]
+shape = SubResource("Shape_orange_kicker")
+
+[node name="VisualRoot" type="Node3D" parent="Geometry/OrangeKicker"]
+
+[node name="Body" type="MeshInstance3D" parent="Geometry/OrangeKicker/VisualRoot"]
+mesh = SubResource("Mesh_orange_kicker")
+surface_material_override/0 = SubResource("Mat_orange")
+
+[node name="Stripe" type="MeshInstance3D" parent="Geometry/OrangeKicker/VisualRoot"]
+position = Vector3(0.0, 0.28, 0.0)
+scale = Vector3(3.2, 0.8, 22.0)
+mesh = SubResource("Mesh_scarf_wing")
+surface_material_override/0 = SubResource("Mat_orange_stripe")
+
+[node name="OrangeWallL1" type="StaticBody3D" parent="Geometry"]
+position = Vector3(25.4, 4.4, 0.0)
+rotation = Vector3(0.0, 0.0, 0.175)
+script = ExtResource("4_wall")
+surface_kind = 3
+bounce_speed_min = 16.5
+bounce_speed_max = 26.5
+
+[node name="CollisionShape3D" type="CollisionShape3D" parent="Geometry/OrangeWallL1"]
+shape = SubResource("Shape_orange_wall")
+
+[node name="VisualRoot" type="Node3D" parent="Geometry/OrangeWallL1"]
+
+[node name="Body" type="MeshInstance3D" parent="Geometry/OrangeWallL1/VisualRoot"]
+mesh = SubResource("Mesh_orange_wall")
+surface_material_override/0 = SubResource("Mat_orange")
+
+[node name="Stripe" type="MeshInstance3D" parent="Geometry/OrangeWallL1/VisualRoot"]
+position = Vector3(0.32, 0.0, 0.0)
+scale = Vector3(0.14, 34.0, 22.0)
+mesh = SubResource("Mesh_scarf_wing")
+surface_material_override/0 = SubResource("Mat_orange_stripe")
+
+[node name="OrangeWallR1" type="StaticBody3D" parent="Geometry"]
+position = Vector3(30.8, 7.6, 0.0)
+rotation = Vector3(0.0, 0.0, -0.175)
+script = ExtResource("4_wall")
+surface_kind = 3
+bounce_speed_min = 16.5
+bounce_speed_max = 26.5
+
+[node name="CollisionShape3D" type="CollisionShape3D" parent="Geometry/OrangeWallR1"]
+shape = SubResource("Shape_orange_wall")
+
+[node name="VisualRoot" type="Node3D" parent="Geometry/OrangeWallR1"]
+
+[node name="Body" type="MeshInstance3D" parent="Geometry/OrangeWallR1/VisualRoot"]
+mesh = SubResource("Mesh_orange_wall")
+surface_material_override/0 = SubResource("Mat_orange")
+
+[node name="Stripe" type="MeshInstance3D" parent="Geometry/OrangeWallR1/VisualRoot"]
+position = Vector3(-0.32, 0.0, 0.0)
+scale = Vector3(0.14, 34.0, 22.0)
+mesh = SubResource("Mesh_scarf_wing")
+surface_material_override/0 = SubResource("Mat_orange_stripe")
+
+[node name="OrangeWallL2" type="StaticBody3D" parent="Geometry"]
+position = Vector3(25.4, 11.4, 0.0)
+rotation = Vector3(0.0, 0.0, 0.175)
+script = ExtResource("4_wall")
+surface_kind = 3
+bounce_speed_min = 16.5
+bounce_speed_max = 26.5
+
+[node name="CollisionShape3D" type="CollisionShape3D" parent="Geometry/OrangeWallL2"]
+shape = SubResource("Shape_orange_wall")
+
+[node name="VisualRoot" type="Node3D" parent="Geometry/OrangeWallL2"]
+
+[node name="Body" type="MeshInstance3D" parent="Geometry/OrangeWallL2/VisualRoot"]
+mesh = SubResource("Mesh_orange_wall")
+surface_material_override/0 = SubResource("Mat_orange")
+
+[node name="Stripe" type="MeshInstance3D" parent="Geometry/OrangeWallL2/VisualRoot"]
+position = Vector3(0.32, 0.0, 0.0)
+scale = Vector3(0.14, 34.0, 22.0)
+mesh = SubResource("Mesh_scarf_wing")
+surface_material_override/0 = SubResource("Mat_orange_stripe")
+
+[node name="OrangeWallR2" type="StaticBody3D" parent="Geometry"]
+position = Vector3(30.8, 14.2, 0.0)
+rotation = Vector3(0.0, 0.0, -0.175)
+script = ExtResource("4_wall")
+surface_kind = 3
+bounce_speed_min = 16.5
+bounce_speed_max = 26.5
+
+[node name="CollisionShape3D" type="CollisionShape3D" parent="Geometry/OrangeWallR2"]
+shape = SubResource("Shape_orange_wall")
+
+[node name="VisualRoot" type="Node3D" parent="Geometry/OrangeWallR2"]
+
+[node name="Body" type="MeshInstance3D" parent="Geometry/OrangeWallR2/VisualRoot"]
+mesh = SubResource("Mesh_orange_wall")
+surface_material_override/0 = SubResource("Mat_orange")
+
+[node name="Stripe" type="MeshInstance3D" parent="Geometry/OrangeWallR2/VisualRoot"]
+position = Vector3(-0.32, 0.0, 0.0)
+scale = Vector3(0.14, 34.0, 22.0)
+mesh = SubResource("Mesh_scarf_wing")
+surface_material_override/0 = SubResource("Mat_orange_stripe")
+
+[node name="TowerTopDeck" type="StaticBody3D" parent="Geometry"]
+position = Vector3(22.6, 15.65, 0.0)
+script = ExtResource("4_wall")
+
+[node name="CollisionShape3D" type="CollisionShape3D" parent="Geometry/TowerTopDeck"]
+shape = SubResource("Shape_ledge_left")
+
+[node name="VisualRoot" type="Node3D" parent="Geometry/TowerTopDeck"]
+
+[node name="Body" type="MeshInstance3D" parent="Geometry/TowerTopDeck/VisualRoot"]
+mesh = SubResource("Mesh_ledge_left")
+surface_material_override/0 = SubResource("Mat_solid")
+
+[node name="SkyPlatform" type="StaticBody3D" parent="Geometry"]
+position = Vector3(0.8, 14.0, 0.0)
+script = ExtResource("4_wall")
+
+[node name="CollisionShape3D" type="CollisionShape3D" parent="Geometry/SkyPlatform"]
+shape = SubResource("Shape_sky_plat")
+
+[node name="VisualRoot" type="Node3D" parent="Geometry/SkyPlatform"]
+
+[node name="Body" type="MeshInstance3D" parent="Geometry/SkyPlatform/VisualRoot"]
+mesh = SubResource("Mesh_sky_plat")
+surface_material_override/0 = SubResource("Mat_solid")
+
+[node name="LeftBoundary" type="StaticBody3D" parent="Geometry"]
+position = Vector3(-26.0, 8.0, 0.0)
+script = ExtResource("4_wall")
+
+[node name="CollisionShape3D" type="CollisionShape3D" parent="Geometry/LeftBoundary"]
+shape = SubResource("Shape_boundary")
+
+[node name="VisualRoot" type="Node3D" parent="Geometry/LeftBoundary"]
+
+[node name="Body" type="MeshInstance3D" parent="Geometry/LeftBoundary/VisualRoot"]
+mesh = SubResource("Mesh_boundary")
+surface_material_override/0 = SubResource("Mat_solid")
+
+[node name="RightBoundary" type="StaticBody3D" parent="Geometry"]
+position = Vector3(33.2, 9.0, 0.0)
+script = ExtResource("4_wall")
+
+[node name="CollisionShape3D" type="CollisionShape3D" parent="Geometry/RightBoundary"]
+shape = SubResource("Shape_boundary")
+
+[node name="VisualRoot" type="Node3D" parent="Geometry/RightBoundary"]
+
+[node name="Body" type="MeshInstance3D" parent="Geometry/RightBoundary/VisualRoot"]
+mesh = SubResource("Mesh_boundary")
+surface_material_override/0 = SubResource("Mat_solid")
+
+[node name="Interactables" type="Node3D" parent="."]
+
+[node name="ChimeRailGuide" type="MeshInstance3D" parent="Interactables"]
+position = Vector3(-22.2, 4.2, -0.75)
+scale = Vector3(0.18, 52.0, 1.2)
+mesh = SubResource("Mesh_scarf_wing")
+surface_material_override/0 = SubResource("Mat_trim_gold")
+
+[node name="ChimePlatform" type="AnimatableBody3D" parent="Interactables"]
+position = Vector3(-22.2, 1.6, 0.0)
+script = ExtResource("7_chimeplat")
+move_offset = Vector3(0.0, 5.2, 0.0)
+move_speed = 2.6
+
+[node name="CollisionShape3D" type="CollisionShape3D" parent="Interactables/ChimePlatform"]
+shape = SubResource("Shape_chime_plat")
+
+[node name="PlatformMesh" type="MeshInstance3D" parent="Interactables/ChimePlatform"]
+mesh = SubResource("Mesh_chime_plat")
+surface_material_override/0 = SubResource("Mat_chime_plat")
+
+[node name="ActiveTrim" type="MeshInstance3D" parent="Interactables/ChimePlatform"]
+position = Vector3(0.0, 0.30, 0.0)
+scale = Vector3(3.5, 1.0, 32.0)
+mesh = SubResource("Mesh_scarf_wing")
+surface_material_override/0 = SubResource("Mat_chime_trim")
+
+[node name="PowerZone" type="Area3D" parent="Interactables"]
+position = Vector3(-11.0, 1.1, 0.0)
+script = ExtResource("6_power")
+
+[node name="CollisionShape3D" type="CollisionShape3D" parent="Interactables/PowerZone"]
+shape = SubResource("Shape_power_zone")
+
+[node name="GlowStrip" type="MeshInstance3D" parent="Interactables/PowerZone"]
+position = Vector3(0.0, -1.04, 0.0)
+scale = Vector3(6.6, 1.3, 30.0)
+mesh = SubResource("Mesh_scarf_wing")
+surface_material_override/0 = SubResource("Mat_power_strip")
+
+[node name="GlowPostL" type="MeshInstance3D" parent="Interactables/PowerZone"]
+position = Vector3(-3.1, -0.35, -0.7)
+scale = Vector3(0.14, 14.0, 1.5)
+mesh = SubResource("Mesh_scarf_wing")
+surface_material_override/0 = SubResource("Mat_power_strip")
+
+[node name="GlowPostR" type="MeshInstance3D" parent="Interactables/PowerZone"]
+position = Vector3(3.1, -0.35, -0.7)
+scale = Vector3(0.14, 14.0, 1.5)
+mesh = SubResource("Mesh_scarf_wing")
+surface_material_override/0 = SubResource("Mat_power_strip")
+
+[node name="SaveBellLeft" type="Area3D" parent="Interactables"]
+position = Vector3(-15.8, 0.0, 0.0)
+script = ExtResource("5_save")
+
+[node name="CollisionShape3D" type="CollisionShape3D" parent="Interactables/SaveBellLeft"]
+position = Vector3(0.0, 1.4, 0.0)
+shape = SubResource("Shape_save_bell")
+
+[node name="Stand" type="MeshInstance3D" parent="Interactables/SaveBellLeft"]
+position = Vector3(0.0, 1.15, -0.45)
+scale = Vector3(0.18, 22.0, 2.0)
+mesh = SubResource("Mesh_scarf_wing")
+surface_material_override/0 = SubResource("Mat_trim_gold")
+
+[node name="BellBody" type="MeshInstance3D" parent="Interactables/SaveBellLeft"]
+position = Vector3(0.0, 1.85, 0.0)
+scale = Vector3(0.85, 0.9, 0.85)
+mesh = SubResource("Mesh_bell_head")
+surface_material_override/0 = SubResource("Mat_save_bell")
+
+[node name="PulseRing" type="MeshInstance3D" parent="Interactables/SaveBellLeft"]
+position = Vector3(0.0, 1.6, 0.25)
+rotation = Vector3(1.5708, 0.0, 0.0)
+mesh = SubResource("Mesh_torus_ring")
+surface_material_override/0 = SubResource("Mat_ring_save")
+
+[node name="GlowLight" type="OmniLight3D" parent="Interactables/SaveBellLeft"]
+position = Vector3(0.0, 1.8, 0.8)
+light_color = Color(0.98, 0.85, 0.42, 1)
+light_energy = 1.4
+omni_range = 6.5
+
+[node name="SaveBellMid" type="Area3D" parent="Interactables"]
+position = Vector3(7.4, 0.0, 0.0)
+script = ExtResource("5_save")
+
+[node name="CollisionShape3D" type="CollisionShape3D" parent="Interactables/SaveBellMid"]
+position = Vector3(0.0, 1.4, 0.0)
+shape = SubResource("Shape_save_bell")
+
+[node name="Stand" type="MeshInstance3D" parent="Interactables/SaveBellMid"]
+position = Vector3(0.0, 1.15, -0.45)
+scale = Vector3(0.18, 22.0, 2.0)
+mesh = SubResource("Mesh_scarf_wing")
+surface_material_override/0 = SubResource("Mat_trim_gold")
+
+[node name="BellBody" type="MeshInstance3D" parent="Interactables/SaveBellMid"]
+position = Vector3(0.0, 1.85, 0.0)
+scale = Vector3(0.85, 0.9, 0.85)
+mesh = SubResource("Mesh_bell_head")
+surface_material_override/0 = SubResource("Mat_save_bell")
+
+[node name="PulseRing" type="MeshInstance3D" parent="Interactables/SaveBellMid"]
+position = Vector3(0.0, 1.6, 0.25)
+rotation = Vector3(1.5708, 0.0, 0.0)
+mesh = SubResource("Mesh_torus_ring")
+surface_material_override/0 = SubResource("Mat_ring_save")
+
+[node name="GlowLight" type="OmniLight3D" parent="Interactables/SaveBellMid"]
+position = Vector3(0.0, 1.8, 0.8)
+light_color = Color(0.98, 0.85, 0.42, 1)
+light_energy = 0.9
+omni_range = 6.5
+
+[node name="SpikePit" type="Area3D" parent="Interactables"]
+position = Vector3(-3.9, -3.5, 0.0)
+script = ExtResource("9_spike")
+
+[node name="CollisionShape3D" type="CollisionShape3D" parent="Interactables/SpikePit"]
+shape = SubResource("Shape_spikes")
+
+[node name="S1" type="MeshInstance3D" parent="Interactables/SpikePit"]
+position = Vector3(-1.4, -0.15, 0.0)
+mesh = SubResource("Mesh_cone")
+surface_material_override/0 = SubResource("Mat_spike")
+
+[node name="S2" type="MeshInstance3D" parent="Interactables/SpikePit"]
+position = Vector3(-0.7, -0.15, 0.0)
+mesh = SubResource("Mesh_cone")
+surface_material_override/0 = SubResource("Mat_spike")
+
+[node name="S3" type="MeshInstance3D" parent="Interactables/SpikePit"]
+position = Vector3(0.0, -0.15, 0.0)
+mesh = SubResource("Mesh_cone")
+surface_material_override/0 = SubResource("Mat_spike")
+
+[node name="S4" type="MeshInstance3D" parent="Interactables/SpikePit"]
+position = Vector3(0.7, -0.15, 0.0)
+mesh = SubResource("Mesh_cone")
+surface_material_override/0 = SubResource("Mat_spike")
+
+[node name="S5" type="MeshInstance3D" parent="Interactables/SpikePit"]
+position = Vector3(1.4, -0.15, 0.0)
+mesh = SubResource("Mesh_cone")
+surface_material_override/0 = SubResource("Mat_spike")
+
+[node name="EnergyOrbTower1" type="Area3D" parent="Interactables"]
+position = Vector3(28.0, 4.2, 0.0)
+script = ExtResource("10_orb")
+
+[node name="CollisionShape3D" type="CollisionShape3D" parent="Interactables/EnergyOrbTower1"]
+shape = SubResource("Shape_orb")
+
+[node name="VisualRoot" type="Node3D" parent="Interactables/EnergyOrbTower1"]
+
+[node name="Core" type="MeshInstance3D" parent="Interactables/EnergyOrbTower1/VisualRoot"]
+scale = Vector3(1.5, 1.5, 1.5)
+mesh = SubResource("Mesh_eye")
+surface_material_override/0 = SubResource("Mat_orb_core")
+
+[node name="Halo" type="MeshInstance3D" parent="Interactables/EnergyOrbTower1/VisualRoot"]
+rotation = Vector3(1.5708, 0.0, 0.0)
+scale = Vector3(0.9, 0.9, 0.9)
+mesh = SubResource("Mesh_torus_thin")
+surface_material_override/0 = SubResource("Mat_orb_core")
+
+[node name="EnergyOrbTower2" type="Area3D" parent="Interactables"]
+position = Vector3(28.0, 8.8, 0.0)
+script = ExtResource("10_orb")
+
+[node name="CollisionShape3D" type="CollisionShape3D" parent="Interactables/EnergyOrbTower2"]
+shape = SubResource("Shape_orb")
+
+[node name="VisualRoot" type="Node3D" parent="Interactables/EnergyOrbTower2"]
+
+[node name="Core" type="MeshInstance3D" parent="Interactables/EnergyOrbTower2/VisualRoot"]
+scale = Vector3(1.5, 1.5, 1.5)
+mesh = SubResource("Mesh_eye")
+surface_material_override/0 = SubResource("Mat_orb_core")
+
+[node name="Halo" type="MeshInstance3D" parent="Interactables/EnergyOrbTower2/VisualRoot"]
+rotation = Vector3(1.5708, 0.0, 0.0)
+scale = Vector3(0.9, 0.9, 0.9)
+mesh = SubResource("Mesh_torus_thin")
+surface_material_override/0 = SubResource("Mat_orb_core")
+
+[node name="EnergyOrbTower3" type="Area3D" parent="Interactables"]
+position = Vector3(28.0, 13.0, 0.0)
+script = ExtResource("10_orb")
+
+[node name="CollisionShape3D" type="CollisionShape3D" parent="Interactables/EnergyOrbTower3"]
+shape = SubResource("Shape_orb")
+
+[node name="VisualRoot" type="Node3D" parent="Interactables/EnergyOrbTower3"]
+
+[node name="Core" type="MeshInstance3D" parent="Interactables/EnergyOrbTower3/VisualRoot"]
+scale = Vector3(1.5, 1.5, 1.5)
+mesh = SubResource("Mesh_eye")
+surface_material_override/0 = SubResource("Mat_orb_core")
+
+[node name="Halo" type="MeshInstance3D" parent="Interactables/EnergyOrbTower3/VisualRoot"]
+rotation = Vector3(1.5708, 0.0, 0.0)
+scale = Vector3(0.9, 0.9, 0.9)
+mesh = SubResource("Mesh_torus_thin")
+surface_material_override/0 = SubResource("Mat_orb_core")
+
+[node name="EnergyOrbSky" type="Area3D" parent="Interactables"]
+position = Vector3(0.8, 8.8, 0.0)
+script = ExtResource("10_orb")
+
+[node name="CollisionShape3D" type="CollisionShape3D" parent="Interactables/EnergyOrbSky"]
+shape = SubResource("Shape_orb")
+
+[node name="VisualRoot" type="Node3D" parent="Interactables/EnergyOrbSky"]
+
+[node name="Core" type="MeshInstance3D" parent="Interactables/EnergyOrbSky/VisualRoot"]
+scale = Vector3(1.5, 1.5, 1.5)
+mesh = SubResource("Mesh_eye")
+surface_material_override/0 = SubResource("Mat_orb_core")
+
+[node name="Halo" type="MeshInstance3D" parent="Interactables/EnergyOrbSky/VisualRoot"]
+rotation = Vector3(1.5708, 0.0, 0.0)
+scale = Vector3(0.9, 0.9, 0.9)
+mesh = SubResource("Mesh_torus_thin")
+surface_material_override/0 = SubResource("Mat_orb_core")
+
+[node name="StarLeft" type="Area3D" parent="Interactables"]
+position = Vector3(-17.0, 7.8, 0.0)
+script = ExtResource("11_star")
+star_id = "star_left"
+
+[node name="CollisionShape3D" type="CollisionShape3D" parent="Interactables/StarLeft"]
+shape = SubResource("Shape_star")
+
+[node name="VisualRoot" type="Node3D" parent="Interactables/StarLeft"]
+
+[node name="GemA" type="MeshInstance3D" parent="Interactables/StarLeft/VisualRoot"]
+rotation = Vector3(0.785, 0.785, 0.0)
+mesh = SubResource("Mesh_star_gem")
+surface_material_override/0 = SubResource("Mat_star")
+
+[node name="StarTower" type="Area3D" parent="Interactables"]
+position = Vector3(22.6, 17.2, 0.0)
+script = ExtResource("11_star")
+star_id = "star_tower"
+
+[node name="CollisionShape3D" type="CollisionShape3D" parent="Interactables/StarTower"]
+shape = SubResource("Shape_star")
+
+[node name="VisualRoot" type="Node3D" parent="Interactables/StarTower"]
+
+[node name="GemA" type="MeshInstance3D" parent="Interactables/StarTower/VisualRoot"]
+rotation = Vector3(0.785, 0.785, 0.0)
+mesh = SubResource("Mesh_star_gem")
+surface_material_override/0 = SubResource("Mat_star")
+
+[node name="StarSky" type="Area3D" parent="Interactables"]
+position = Vector3(0.8, 15.6, 0.0)
+script = ExtResource("11_star")
+star_id = "star_sky"
+
+[node name="CollisionShape3D" type="CollisionShape3D" parent="Interactables/StarSky"]
+shape = SubResource("Shape_star")
+
+[node name="VisualRoot" type="Node3D" parent="Interactables/StarSky"]
+
+[node name="GemA" type="MeshInstance3D" parent="Interactables/StarSky/VisualRoot"]
+rotation = Vector3(0.785, 0.785, 0.0)
+mesh = SubResource("Mesh_star_gem")
+surface_material_override/0 = SubResource("Mat_star")
+
+[node name="TestEnemy" type="CharacterBody3D" parent="."]
+position = Vector3(3.2, 0.9, 0.0)
+script = ExtResource("8_enemy")
+patrol_left_x = -0.2
+patrol_right_x = 5.0
+
+[node name="CollisionShape3D" type="CollisionShape3D" parent="TestEnemy"]
+shape = SubResource("Shape_enemy")
+
+[node name="VisualRoot" type="Node3D" parent="TestEnemy"]
+
+[node name="Torso" type="MeshInstance3D" parent="TestEnemy/VisualRoot"]
+scale = Vector3(0.72, 0.42, 0.42)
+mesh = SubResource("Mesh_brittle")
+surface_material_override/0 = SubResource("Mat_enemy_body")
+
+[node name="Head" type="MeshInstance3D" parent="TestEnemy/VisualRoot"]
+position = Vector3(0.0, 0.58, 0.0)
+scale = Vector3(0.62, 0.56, 0.62)
+mesh = SubResource("Mesh_bell_head")
+surface_material_override/0 = SubResource("Mat_iron")
+
+[node name="VisorEye" type="MeshInstance3D" parent="TestEnemy/VisualRoot"]
+position = Vector3(-0.22, 0.52, 0.30)
+scale = Vector3(0.9, 0.7, 0.7)
+mesh = SubResource("Mesh_eye")
+surface_material_override/0 = SubResource("Mat_enemy_eye")
+
+[node name="HammerPivot" type="Node3D" parent="TestEnemy/VisualRoot"]
+position = Vector3(-0.25, 0.15, 0.32)
+
+[node name="Handle" type="MeshInstance3D" parent="TestEnemy/VisualRoot/HammerPivot"]
+position = Vector3(0.0, 0.45, 0.0)
+rotation = Vector3(0.0, 0.0, 1.5708)
+scale = Vector3(0.95, 0.8, 0.8)
+mesh = SubResource("Mesh_scarf_wing")
+surface_material_override/0 = SubResource("Mat_trim_gold")
+
+[node name="HammerHead" type="MeshInstance3D" parent="TestEnemy/VisualRoot/HammerPivot"]
+position = Vector3(0.0, 0.92, 0.0)
+scale = Vector3(0.62, 0.14, 0.22)
+mesh = SubResource("Mesh_brittle")
+surface_material_override/0 = SubResource("Mat_save_bell")
+
+[node name="StunRing" type="Node3D" parent="TestEnemy/VisualRoot"]
+position = Vector3(0.0, 1.15, 0.0)
+
+[node name="Ring" type="MeshInstance3D" parent="TestEnemy/VisualRoot/StunRing"]
+rotation = Vector3(1.5708, 0.0, 0.0)
+scale = Vector3(1.05, 1.05, 1.05)
+mesh = SubResource("Mesh_torus_thin")
+surface_material_override/0 = SubResource("Mat_star")
+
+[node name="HpPips" type="Node3D" parent="TestEnemy"]
+position = Vector3(0.0, 1.48, 0.0)
+
+[node name="Pip1" type="MeshInstance3D" parent="TestEnemy/HpPips"]
+position = Vector3(-0.34, 0.0, 0.0)
+scale = Vector3(0.7, 0.7, 0.7)
+mesh = SubResource("Mesh_eye")
+surface_material_override/0 = SubResource("Mat_spike")
+
+[node name="Pip2" type="MeshInstance3D" parent="TestEnemy/HpPips"]
+position = Vector3(0.0, 0.0, 0.0)
+scale = Vector3(0.7, 0.7, 0.7)
+mesh = SubResource("Mesh_eye")
+surface_material_override/0 = SubResource("Mat_spike")
+
+[node name="Pip3" type="MeshInstance3D" parent="TestEnemy/HpPips"]
+position = Vector3(0.34, 0.0, 0.0)
+scale = Vector3(0.7, 0.7, 0.7)
+mesh = SubResource("Mesh_eye")
+surface_material_override/0 = SubResource("Mat_spike")
+
+[node name="EevoPlayer" type="CharacterBody3D" parent="."]
+position = Vector3(-18.5, 1.0, 0.0)
+script = ExtResource("3_player")
+
+[node name="NormalCollider" type="CollisionShape3D" parent="EevoPlayer"]
+shape = SubResource("Shape_player_normal")
+
+[node name="IronBallCollider" type="CollisionShape3D" parent="EevoPlayer"]
+position = Vector3(0.0, -0.16, 0.0)
+shape = SubResource("Shape_player_iron")
+disabled = true
+
+[node name="VisualRoot" type="Node3D" parent="EevoPlayer"]
+
+[node name="NormalRig" type="Node3D" parent="EevoPlayer/VisualRoot"]
+
+[node name="BellHead" type="MeshInstance3D" parent="EevoPlayer/VisualRoot/NormalRig"]
+position = Vector3(0.0, 0.26, 0.0)
+mesh = SubResource("Mesh_bell_head")
+surface_material_override/0 = SubResource("Mat_porcelain")
+
+[node name="TopLoop" type="MeshInstance3D" parent="EevoPlayer/VisualRoot/NormalRig/BellHead"]
+position = Vector3(0.0, 0.36, 0.0)
+scale = Vector3(0.28, 0.28, 0.28)
+mesh = SubResource("Mesh_torus_thin")
+surface_material_override/0 = SubResource("Mat_trim_gold")
+
+[node name="KintsugiRing" type="MeshInstance3D" parent="EevoPlayer/VisualRoot/NormalRig/BellHead"]
+position = Vector3(0.0, -0.10, 0.0)
+scale = Vector3(1.06, 0.5, 1.06)
+mesh = SubResource("Mesh_torus_thin")
+surface_material_override/0 = SubResource("Mat_kintsugi")
+
+[node name="PendulumPivot" type="Node3D" parent="EevoPlayer/VisualRoot/NormalRig"]
+position = Vector3(0.0, 0.24, 0.24)
+
+[node name="PendulumEye" type="MeshInstance3D" parent="EevoPlayer/VisualRoot/NormalRig/PendulumPivot"]
+position = Vector3(0.0, -0.26, 0.0)
+mesh = SubResource("Mesh_eye")
+surface_material_override/0 = SubResource("Mat_gold_eye")
+
+[node name="BodyDrop" type="MeshInstance3D" parent="EevoPlayer/VisualRoot/NormalRig"]
+position = Vector3(0.0, -0.24, 0.0)
+mesh = SubResource("Mesh_body_drop")
+surface_material_override/0 = SubResource("Mat_charcoal")
+
+[node name="LeftLeg" type="MeshInstance3D" parent="EevoPlayer/VisualRoot/NormalRig"]
+position = Vector3(-0.09, -0.45, 0.0)
+mesh = SubResource("Mesh_leg")
+surface_material_override/0 = SubResource("Mat_charcoal")
+
+[node name="RightLeg" type="MeshInstance3D" parent="EevoPlayer/VisualRoot/NormalRig"]
+position = Vector3(0.09, -0.45, 0.0)
+mesh = SubResource("Mesh_leg")
+surface_material_override/0 = SubResource("Mat_charcoal")
+
+[node name="ScarfRoot" type="Node3D" parent="EevoPlayer/VisualRoot/NormalRig"]
+position = Vector3(0.0, -0.04, 0.08)
+
+[node name="Collar" type="MeshInstance3D" parent="EevoPlayer/VisualRoot/NormalRig/ScarfRoot"]
+scale = Vector3(0.55, 0.9, 0.55)
+mesh = SubResource("Mesh_torus_thin")
+surface_material_override/0 = SubResource("Mat_cinnabar")
+
+[node name="WingLeft" type="MeshInstance3D" parent="EevoPlayer/VisualRoot/NormalRig/ScarfRoot"]
+position = Vector3(-0.42, 0.0, -0.04)
+mesh = SubResource("Mesh_scarf_wing")
+surface_material_override/0 = SubResource("Mat_cinnabar")
+
+[node name="WingRight" type="MeshInstance3D" parent="EevoPlayer/VisualRoot/NormalRig/ScarfRoot"]
+position = Vector3(-0.62, -0.08, -0.06)
+mesh = SubResource("Mesh_scarf_wing")
+surface_material_override/0 = SubResource("Mat_cinnabar")
+
+[node name="IronBallRoot" type="Node3D" parent="EevoPlayer/VisualRoot"]
+position = Vector3(0.0, -0.16, 0.0)
+
+[node name="WobblePivot" type="Node3D" parent="EevoPlayer/VisualRoot/IronBallRoot"]
+
+[node name="Sphere" type="MeshInstance3D" parent="EevoPlayer/VisualRoot/IronBallRoot/WobblePivot"]
+mesh = SubResource("Mesh_iron_ball")
+surface_material_override/0 = SubResource("Mat_iron_ball")
+
+[node name="PorcelainCap" type="MeshInstance3D" parent="EevoPlayer/VisualRoot/IronBallRoot/WobblePivot"]
+position = Vector3(0.0, 0.30, 0.0)
+scale = Vector3(0.95, 0.34, 0.95)
+mesh = SubResource("Mesh_bell_head")
+surface_material_override/0 = SubResource("Mat_porcelain")
+
+[node name="TightRedBand" type="MeshInstance3D" parent="EevoPlayer/VisualRoot/IronBallRoot/WobblePivot"]
+position = Vector3(0.0, 0.16, 0.0)
+scale = Vector3(1.25, 1.15, 1.25)
+mesh = SubResource("Mesh_torus_thin")
+surface_material_override/0 = SubResource("Mat_cinnabar")
+
+[node name="LanternGlow" type="OmniLight3D" parent="EevoPlayer"]
+position = Vector3(0.0, 0.06, 0.7)
+light_color = Color(0.98, 0.84, 0.50, 1)
+light_energy = 1.0
+omni_range = 6.0
+
+[node name="VFX" type="Node3D" parent="EevoPlayer"]
+
+[node name="ParryRing" type="MeshInstance3D" parent="EevoPlayer/VFX"]
+rotation = Vector3(1.5708, 0.0, 0.0)
+mesh = SubResource("Mesh_torus_ring")
+surface_material_override/0 = SubResource("Mat_ring_parry")
+
+[node name="JellyRing" type="MeshInstance3D" parent="EevoPlayer/VFX"]
+rotation = Vector3(1.5708, 0.0, 0.0)
+mesh = SubResource("Mesh_torus_ring")
+surface_material_override/0 = SubResource("Mat_ring_jelly")
+
+[node name="ChimeRing" type="MeshInstance3D" parent="EevoPlayer/VFX"]
+rotation = Vector3(1.5708, 0.0, 0.0)
+mesh = SubResource("Mesh_torus_ring")
+surface_material_override/0 = SubResource("Mat_ring_gold")
+
+[node name="ChimeRing2" type="MeshInstance3D" parent="EevoPlayer/VFX"]
+rotation = Vector3(1.5708, 0.0, 0.0)
+mesh = SubResource("Mesh_torus_ring")
+surface_material_override/0 = SubResource("Mat_ring_gold_2")
+
+[node name="JetCone" type="MeshInstance3D" parent="EevoPlayer/VFX"]
+scale = Vector3(1.2, 1.2, 1.2)
+mesh = SubResource("Mesh_cone")
+surface_material_override/0 = SubResource("Mat_jet_cone")
+
+[node name="WorldSigns" type="Node3D" parent="."]
+
+[node name="SignStart" type="Label3D" parent="WorldSigns"]
+position = Vector3(-16.2, 3.3, 0.0)
+pixel_size = 0.012
+modulate = Color(0.95, 0.86, 0.62, 1)
+text = "出生 · 暖金存档钟
+（碰或按 Y 回血 & 刷新怪/墙）"
+font_size = 34
+outline_size = 8
+
+[node name="SignChimePlat" type="Label3D" parent="WorldSigns"]
+position = Vector3(-22.2, 8.6, 0.0)
+pixel_size = 0.012
+modulate = Color(0.65, 0.90, 0.95, 1)
+text = "钟声移动台
+Y 敲钟移动 → LB 掐停定住"
+font_size = 32
+outline_size = 8
+
+[node name="SignPower" type="Label3D" parent="WorldSigns"]
+position = Vector3(-11.0, 2.5, 0.0)
+pixel_size = 0.012
+modulate = Color(1.0, 0.84, 0.30, 1)
+text = "通电区
+普通蓝锁死 100%（不攒爆槽）"
+font_size = 32
+outline_size = 8
+
+[node name="SignSpikes" type="Label3D" parent="WorldSigns"]
+position = Vector3(-3.9, -1.3, 0.0)
+pixel_size = 0.012
+modulate = Color(1.0, 0.56, 0.62, 1)
+text = "尖刺坑
+碰刺 0.35s 无损秒复活"
+font_size = 30
+outline_size = 8
+
+[node name="SignEnemy" type="Label3D" parent="WorldSigns"]
+position = Vector3(2.8, 3.5, 0.0)
+pixel_size = 0.012
+modulate = Color(1.0, 0.82, 0.44, 1)
+text = "铜锤练习偶
+LB 弹反震晕 +1 爆槽 ｜ 下+LB 重撞 +1 爆槽 ｜ 踩头/RB 冲撞"
+font_size = 30
+outline_size = 8
+
+[node name="SignSky" type="Label3D" parent="WorldSigns"]
+position = Vector3(0.8, 12.2, 0.0)
+pixel_size = 0.012
+modulate = Color(0.72, 0.94, 0.98, 1)
+text = "高空开伞 & 水母连续上冲区
+收翅后 0.12~0.35s 再按 +20% 省一半蓝"
+font_size = 32
+outline_size = 8
+
+[node name="SignWalls" type="Label3D" parent="WorldSigns"]
+position = Vector3(20.6, 4.6, 0.0)
+pixel_size = 0.012
+modulate = Color(0.92, 0.94, 0.96, 1)
+text = "斜坡下+LB 滚铁球（或 LB+RB 喷气）
+乳白脆墙碎穿 → 深炭铁墙「咣」停住"
+font_size = 30
+outline_size = 8
+
+[node name="SignTower" type="Label3D" parent="WorldSigns"]
+position = Vector3(28.0, 17.6, 0.0)
+pixel_size = 0.012
+modulate = Color(1.0, 0.60, 0.24, 1)
+text = "橙墙弹球塔（铁球 100% 弹性反弹！）
+推 ←→ 微调 ±12° ｜ 普通态不乱弹"
+font_size = 32
+outline_size = 8
+
+[node name="HUD" type="CanvasLayer" parent="."]
+
+[node name="FlashOverlay" type="ColorRect" parent="HUD"]
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+mouse_filter = 2
+color = Color(0.98, 0.94, 0.84, 0)
+
+[node name="TopLeft" type="MarginContainer" parent="HUD"]
+offset_left = 20.0
+offset_top = 18.0
+offset_right = 470.0
+offset_bottom = 260.0
+
+[node name="Panel" type="PanelContainer" parent="HUD/TopLeft"]
+layout_mode = 2
+theme_override_styles/panel = SubResource("Style_hud_panel")
+
+[node name="VBox" type="VBoxContainer" parent="HUD/TopLeft/Panel"]
+layout_mode = 2
+theme_override_constants/separation = 7
+
+[node name="Title" type="Label" parent="HUD/TopLeft/Panel/VBox"]
+layout_mode = 2
+theme_override_colors/font_color = Color(0.96, 0.92, 0.82, 1)
+theme_override_font_sizes/font_size = 18
+text = "eevo · 基础动作与三态撞墙游乐场"
+
+[node name="HpRow" type="HBoxContainer" parent="HUD/TopLeft/Panel/VBox"]
+layout_mode = 2
+theme_override_constants/separation = 6
+
+[node name="HpTitle" type="Label" parent="HUD/TopLeft/Panel/VBox/HpRow"]
+custom_minimum_size = Vector2(56, 0)
+layout_mode = 2
+theme_override_colors/font_color = Color(0.92, 0.82, 0.78, 1)
+theme_override_font_sizes/font_size = 14
+text = "生命值"
+
+[node name="EnergyRow" type="HBoxContainer" parent="HUD/TopLeft/Panel/VBox"]
+layout_mode = 2
+theme_override_constants/separation = 8
+
+[node name="EnergyTitle" type="Label" parent="HUD/TopLeft/Panel/VBox/EnergyRow"]
+custom_minimum_size = Vector2(56, 0)
+layout_mode = 2
+theme_override_colors/font_color = Color(0.62, 0.90, 0.94, 1)
+theme_override_font_sizes/font_size = 14
+text = "能量槽"
+
+[node name="EnergyBorder" type="PanelContainer" parent="HUD/TopLeft/Panel/VBox/EnergyRow"]
+custom_minimum_size = Vector2(210, 22)
+layout_mode = 2
+
+[node name="EnergyBar" type="ProgressBar" parent="HUD/TopLeft/Panel/VBox/EnergyRow/EnergyBorder"]
+layout_mode = 2
+size_flags_vertical = 1
+theme_override_styles/background = SubResource("Style_bar_bg")
+theme_override_styles/fill = SubResource("Style_bar_fill")
+value = 100.0
+show_percentage = false
+
+[node name="EnergyValue" type="Label" parent="HUD/TopLeft/Panel/VBox/EnergyRow"]
+custom_minimum_size = Vector2(40, 0)
+layout_mode = 2
+theme_override_colors/font_color = Color(0.75, 0.95, 0.98, 1)
+theme_override_font_sizes/font_size = 14
+text = "100"
+
+[node name="PowerBadge" type="Label" parent="HUD/TopLeft/Panel/VBox"]
+visible = false
+layout_mode = 2
+theme_override_colors/font_color = Color(1.0, 0.86, 0.28, 1)
+theme_override_font_sizes/font_size = 13
+text = "⚡ 通电区：普通能量锁死 100%（不攒爆槽、不免爆槽消耗）"
+
+[node name="OverchargeRow" type="HBoxContainer" parent="HUD/TopLeft/Panel/VBox"]
+layout_mode = 2
+theme_override_constants/separation = 8
+
+[node name="Title" type="Label" parent="HUD/TopLeft/Panel/VBox/OverchargeRow"]
+custom_minimum_size = Vector2(56, 0)
+layout_mode = 2
+theme_override_colors/font_color = Color(1.0, 0.86, 0.34, 1)
+theme_override_font_sizes/font_size = 14
+text = "爆槽格"
+
+[node name="Slots" type="HBoxContainer" parent="HUD/TopLeft/Panel/VBox/OverchargeRow"]
+layout_mode = 2
+theme_override_constants/separation = 4
+
+[node name="OverchargeText" type="Label" parent="HUD/TopLeft/Panel/VBox/OverchargeRow"]
+layout_mode = 2
+theme_override_colors/font_color = Color(1.0, 0.88, 0.42, 1)
+theme_override_font_sizes/font_size = 13
+text = "0.0 / 1"
+
+[node name="MetaRow" type="HBoxContainer" parent="HUD/TopLeft/Panel/VBox"]
+layout_mode = 2
+theme_override_constants/separation = 14
+
+[node name="StarLabel" type="Label" parent="HUD/TopLeft/Panel/VBox/MetaRow"]
+layout_mode = 2
+theme_override_colors/font_color = Color(1.0, 0.88, 0.36, 1)
+theme_override_font_sizes/font_size = 14
+text = "金星 0 / 3"
+
+[node name="TabHint" type="Label" parent="HUD/TopLeft/Panel/VBox/MetaRow"]
+layout_mode = 2
+theme_override_colors/font_color = Color(0.66, 0.74, 0.84, 1)
+theme_override_font_sizes/font_size = 12
+text = "（Tab 切爆槽上限 1~5）"
+
+[node name="StateLabel" type="Label" parent="HUD/TopLeft/Panel/VBox"]
+layout_mode = 2
+theme_override_colors/font_color = Color(0.55, 0.88, 0.90, 1)
+theme_override_font_sizes/font_size = 14
+text = "状态：常态 · 待机"
+
+[node name="ToastLabel" type="Label" parent="HUD/TopLeft/Panel/VBox"]
+layout_mode = 2
+theme_override_colors/font_color = Color(1.0, 0.86, 0.34, 1)
+theme_override_font_sizes/font_size = 13
+text = ""
+
+[node name="BottomLeft" type="MarginContainer" parent="HUD"]
+anchors_preset = 2
+anchor_top = 1.0
+anchor_bottom = 1.0
+offset_left = 20.0
+offset_top = -82.0
+offset_right = 1160.0
+offset_bottom = -16.0
+
+[node name="HintPanel" type="PanelContainer" parent="HUD/BottomLeft"]
+layout_mode = 2
+theme_override_styles/panel = SubResource("Style_hint_panel")
+
+[node name="VBox" type="VBoxContainer" parent="HUD/BottomLeft/HintPanel"]
+layout_mode = 2
+theme_override_constants/separation = 3
+
+[node name="Line1" type="Label" parent="HUD/BottomLeft/HintPanel/VBox"]
+layout_mode = 2
+theme_override_colors/font_color = Color(0.86, 0.91, 0.96, 1)
+theme_override_font_sizes/font_size = 14
+text = "移动 A/D/←→ ｜ 跳/开伞/水母 A/Space ｜ 缩钟/弹反/哑钟 LB/L ｜ 黑铁球 下+LB/L ｜ 冲刺 RB/Shift ｜ 缩钟喷气 LB+RB ｜ 敲钟(免费) Y/K"
+
+[node name="Line2" type="Label" parent="HUD/BottomLeft/HintPanel/VBox"]
+layout_mode = 2
+theme_override_colors/font_color = Color(0.64, 0.78, 0.86, 1)
+theme_override_font_sizes/font_size = 13
+text = "测试热键：Tab 切换爆槽上限(1~5) ｜ R 重置位置、脆墙、小怪与移动台 ｜ Esc 连按两次退出"

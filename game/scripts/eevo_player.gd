@@ -1,0 +1,1113 @@
+class_name EevoPlayer
+extends CharacterBody3D
+
+## eevo 核心角色控制器（锁 XY 平面 z=0 · 自定义重力 · 极简纯几何可变形态）
+## 已完整对齐 D-06 / D-17 / D-18 / D-30 / D-31：
+## - A / Space：起跳（变高跳 + 0.12s 土狼/缓冲）、下落按住开伞漂浮、空中再按水母上冲（0.12~0.35s 节奏窗口 +20% 升力 & 耗能减半！）
+## - LB / L：缩钟防身 + 头 0.25s 精准弹反（不变重！空中微停，挡住攻击 +1 爆槽并震晕敌人 2.0s！）+ 立刻掐停 Y 敲钟声！
+## - 下 + LB：变重成无四肢黑铁球（禁走跳、平地推左右滑稽微晃、斜坡加速滚动、保留水平动能、撞墙三态！）
+## - RB / Shift：短距水平冲刺（短暂无敌 + 残影）；LB + RB 同时按 = 缩钟/铁球喷气冲撞！
+## - Y / K：免费敲钟（0 耗蓝），发出扩散金色声波环与程序化合成小铜钟音！
+
+signal stats_changed
+signal state_feedback(message: String, accent_color: Color)
+signal chime_started
+signal chime_stopped
+signal camera_shake_requested(strength: float, duration: float)
+signal hitstop_requested(duration: float)
+signal respawn_flash_requested
+
+const MAX_HP: int = 5
+const MAX_NORMAL_ENERGY: float = 100.0
+
+# 移动与跳跃参数（参考 Ori：起步急刹干脆，空中灵活不发飘）
+@export var gravity_dir: Vector3 = Vector3(0.0, -1.0, 0.0)
+@export var gravity_strength: float = 34.0
+@export var run_speed: float = 9.4
+@export var ground_accel: float = 84.0
+@export var ground_decel: float = 96.0
+@export var air_accel: float = 56.0
+@export var air_decel: float = 24.0
+@export var jump_speed: float = 14.8
+@export var coyote_time: float = 0.12
+@export var jump_buffer_time: float = 0.12
+
+# 能力参数
+@export var glide_max_fall: float = 3.6
+@export var glide_drain: float = 22.0
+@export var jelly_boost: float = 11.4
+@export var jelly_cost: float = 18.0
+@export var tuck_drain: float = 4.0
+@export var iron_drain: float = 16.0
+@export var iron_fall_mult: float = 1.95
+@export var dash_speed: float = 20.5
+@export var dash_duration: float = 0.17
+@export var dash_cost: float = 14.0
+@export var jet_speed: float = 24.0
+@export var jet_duration: float = 0.25
+@export var jet_cost: float = 22.0
+
+enum MoveState { NORMAL, GLIDE, JELLY, BELL_TUCK, IRON_BALL, DASH, IRON_JET, RESPAWN }
+
+var audio_chime: AudioChime = null
+
+# 角色数值状态
+var hp: int = MAX_HP
+var normal_energy: float = MAX_NORMAL_ENERGY
+var overcharge_max: int = 1
+var overcharge_energy: float = 0.0 # 每 100.0 = 1 格爆槽（永不自动消退！）
+var in_power_zone: bool = false
+var current_state: MoveState = MoveState.NORMAL
+var respawn_position: Vector3 = Vector3(-18.5, 1.0, 0.0)
+var facing: float = 1.0
+var is_chiming: bool = false
+
+# 内部计时器与状态标记
+var _coyote_timer: float = 0.0
+var _jump_buffer_timer: float = 0.0
+var _energy_regen_delay: float = 0.0
+var _parry_window_timer: float = 0.0
+var _dash_timer: float = 0.0
+var _dash_cooldown: float = 0.0
+var _air_dash_available: bool = true
+var _jet_timer: float = 0.0
+var _invuln_timer: float = 0.0
+var _respawn_timer: float = 0.0
+var _chime_timer: float = 0.0
+var _jelly_pulse_timer: float = 0.0
+var _jelly_rhythm_timer: float = 9.0 # 距上次收翅/结束水母动作的时间
+var _was_gliding: bool = false
+var _afterimage_timer: float = 0.0
+var _bounce_unsnap_timer: float = 0.0
+var _wobble_time: float = 0.0
+var _creak_cooldown: float = 0.0
+var _enemy_hit_cooldown: float = 0.0
+var _chime_ring_progress: float = 0.0
+var _anim_time: float = 0.0
+var _last_bounce_wall: Node = null
+var _bounce_same_wall_cd: float = 0.0
+
+# 形态子部件（纯 MeshInstance3D 可变造型）
+var _normal_col: CollisionShape3D
+var _iron_col: CollisionShape3D
+var _visual_root: Node3D
+var _normal_rig: Node3D
+var _bell_head: MeshInstance3D
+var _waist_ring_mat: StandardMaterial3D
+var _pendulum_pivot: Node3D
+var _eye_mat: StandardMaterial3D
+var _body_mesh: MeshInstance3D
+var _left_leg: MeshInstance3D
+var _right_leg: MeshInstance3D
+var _scarf_root: Node3D
+var _scarf_wing_l: MeshInstance3D
+var _scarf_wing_r: MeshInstance3D
+var _iron_ball_root: Node3D
+var _iron_wobble_pivot: Node3D
+var _parry_ring: MeshInstance3D
+var _jelly_ring: MeshInstance3D
+var _chime_ring: MeshInstance3D
+var _chime_ring_2: MeshInstance3D
+var _jet_cone: MeshInstance3D
+
+
+func _ready() -> void:
+	add_to_group(&"player")
+	axis_lock_linear_z = true
+	floor_max_angle = deg_to_rad(52.0)
+	floor_snap_length = 0.28
+	up_direction = Vector3(0.0, 1.0, 0.0)
+	respawn_position = global_position
+	_bind_nodes()
+	_apply_collider_mode(false)
+	_update_visuals(0.016)
+	stats_changed.emit()
+
+
+func _bind_nodes() -> void:
+	_normal_col = get_node_or_null("NormalCollider") as CollisionShape3D
+	_iron_col = get_node_or_null("IronBallCollider") as CollisionShape3D
+	_visual_root = get_node_or_null("VisualRoot") as Node3D
+	_normal_rig = get_node_or_null("VisualRoot/NormalRig") as Node3D
+	_bell_head = get_node_or_null("VisualRoot/NormalRig/BellHead") as MeshInstance3D
+	var waist := get_node_or_null("VisualRoot/NormalRig/BellHead/KintsugiRing") as MeshInstance3D
+	if waist != null:
+		_waist_ring_mat = waist.get_surface_override_material(0) as StandardMaterial3D
+	_pendulum_pivot = get_node_or_null("VisualRoot/NormalRig/PendulumPivot") as Node3D
+	var eye := get_node_or_null("VisualRoot/NormalRig/PendulumPivot/PendulumEye") as MeshInstance3D
+	if eye != null:
+		_eye_mat = eye.get_surface_override_material(0) as StandardMaterial3D
+	_body_mesh = get_node_or_null("VisualRoot/NormalRig/BodyDrop") as MeshInstance3D
+	_left_leg = get_node_or_null("VisualRoot/NormalRig/LeftLeg") as MeshInstance3D
+	_right_leg = get_node_or_null("VisualRoot/NormalRig/RightLeg") as MeshInstance3D
+	_scarf_root = get_node_or_null("VisualRoot/NormalRig/ScarfRoot") as Node3D
+	_scarf_wing_l = get_node_or_null("VisualRoot/NormalRig/ScarfRoot/WingLeft") as MeshInstance3D
+	_scarf_wing_r = get_node_or_null("VisualRoot/NormalRig/ScarfRoot/WingRight") as MeshInstance3D
+	_iron_ball_root = get_node_or_null("VisualRoot/IronBallRoot") as Node3D
+	_iron_wobble_pivot = get_node_or_null("VisualRoot/IronBallRoot/WobblePivot") as Node3D
+	_parry_ring = get_node_or_null("VFX/ParryRing") as MeshInstance3D
+	_jelly_ring = get_node_or_null("VFX/JellyRing") as MeshInstance3D
+	_chime_ring = get_node_or_null("VFX/ChimeRing") as MeshInstance3D
+	_chime_ring_2 = get_node_or_null("VFX/ChimeRing2") as MeshInstance3D
+	_jet_cone = get_node_or_null("VFX/JetCone") as MeshInstance3D
+	if _iron_ball_root != null:
+		_iron_ball_root.visible = false
+	if _parry_ring != null:
+		_parry_ring.visible = false
+	if _jelly_ring != null:
+		_jelly_ring.visible = false
+	if _chime_ring != null:
+		_chime_ring.visible = false
+	if _chime_ring_2 != null:
+		_chime_ring_2.visible = false
+	if _jet_cone != null:
+		_jet_cone.visible = false
+
+
+func _physics_process(delta: float) -> void:
+	_anim_time += delta
+
+	# 掉刺 / 归零血量的 0.35s 无损闪光复活流程（D-06）
+	if current_state == MoveState.RESPAWN:
+		_respawn_timer -= delta
+		if _respawn_timer <= 0.0:
+			_finish_respawn()
+		_update_visuals(delta)
+		return
+
+	_tick_timers(delta)
+	_handle_energy_regen(delta)
+	_handle_chime_input()
+
+	var move_x: float = Input.get_axis(&"move_left", &"move_right")
+	var holding_down: bool = Input.is_action_pressed(&"move_down")
+	var holding_tuck: bool = Input.is_action_pressed(&"bell_tuck")
+	var just_tuck: bool = Input.is_action_just_pressed(&"bell_tuck")
+	var just_dash: bool = Input.is_action_just_pressed(&"dash_jet")
+	var holding_dash: bool = Input.is_action_pressed(&"dash_jet")
+	var just_jump: bool = Input.is_action_just_pressed(&"jump_glide")
+	var holding_jump: bool = Input.is_action_pressed(&"jump_glide")
+	var released_jump: bool = Input.is_action_just_released(&"jump_glide")
+
+	if absf(move_x) > 0.1 and current_state != MoveState.IRON_BALL and current_state != MoveState.BELL_TUCK:
+		facing = 1.0 if move_x > 0.0 else -1.0
+
+	# 记录土狼时间 & 跳跃缓冲
+	if is_on_floor():
+		_coyote_timer = coyote_time
+		_air_dash_available = true
+	if just_jump:
+		_jump_buffer_timer = jump_buffer_time
+
+	# 1. 按下 LB（缩钟/弹反/哑钟）：立刻掐断钟声 + 开启 0.25s 弹反窗！
+	if just_tuck:
+		stop_chime(true)
+		_parry_window_timer = 0.25
+		_flash_parry_ring()
+		if not holding_down and not is_on_floor():
+			# 纯 LB 空中微停：防止点弹反直接砸坑！
+			velocity.y = maxf(velocity.y, -1.2)
+		_check_melee_parry_enemy()
+
+	# 2. 检查 LB + RB 同时按（或按住 LB 点 RB / 按住 RB 点 LB）→ 缩钟/铁球喷气冲撞！
+	var combo_jet: bool = (
+		(holding_tuck and just_dash)
+		or (holding_dash and just_tuck)
+	)
+	if combo_jet and _dash_cooldown <= 0.0 and _has_any_energy():
+		_start_iron_jet(move_x, holding_down)
+	elif just_dash and _dash_cooldown <= 0.0 and (_air_dash_available or is_on_floor()) and _has_any_energy() and not holding_tuck:
+		_start_dash(move_x)
+
+	# 3. 执行当前状态机与物理运动
+	if _jet_timer > 0.0:
+		current_state = MoveState.IRON_JET
+		_jet_timer -= delta
+		floor_snap_length = 0.0
+		if _jet_timer <= 0.0:
+			velocity.x *= 0.65
+			if not (holding_tuck and holding_down):
+				_apply_collider_mode(false)
+	elif _dash_timer > 0.0:
+		current_state = MoveState.DASH
+		_dash_timer -= delta
+		floor_snap_length = 0.0
+		if _dash_timer <= 0.0:
+			velocity.x *= 0.55
+	elif holding_tuck and holding_down and (_has_any_energy() or current_state == MoveState.IRON_BALL and in_power_zone):
+		# 只有同时按住 下 + LB 才变重成无四肢黑铁球！
+		if current_state != MoveState.IRON_BALL:
+			_enter_iron_ball()
+		if not _spend_energy(iron_drain * delta):
+			_exit_iron_ball()
+			state_feedback.emit("能量耗尽，铁球弹回常态", Color(0.65, 0.85, 0.90))
+		else:
+			_process_iron_ball(delta, move_x)
+	elif holding_tuck and not holding_down and _has_any_energy():
+		# 纯按 LB：缩钟防身/弹反/哑钟，不变重、极低耗能！
+		if current_state == MoveState.IRON_BALL:
+			_exit_iron_ball()
+		current_state = MoveState.BELL_TUCK
+		_apply_collider_mode(false)
+		if not _spend_energy(tuck_drain * delta):
+			current_state = MoveState.NORMAL
+		_process_bell_tuck(delta)
+	else:
+		if current_state == MoveState.IRON_BALL:
+			_exit_iron_ball()
+		_process_normal_air_ground(delta, move_x, just_jump, holding_jump, released_jump)
+
+	# 4. 移动与碰撞（高速铁球/喷气启用多子步防穿墙 + 撞前速度判定三态墙！）
+	_perform_move_and_collide(delta, move_x)
+
+	# 5. 检查是否碰触到练习偶（踩头/铁球撞/冲刺撞/受伤）
+	_check_enemy_overlap()
+
+	# 6. 弹反窗内持续扫描近身预告小怪（容错超友好）
+	if _parry_window_timer > 0.0:
+		_check_melee_parry_enemy()
+
+	# 7. 残影生成
+	if current_state == MoveState.DASH or current_state == MoveState.IRON_JET:
+		_afterimage_timer -= delta
+		if _afterimage_timer <= 0.0:
+			_afterimage_timer = 0.04
+			_spawn_afterimage(current_state == MoveState.IRON_JET)
+
+	# 8. 掉出测试世界兜底秒复活
+	if global_position.y < -12.0:
+		hit_spike()
+
+	_update_visuals(delta)
+	stats_changed.emit()
+
+
+func _tick_timers(delta: float) -> void:
+	_coyote_timer = maxf(0.0, _coyote_timer - delta)
+	_jump_buffer_timer = maxf(0.0, _jump_buffer_timer - delta)
+	_energy_regen_delay = maxf(0.0, _energy_regen_delay - delta)
+	_parry_window_timer = maxf(0.0, _parry_window_timer - delta)
+	_dash_cooldown = maxf(0.0, _dash_cooldown - delta)
+	_invuln_timer = maxf(0.0, _invuln_timer - delta)
+	_jelly_pulse_timer = maxf(0.0, _jelly_pulse_timer - delta)
+	_jelly_rhythm_timer = minf(9.0, _jelly_rhythm_timer + delta)
+	_bounce_unsnap_timer = maxf(0.0, _bounce_unsnap_timer - delta)
+	_creak_cooldown = maxf(0.0, _creak_cooldown - delta)
+	_enemy_hit_cooldown = maxf(0.0, _enemy_hit_cooldown - delta)
+	_bounce_same_wall_cd = maxf(0.0, _bounce_same_wall_cd - delta)
+	if _bounce_same_wall_cd <= 0.0:
+		_last_bounce_wall = null
+	if is_chiming:
+		_chime_timer -= delta
+		_chime_ring_progress += delta
+		if _chime_timer <= 0.0:
+			stop_chime(false)
+
+
+func _handle_energy_regen(delta: float) -> void:
+	# 通电区：普通能量锁死 100%（不攒爆槽、不免爆槽消耗）
+	if in_power_zone:
+		normal_energy = MAX_NORMAL_ENERGY
+		return
+	# 平时缓慢自动回普通蓝，永远不爆槽！
+	if _energy_regen_delay <= 0.0 and current_state != MoveState.GLIDE and current_state != MoveState.IRON_BALL and current_state != MoveState.BELL_TUCK:
+		normal_energy = minf(MAX_NORMAL_ENERGY, normal_energy + 18.0 * delta)
+
+
+func _handle_chime_input() -> void:
+	if Input.is_action_just_pressed(&"chime"):
+		# Y 敲钟彻底免费 0 耗蓝！
+		is_chiming = true
+		_chime_timer = 2.6
+		_chime_ring_progress = 0.0
+		if audio_chime != null:
+			audio_chime.play_chime(2.6)
+		chime_started.emit()
+		state_feedback.emit("敲钟中（0 耗蓝）· 按 LB 可立刻掐停", Color(1.0, 0.84, 0.34))
+
+
+## 立刻停止敲钟（by_mute = true 表示按了 LB 哑钟）
+func stop_chime(by_mute: bool) -> void:
+	if not is_chiming:
+		return
+	is_chiming = false
+	_chime_timer = 0.0
+	if by_mute and audio_chime != null:
+		audio_chime.mute_chime()
+		state_feedback.emit("哑钟掐停！机关定住", Color(0.96, 0.78, 0.34))
+	chime_stopped.emit()
+
+
+func _process_normal_air_ground(delta: float, move_x: float, just_jump: bool, holding_jump: bool, released_jump: bool) -> void:
+	_apply_collider_mode(false)
+	var target_vx: float = move_x * run_speed
+	var accel: float = ground_accel if is_on_floor() else air_accel
+	var decel: float = ground_decel if is_on_floor() else air_decel
+	if absf(move_x) > 0.05:
+		velocity.x = move_toward(velocity.x, target_vx, accel * delta)
+	else:
+		velocity.x = move_toward(velocity.x, 0.0, decel * delta)
+
+	# 跳跃（含 0.12s 土狼时间与跳跃缓冲）
+	var jumped_this_frame: bool = false
+	if _jump_buffer_timer > 0.0 and _coyote_timer > 0.0:
+		velocity.y = jump_speed
+		_coyote_timer = 0.0
+		_jump_buffer_timer = 0.0
+		floor_snap_length = 0.0
+		jumped_this_frame = true
+		_was_gliding = false
+		current_state = MoveState.NORMAL
+
+	# 松开跳跃键提前截断上升（变高跳！）
+	if released_jump and velocity.y > 5.0:
+		velocity.y *= 0.52
+
+	# 空中再次点按 jump_glide → 水母上冲！（含 0.12~0.35s 节奏窗口奖励！）
+	var is_gliding: bool = false
+	if not is_on_floor() and not jumped_this_frame and just_jump and _has_any_energy():
+		var perfect: bool = _jelly_rhythm_timer >= 0.12 and _jelly_rhythm_timer <= 0.35
+		var cost: float = jelly_cost * (0.5 if perfect else 1.0)
+		var boost: float = jelly_boost * (1.20 if perfect else 1.0)
+		if _spend_energy(cost):
+			velocity.y = maxf(velocity.y * 0.25, boost)
+			_jelly_pulse_timer = 0.18
+			_jelly_rhythm_timer = 0.0 # 重新计时，下一拍 0.12~0.35s 可继续卡节奏！
+			_was_gliding = false
+			current_state = MoveState.JELLY
+			_flash_jelly_ring(perfect)
+			if audio_chime != null:
+				audio_chime.play_jelly_pulse(perfect)
+			if perfect:
+				state_feedback.emit("水母上冲 · 节奏完美！+20% / 省一半蓝", Color(0.88, 0.96, 1.0))
+			else:
+				state_feedback.emit("水母上冲！收翅后 0.12~0.35s 再按更省蓝", Color(0.54, 0.88, 0.95))
+
+	# 空中下落按住 jump_glide → 开伞漂浮！
+	if not is_on_floor() and holding_jump and velocity.y < 0.0 and _jelly_pulse_timer <= 0.0 and _has_any_energy():
+		if _spend_energy(glide_drain * delta):
+			is_gliding = true
+			current_state = MoveState.GLIDE
+			velocity.y = maxf(velocity.y - gravity_strength * 0.35 * delta, -glide_max_fall)
+		else:
+			state_feedback.emit("能量耗尽，开伞自动收拢", Color(0.65, 0.85, 0.90))
+	else:
+		# 自定义重力
+		velocity += gravity_dir * gravity_strength * delta
+		velocity.y = maxf(velocity.y, -26.0)
+		if _jelly_pulse_timer > 0.0:
+			current_state = MoveState.JELLY
+		else:
+			current_state = MoveState.NORMAL
+
+	# 收翅瞬间开始计入水母节奏窗口（0.12 ~ 0.35s）
+	if _was_gliding and not is_gliding:
+		_jelly_rhythm_timer = 0.0
+	_was_gliding = is_gliding
+
+
+func _process_bell_tuck(delta: float) -> void:
+	# 纯 LB：轻巧缩钟防身/弹反，禁走，空中头 0.25s 微停不砸坑！
+	velocity.x = move_toward(velocity.x, 0.0, 48.0 * delta)
+	if not is_on_floor():
+		if _parry_window_timer > 0.0:
+			velocity.y = maxf(velocity.y - gravity_strength * 0.14 * delta, -1.6)
+		else:
+			velocity.y = maxf(velocity.y - gravity_strength * 0.68 * delta, -14.0)
+	else:
+		velocity.y = 0.0
+
+
+func _enter_iron_ball() -> void:
+	# 保留进入前的全部水平动能！
+	current_state = MoveState.IRON_BALL
+	_was_gliding = false
+	_apply_collider_mode(true)
+	state_feedback.emit("黑铁球形态（仅 下+LB 变重！）", Color(0.84, 0.86, 0.92))
+
+
+func _exit_iron_ball() -> void:
+	current_state = MoveState.NORMAL
+	_apply_collider_mode(false)
+	_wobble_time = 0.0
+
+
+func _process_iron_ball(delta: float, move_x: float) -> void:
+	# 不可自己走跳！平地停稳推左右只做滑稽微晃 + 咯吱声
+	if is_on_floor():
+		var n: Vector3 = get_floor_normal()
+		# 斜坡切线方向（朝下坡方向为正）
+		var tangent := Vector3(n.y, -n.x, 0.0)
+		if tangent.length_squared() > 0.001:
+			tangent = tangent.normalized()
+			var slope_pull: float = gravity_dir.dot(tangent) * gravity_strength * 1.48
+			if absf(n.x) > 0.12:
+				# 在斜坡上加速滚动！
+				velocity += tangent * slope_pull * delta
+				velocity.x = clampf(velocity.x, -26.0, 26.0)
+			else:
+				# 平地自然阻尼停稳（保留进球动能滑行一段！）
+				velocity.x = move_toward(velocity.x, 0.0, 12.0 * delta)
+				if absf(velocity.x) < 1.3 and absf(move_x) > 0.1:
+					_wobble_time += delta * 18.0
+					if _creak_cooldown <= 0.0:
+						_creak_cooldown = 0.36
+						if audio_chime != null:
+							audio_chime.play_wobble_creak()
+				else:
+					_wobble_time = 0.0
+		velocity += gravity_dir * gravity_strength * 0.25 * delta
+	else:
+		# 空中下坠超快！
+		_wobble_time = 0.0
+		velocity += gravity_dir * gravity_strength * iron_fall_mult * delta
+		var spd: float = velocity.length()
+		if spd > 34.0:
+			velocity = velocity.normalized() * 34.0
+
+
+func _start_dash(move_x: float) -> void:
+	if not _spend_energy(dash_cost):
+		return
+	var dir_x: float = signf(move_x) if absf(move_x) > 0.1 else facing
+	facing = dir_x
+	_dash_timer = dash_duration
+	_dash_cooldown = 0.42
+	_invuln_timer = maxf(_invuln_timer, dash_duration + 0.06)
+	if not is_on_floor():
+		_air_dash_available = false
+	velocity = Vector3(dir_x * dash_speed, 0.0, 0.0)
+	current_state = MoveState.DASH
+	_afterimage_timer = 0.0
+	state_feedback.emit("短距冲刺！", Color(0.50, 0.88, 0.92))
+
+
+func _start_iron_jet(move_x: float, holding_down: bool) -> void:
+	if not _spend_energy(jet_cost):
+		return
+	var dir_x: float = signf(move_x) if absf(move_x) > 0.1 else facing
+	facing = dir_x
+	_jet_timer = jet_duration
+	_dash_cooldown = 0.50
+	_invuln_timer = maxf(_invuln_timer, jet_duration + 0.08)
+	var dir := Vector3(dir_x, -0.18 if (holding_down and not is_on_floor()) else 0.0, 0.0).normalized()
+	velocity = dir * jet_speed
+	_apply_collider_mode(true)
+	current_state = MoveState.IRON_JET
+	_afterimage_timer = 0.0
+	camera_shake_requested.emit(0.18, 0.14)
+	state_feedback.emit("缩钟/铁球喷气冲撞！(LB+RB)", Color(1.0, 0.72, 0.24))
+
+
+## 执行带多子步防穿墙的移动，并在碰撞前后用「碰撞前一帧速度」判定三态撞墙！
+func _perform_move_and_collide(delta: float, move_x: float) -> void:
+	if _bounce_unsnap_timer > 0.0 or _dash_timer > 0.0 or _jet_timer > 0.0 or velocity.y > 0.5:
+		floor_snap_length = 0.0
+	elif current_state == MoveState.IRON_BALL and is_on_floor():
+		floor_snap_length = 0.42
+	else:
+		floor_snap_length = 0.28
+
+	# 高速铁球或喷气开启多子步，彻底防止穿墙
+	var speed: float = velocity.length()
+	var substeps: int = 1
+	if (current_state == MoveState.IRON_BALL or current_state == MoveState.IRON_JET) and speed > 13.0:
+		substeps = clampi(int(ceilf((speed * delta) / 0.22)), 2, 4)
+
+	var is_ball_or_jet: bool = current_state == MoveState.IRON_BALL or current_state == MoveState.IRON_JET
+	var full_delta: float = delta
+
+	if substeps == 1:
+		var pre_vel: Vector3 = velocity
+		velocity.z = 0.0
+		move_and_slide()
+		global_position.z = 0.0
+		velocity.z = 0.0
+		if is_ball_or_jet:
+			_handle_wall_collisions(pre_vel, move_x)
+	else:
+		# 多子步 move_and_collide 精确检测每一小步的撞墙法线和撞前速度
+		var step_dt: float = full_delta / float(substeps)
+		for _s in range(substeps):
+			var pre_vel: Vector3 = velocity
+			var motion: Vector3 = pre_vel * step_dt
+			motion.z = 0.0
+			var col: KinematicCollision3D = move_and_collide(motion)
+			global_position.z = 0.0
+			if col != null:
+				var handled: bool = _resolve_single_collision(col.get_collider(), col.get_normal(), col.get_position(), pre_vel, move_x)
+				if handled:
+					break
+				# 普通滑动：消掉法线分量后继续用 move_and_slide 更新落地状态，并补检二次撞墙
+				var slid_vel: Vector3 = velocity.slide(col.get_normal())
+				slid_vel.z = 0.0
+				velocity = slid_vel
+				move_and_slide()
+				global_position.z = 0.0
+				velocity.z = 0.0
+				_handle_wall_collisions(slid_vel, move_x)
+				break
+
+
+func _handle_wall_collisions(pre_vel: Vector3, move_x: float) -> void:
+	for i in range(get_slide_collision_count()):
+		var col: KinematicCollision3D = get_slide_collision(i)
+		if _resolve_single_collision(col.get_collider(), col.get_normal(), col.get_position(), pre_vel, move_x):
+			return
+
+
+## 返回 true 表示已触发三态特殊响应（碎墙/停铁/弹橙），应停止继续覆盖 velocity
+func _resolve_single_collision(collider_obj: Object, raw_normal: Vector3, contact_pos: Vector3, pre_vel: Vector3, move_x: float) -> bool:
+	var n := Vector3(raw_normal.x, raw_normal.y, 0.0)
+	if n.length_squared() < 0.0001:
+		return false
+	n = n.normalized()
+
+	# 直接高速撞到练习偶：2 HP + 震飞 + +1 爆槽！
+	if collider_obj is TestEnemy:
+		var enemy := collider_obj as TestEnemy
+		if not enemy.is_defeated and (pre_vel.length() >= 6.8 or _jet_timer > 0.0):
+			if enemy.take_damage(2, pre_vel, true, false):
+				_on_heavy_enemy_impact(enemy)
+		return false
+
+	if not (collider_obj is WallSurface):
+		return false
+	var wall := collider_obj as WallSurface
+	var impact_normal_speed: float = -pre_vel.dot(n)
+	var total_speed: float = pre_vel.length()
+
+	# 1. 乳白脆墙：高速撞碎穿过去 + 回普通蓝 + 短顿帧！
+	if wall.surface_kind == WallSurface.SurfaceKind.BRITTLE and not wall.is_broken:
+		if impact_normal_speed >= 8.2 or total_speed >= 10.0 or _jet_timer > 0.0:
+			wall.shatter(pre_vel)
+			velocity = pre_vel * 0.80
+			_refill_normal_energy(28.0)
+			if audio_chime != null:
+				audio_chime.play_brittle_shatter()
+			hitstop_requested.emit(0.055)
+			camera_shake_requested.emit(0.28, 0.18)
+			state_feedback.emit("脆墙碎穿！+28 普通能量", Color(0.75, 0.96, 1.0))
+			return true
+		elif impact_normal_speed >= 2.2:
+			velocity = pre_vel.bounce(n) * 0.25
+			if audio_chime != null:
+				audio_chime.play_wobble_creak()
+			state_feedback.emit("速度太慢没撞碎（斜坡滚球或 LB+RB 喷气！）", Color(0.92, 0.90, 0.82))
+			return true
+		return false
+
+	# 2. 深炭金属墙：「咣！」停住迸火星
+	if wall.surface_kind == WallSurface.SurfaceKind.IRON:
+		if impact_normal_speed >= 3.2:
+			wall.trigger_iron_impact(contact_pos, n)
+			_jet_timer = 0.0
+			velocity = pre_vel.slide(n) * 0.15 + n * minf(1.8, impact_normal_speed * 0.10)
+			if audio_chime != null:
+				audio_chime.play_iron_clang()
+			hitstop_requested.emit(0.04)
+			camera_shake_requested.emit(0.32, 0.20)
+			state_feedback.emit("「咣！」深炭铁墙死死停住", Color(0.98, 0.78, 0.36))
+			return true
+		return false
+
+	# 3. 亮柿子橙弹性墙：铁球 / 喷气 100% 无损反弹（±12° 微偏 + 防穿墙限速钳制！）
+	# 注意：普通形态踩上去绝对不会乱弹！
+	if wall.surface_kind == WallSurface.SurfaceKind.ORANGE_BOUNCE and (current_state == MoveState.IRON_BALL or current_state == MoveState.IRON_JET):
+		if _last_bounce_wall == wall and _bounce_same_wall_cd > 0.0:
+			return false
+		if impact_normal_speed >= 1.2 or total_speed >= 2.0:
+			var reflected: Vector3 = pre_vel.bounce(n)
+			if reflected.length_squared() < 1.0:
+				reflected = n * wall.bounce_speed_min
+			# 方向键微偏 ±12°，方便精准爬弹球塔
+			if absf(move_x) > 0.1:
+				var steer_rad: float = deg_to_rad(-12.0 * signf(move_x))
+				reflected = reflected.rotated(Vector3.BACK, steer_rad)
+				# 保证反弹依然朝墙外飞，不能扎回墙里！
+				if reflected.dot(n) < 0.22 * reflected.length():
+					reflected = pre_vel.bounce(n)
+			var clamped_speed: float = clampf(reflected.length(), wall.bounce_speed_min, wall.bounce_speed_max)
+			velocity = reflected.normalized() * clamped_speed
+			global_position += n * 0.08
+			_bounce_unsnap_timer = 0.16
+			_air_dash_available = true
+			_jet_timer = 0.0
+			_last_bounce_wall = wall
+			_bounce_same_wall_cd = 0.08
+			wall.trigger_bounce(contact_pos, n)
+			if audio_chime != null:
+				audio_chime.play_bounce_boing()
+			hitstop_requested.emit(0.03)
+			camera_shake_requested.emit(0.18, 0.12)
+			state_feedback.emit("橙墙 100% 弹性反弹！（可推左右 ±12° 微调）", Color(1.0, 0.56, 0.18))
+			return true
+		return false
+
+	return false
+
+
+func _check_enemy_overlap() -> void:
+	if current_state == MoveState.RESPAWN:
+		return
+	var enemies := get_tree().get_nodes_in_group(&"enemies")
+	for node in enemies:
+		var enemy := node as TestEnemy
+		if enemy == null or enemy.is_defeated:
+			continue
+		var diff: Vector3 = global_position - enemy.global_position
+		diff.z = 0.0
+		if absf(diff.x) > 1.05 or absf(diff.y) > 1.15:
+			continue
+
+		# 1. 跳踩头顶（友好平台手感）
+		if current_state != MoveState.IRON_BALL and current_state != MoveState.IRON_JET and velocity.y < -0.5 and diff.y > 0.35:
+			if enemy.take_damage(1, Vector3(signf(-diff.x), -1.0, 0.0), false, false):
+				velocity.y = 12.2
+				_air_dash_available = true
+				hitstop_requested.emit(0.035)
+				state_feedback.emit("跳踩命中！（试试 LB 弹反或 下+LB 撞）", Color(0.95, 0.85, 0.42))
+				if audio_chime != null:
+					audio_chime.play_bounce_boing()
+			continue
+
+		# 2. 黑铁球 / 喷气冲撞（+1 爆槽！）
+		if (current_state == MoveState.IRON_BALL or current_state == MoveState.IRON_JET) and (velocity.length() >= 6.0 or _jet_timer > 0.0):
+			if enemy.take_damage(2, Vector3(signf(velocity.x if absf(velocity.x) > 0.1 else -diff.x), 0.3, 0.0), true, false):
+				_on_heavy_enemy_impact(enemy)
+			continue
+
+		# 3. RB 冲刺近身撞击（无围巾也能测战斗）
+		if current_state == MoveState.DASH:
+			if enemy.take_damage(1, Vector3(facing, 0.2, 0.0), false, false):
+				hitstop_requested.emit(0.035)
+				camera_shake_requested.emit(0.16, 0.12)
+				state_feedback.emit("冲刺撞击！", Color(0.55, 0.90, 0.96))
+			continue
+
+		# 4. 弹反窗内贴身碰撞
+		if _parry_window_timer > 0.0 and enemy.stun_timer <= 0.0:
+			_trigger_parry_success(enemy)
+			continue
+
+		# 5. 普通碰触（未晕的敌人）→ 玩家受伤
+		if enemy.stun_timer <= 0.0 and _invuln_timer <= 0.0 and _enemy_hit_cooldown <= 0.0:
+			_enemy_hit_cooldown = 0.6
+			take_damage(1, Vector3(signf(diff.x) if absf(diff.x) > 0.05 else -1.0, 0.5, 0.0))
+
+
+func _check_melee_parry_enemy() -> void:
+	var enemies := get_tree().get_nodes_in_group(&"enemies")
+	for node in enemies:
+		var enemy := node as TestEnemy
+		if enemy == null or enemy.is_defeated or enemy.stun_timer > 0.0:
+			continue
+		if not enemy.is_telegraphing:
+			continue
+		var dist: float = (global_position - enemy.global_position).length()
+		if dist <= 3.1:
+			_trigger_parry_success(enemy)
+			return
+
+
+func _on_heavy_enemy_impact(enemy: TestEnemy) -> void:
+	gain_overcharge(1)
+	if audio_chime != null:
+		audio_chime.play_iron_clang()
+	hitstop_requested.emit(0.06)
+	camera_shake_requested.emit(0.32, 0.20)
+	var push_dir: float = signf(global_position.x - enemy.global_position.x)
+	if absf(push_dir) < 0.1:
+		push_dir = -facing
+	velocity.x = push_dir * 6.5
+	state_feedback.emit("黑铁重击！震晕敌人 & +1 爆槽能量！", Color(1.0, 0.80, 0.24))
+
+
+func _trigger_parry_success(enemy: TestEnemy = null) -> void:
+	_parry_window_timer = 0.0
+	_air_dash_available = true
+	gain_overcharge(1)
+	_refill_normal_energy(20.0)
+	if enemy != null:
+		enemy.apply_stun(2.0, enemy.global_position - global_position)
+	_flash_parry_ring(true)
+	if audio_chime != null:
+		audio_chime.play_parry_ding()
+	hitstop_requested.emit(0.075)
+	camera_shake_requested.emit(0.28, 0.18)
+	state_feedback.emit("精准弹反！震晕 2.0s & +1 爆槽能量！", Color(1.0, 0.88, 0.28))
+
+
+## 光弹撞击回调（返回 "parried" / "blocked" / "hit"）
+func receive_projectile(proj: EnemyProjectile) -> String:
+	if current_state == MoveState.RESPAWN:
+		return "blocked"
+	if _parry_window_timer > 0.0:
+		_trigger_parry_success(null)
+		return "parried"
+	if current_state == MoveState.IRON_BALL or current_state == MoveState.IRON_JET or current_state == MoveState.DASH:
+		if audio_chime != null:
+			audio_chime.play_iron_clang()
+		state_feedback.emit("硬扛光弹！（想拿爆槽请按 LB 精准弹反）", Color(0.84, 0.88, 0.94))
+		return "blocked"
+	var knock_x: float = signf(proj.velocity.x) if absf(proj.velocity.x) > 0.1 else -1.0
+	take_damage(1, Vector3(knock_x, 0.45, 0.0))
+	return "hit"
+
+
+func take_damage(amount: int, knock_dir: Vector3) -> void:
+	if _invuln_timer > 0.0 or current_state == MoveState.RESPAWN:
+		return
+	hp = maxi(0, hp - amount)
+	_invuln_timer = 0.95
+	if audio_chime != null:
+		audio_chime.play_hit()
+	camera_shake_requested.emit(0.25, 0.18)
+	hitstop_requested.emit(0.04)
+	if hp <= 0:
+		_start_respawn("血量归零！0.35s 无损闪回存档钟（保留收集星）")
+	else:
+		velocity = knock_dir.normalized() * 8.5
+		state_feedback.emit("受到伤害！剩余 %d / %d HP" % [hp, MAX_HP], Color(1.0, 0.42, 0.36))
+	stats_changed.emit()
+
+
+func hit_spike() -> void:
+	if current_state == MoveState.RESPAWN:
+		return
+	if audio_chime != null:
+		audio_chime.play_hit()
+	_start_respawn("掉进尖刺！0.35s 无损秒复活（保留收集星）")
+
+
+func _start_respawn(msg: String) -> void:
+	stop_chime(false)
+	current_state = MoveState.RESPAWN
+	_respawn_timer = 0.35
+	velocity = Vector3.ZERO
+	_jet_timer = 0.0
+	_dash_timer = 0.0
+	respawn_flash_requested.emit()
+	state_feedback.emit(msg, Color(1.0, 0.88, 0.62))
+
+
+func _finish_respawn() -> void:
+	global_position = respawn_position
+	global_position.z = 0.0
+	velocity = Vector3.ZERO
+	hp = MAX_HP
+	normal_energy = MAX_NORMAL_ENERGY
+	current_state = MoveState.NORMAL
+	_invuln_timer = 0.7
+	_air_dash_available = true
+	_apply_collider_mode(false)
+	stats_changed.emit()
+
+
+## 存档钟激活：更新复活点 + 回满血与普通蓝
+func on_saved_at(new_pos: Vector3) -> void:
+	respawn_position = new_pos
+	hp = MAX_HP
+	normal_energy = MAX_NORMAL_ENERGY
+	if audio_chime != null:
+		audio_chime.play_save_bell()
+	stats_changed.emit()
+
+
+func set_in_power_zone(active: bool) -> void:
+	in_power_zone = active
+	if active:
+		normal_energy = MAX_NORMAL_ENERGY
+		state_feedback.emit("进入通电区：普通能量锁死 100%（不攒爆槽）", Color(1.0, 0.84, 0.32))
+	stats_changed.emit()
+
+
+func collect_energy_orb(amount: float) -> void:
+	_refill_normal_energy(amount)
+	_air_dash_available = true
+	if audio_chime != null:
+		audio_chime.play_orb_pickup()
+	state_feedback.emit("吃下回蓝球！+%.0f 普通能量" % amount, Color(0.42, 0.94, 0.88))
+
+
+func gain_overcharge(slots: int) -> void:
+	var cap: float = float(overcharge_max) * 100.0
+	overcharge_energy = minf(cap, overcharge_energy + float(slots) * 100.0)
+	stats_changed.emit()
+
+
+func cycle_overcharge_max() -> void:
+	overcharge_max = 1 if overcharge_max >= 5 else overcharge_max + 1
+	overcharge_energy = minf(overcharge_energy, float(overcharge_max) * 100.0)
+	state_feedback.emit("测试：爆槽上限已切换为 %d 格" % overcharge_max, Color(1.0, 0.84, 0.28))
+	stats_changed.emit()
+
+
+func reset_for_playground(start_pos: Vector3) -> void:
+	respawn_position = start_pos
+	global_position = start_pos
+	global_position.z = 0.0
+	velocity = Vector3.ZERO
+	hp = MAX_HP
+	normal_energy = MAX_NORMAL_ENERGY
+	current_state = MoveState.NORMAL
+	_jet_timer = 0.0
+	_dash_timer = 0.0
+	_parry_window_timer = 0.0
+	_invuln_timer = 0.0
+	_air_dash_available = true
+	stop_chime(false)
+	_apply_collider_mode(false)
+	stats_changed.emit()
+
+
+func _has_any_energy() -> bool:
+	return in_power_zone or normal_energy > 0.1 or overcharge_energy > 0.1
+
+
+## 优先花普通能量条；不够再扣爆槽（通电区普通条锁 100%，正常不会扣爆槽）
+func _spend_energy(cost: float) -> bool:
+	if cost <= 0.0:
+		return true
+	if in_power_zone:
+		normal_energy = MAX_NORMAL_ENERGY
+		return true
+	var total: float = normal_energy + overcharge_energy
+	if total < 0.05:
+		return false
+	_energy_regen_delay = 0.25
+	if normal_energy >= cost:
+		normal_energy -= cost
+	else:
+		var remain: float = cost - normal_energy
+		normal_energy = 0.0
+		overcharge_energy = maxf(0.0, overcharge_energy - remain)
+	return true
+
+
+func _refill_normal_energy(amount: float) -> void:
+	normal_energy = minf(MAX_NORMAL_ENERGY, normal_energy + amount)
+
+
+func _apply_collider_mode(use_iron_ball: bool) -> void:
+	if _normal_col != null:
+		_normal_col.disabled = use_iron_ball
+	if _iron_col != null:
+		_iron_col.disabled = not use_iron_ball
+
+
+func get_state_label_text() -> String:
+	match current_state:
+		MoveState.GLIDE:
+			return "开伞漂浮（持续耗能）"
+		MoveState.JELLY:
+			return "水母上冲！"
+		MoveState.BELL_TUCK:
+			if _parry_window_timer > 0.0:
+				return "缩钟弹反窗！（金环防身）"
+			return "缩钟防身（不变重 · 极低耗能）"
+		MoveState.IRON_BALL:
+			return "黑铁球（重态滚动 · 三态撞墙）"
+		MoveState.DASH:
+			return "短距冲刺！"
+		MoveState.IRON_JET:
+			return "缩钟/铁球喷气冲撞！（LB+RB）"
+		MoveState.RESPAWN:
+			return "无损闪回中..."
+		_:
+			if is_chiming:
+				return "敲钟发声中...（按 LB 掐停）"
+			if not is_on_floor():
+				return "空中（再按 A/Space 水母上冲）"
+			if absf(velocity.x) > 0.5:
+				return "常态 · 奔跑"
+			return "常态 · 待机"
+
+
+func _update_visuals(delta: float) -> void:
+	var is_ball: bool = current_state == MoveState.IRON_BALL or current_state == MoveState.IRON_JET
+	if _normal_rig != null:
+		_normal_rig.visible = not is_ball
+	if _iron_ball_root != null:
+		_iron_ball_root.visible = is_ball
+
+	# 受伤无敌轻微闪烁
+	if _visual_root != null:
+		if _invuln_timer > 0.0 and current_state != MoveState.DASH and current_state != MoveState.IRON_JET:
+			_visual_root.visible = fmod(_invuln_timer * 18.0, 1.0) > 0.35
+		else:
+			_visual_root.visible = true
+
+	if is_ball:
+		if _iron_wobble_pivot != null:
+			# 滚动时顺速度旋转；平地推左右时滑稽微晃！
+			if _wobble_time > 0.0:
+				_iron_wobble_pivot.rotation.z = sin(_wobble_time) * 0.24
+			else:
+				_iron_wobble_pivot.rotation.z -= (velocity.x * 1.65) * delta
+	else:
+		# 瓷钟罩变形：开伞向下外展成伞灯、缩钟微压、常态饱满
+		if _bell_head != null:
+			var target_scale := Vector3.ONE
+			var target_y: float = 0.26
+			if current_state == MoveState.GLIDE:
+				target_scale = Vector3(1.52, 0.70, 1.52)
+				target_y = 0.14
+			elif current_state == MoveState.JELLY:
+				target_scale = Vector3(1.36, 0.84, 1.36)
+				target_y = 0.30
+			elif current_state == MoveState.BELL_TUCK:
+				target_scale = Vector3(1.18, 0.78, 1.18)
+				target_y = 0.06
+			_bell_head.scale = _bell_head.scale.lerp(target_scale, minf(1.0, delta * 15.0))
+			_bell_head.position.y = lerpf(_bell_head.position.y, target_y, minf(1.0, delta * 15.0))
+
+		# 身体金缮细腰环直接显示能量高低（「身体即 UI」）
+		if _waist_ring_mat != null:
+			var ratio: float = normal_energy / MAX_NORMAL_ENERGY
+			if overcharge_energy > 1.0:
+				_waist_ring_mat.emission = Color(1.0, 0.86, 0.24)
+				_waist_ring_mat.emission_energy_multiplier = 2.6
+			elif in_power_zone:
+				_waist_ring_mat.emission = Color(1.0, 0.80, 0.30)
+				_waist_ring_mat.emission_energy_multiplier = 2.0
+			else:
+				_waist_ring_mat.emission = Color(0.32, 0.82, 0.86)
+				_waist_ring_mat.emission_energy_multiplier = 0.2 + ratio * 1.3
+
+		# 摆锤单眸随重力与横向加速摆动
+		if _pendulum_pivot != null:
+			var swing_target: float = clampf(-velocity.x * 0.042 + sin(_anim_time * 2.6) * 0.04, -0.68, 0.68)
+			_pendulum_pivot.rotation.z = lerpf(_pendulum_pivot.rotation.z, swing_target, minf(1.0, delta * 10.0))
+		if _eye_mat != null:
+			# 收翅节奏奖励窗口闪一抹柔和浅白微光
+			if _jelly_rhythm_timer >= 0.12 and _jelly_rhythm_timer <= 0.35 and not is_on_floor():
+				_eye_mat.emission = Color(0.92, 0.98, 1.0)
+				_eye_mat.emission_energy_multiplier = 2.4
+			else:
+				_eye_mat.emission = Color(0.98, 0.74, 0.24)
+				_eye_mat.emission_energy_multiplier = 1.2
+
+		# 水滴身子与细腿摆动
+		if _body_mesh != null:
+			_body_mesh.position.y = lerpf(_body_mesh.position.y, -0.18 if current_state == MoveState.BELL_TUCK else -0.24, minf(1.0, delta * 14.0))
+		if _left_leg != null and _right_leg != null:
+			var speed_ratio: float = clampf(absf(velocity.x) / run_speed, 0.0, 1.0)
+			if current_state == MoveState.BELL_TUCK:
+				_left_leg.rotation.z = lerpf(_left_leg.rotation.z, 0.25, minf(1.0, delta * 14.0))
+				_right_leg.rotation.z = lerpf(_right_leg.rotation.z, -0.25, minf(1.0, delta * 14.0))
+				_left_leg.position.y = lerpf(_left_leg.position.y, -0.34, minf(1.0, delta * 14.0))
+				_right_leg.position.y = lerpf(_right_leg.position.y, -0.34, minf(1.0, delta * 14.0))
+			elif is_on_floor() and speed_ratio > 0.08:
+				var leg_swing: float = sin(_anim_time * 16.0) * 0.55 * speed_ratio
+				_left_leg.rotation.z = leg_swing
+				_right_leg.rotation.z = -leg_swing
+				_left_leg.position.y = -0.45
+				_right_leg.position.y = -0.45
+			else:
+				_left_leg.rotation.z = lerpf(_left_leg.rotation.z, -0.18 if velocity.y > 0.0 else 0.14, minf(1.0, delta * 10.0))
+				_right_leg.rotation.z = lerpf(_right_leg.rotation.z, 0.18 if velocity.y > 0.0 else -0.14, minf(1.0, delta * 10.0))
+				_left_leg.position.y = lerpf(_left_leg.position.y, -0.45, minf(1.0, delta * 12.0))
+				_right_leg.position.y = lerpf(_right_leg.position.y, -0.45, minf(1.0, delta * 12.0))
+
+		# 朱砂红围巾：平时随面朝向轻飘，开伞/水母展开成宽翼！
+		if _scarf_root != null and _scarf_wing_l != null and _scarf_wing_r != null:
+			var spread: float = 1.0 if (current_state == MoveState.GLIDE or current_state == MoveState.JELLY) else 0.0
+			_scarf_wing_l.scale = _scarf_wing_l.scale.lerp(Vector3(1.15 if spread > 0.5 else 0.35, 1.0, 1.0), minf(1.0, delta * 14.0))
+			_scarf_wing_r.scale = _scarf_wing_r.scale.lerp(Vector3(1.15 if spread > 0.5 else 0.35, 1.0, 1.0), minf(1.0, delta * 14.0))
+			_scarf_wing_l.position.x = lerpf(_scarf_wing_l.position.x, -0.82 if spread > 0.5 else -facing * 0.42, minf(1.0, delta * 14.0))
+			_scarf_wing_r.position.x = lerpf(_scarf_wing_r.position.x, 0.82 if spread > 0.5 else -facing * 0.62, minf(1.0, delta * 14.0))
+			var flutter: float = sin(_anim_time * 10.0) * 0.12
+			_scarf_wing_l.rotation.z = lerpf(_scarf_wing_l.rotation.z, 0.22 + flutter if spread > 0.5 else -facing * 0.15 + flutter, minf(1.0, delta * 12.0))
+			_scarf_wing_r.rotation.z = lerpf(_scarf_wing_r.rotation.z, -0.22 - flutter if spread > 0.5 else -facing * 0.24 - flutter, minf(1.0, delta * 12.0))
+
+	# 喷气尾焰
+	if _jet_cone != null:
+		_jet_cone.visible = current_state == MoveState.IRON_JET
+		if _jet_cone.visible:
+			_jet_cone.position = Vector3(-facing * 0.78, 0.0, 0.0)
+			_jet_cone.rotation.z = -facing * PI * 0.5
+
+	# 敲钟扩散金色声波环（按下 LB 立刻收拢隐藏）
+	if _chime_ring != null and _chime_ring_2 != null:
+		_chime_ring.visible = is_chiming
+		_chime_ring_2.visible = is_chiming
+		if is_chiming:
+			var p1: float = fmod(_chime_ring_progress * 0.95, 1.0)
+			var p2: float = fmod(_chime_ring_progress * 0.95 + 0.5, 1.0)
+			_chime_ring.scale = Vector3.ONE * lerpf(0.6, 5.2, p1)
+			_chime_ring_2.scale = Vector3.ONE * lerpf(0.6, 5.2, p2)
+			var m1 := _chime_ring.get_surface_override_material(0) as StandardMaterial3D
+			var m2 := _chime_ring_2.get_surface_override_material(0) as StandardMaterial3D
+			if m1 != null:
+				m1.albedo_color.a = (1.0 - p1) * 0.75
+			if m2 != null:
+				m2.albedo_color.a = (1.0 - p2) * 0.75
+
+
+func _flash_parry_ring(success: bool = false) -> void:
+	if _parry_ring == null:
+		return
+	_parry_ring.visible = true
+	_parry_ring.scale = Vector3.ONE * (0.7 if not success else 0.9)
+	var mat := _parry_ring.get_surface_override_material(0) as StandardMaterial3D
+	if mat != null:
+		mat.albedo_color = Color(1.0, 0.92, 0.35, 0.95) if success else Color(1.0, 0.80, 0.25, 0.80)
+	var target_s: float = 3.2 if success else 1.85
+	var dur: float = 0.34 if success else 0.24
+	var tw := create_tween()
+	tw.set_parallel(true)
+	tw.tween_property(_parry_ring, "scale", Vector3(target_s, target_s, 1.0), dur).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+	if mat != null:
+		tw.tween_property(mat, "albedo_color:a", 0.0, dur)
+	tw.chain().tween_callback(func() -> void: _parry_ring.visible = false)
+
+
+func _flash_jelly_ring(perfect: bool) -> void:
+	if _jelly_ring == null:
+		return
+	_jelly_ring.visible = true
+	_jelly_ring.scale = Vector3(0.55, 0.55, 1.0)
+	var mat := _jelly_ring.get_surface_override_material(0) as StandardMaterial3D
+	if mat != null:
+		mat.albedo_color = Color(0.95, 0.98, 1.0, 0.95) if perfect else Color(0.65, 0.92, 0.96, 0.55)
+	var target_s: float = 2.8 if perfect else 1.7
+	var tw := create_tween()
+	tw.set_parallel(true)
+	tw.tween_property(_jelly_ring, "scale", Vector3(target_s, target_s, 1.0), 0.28).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+	if mat != null:
+		tw.tween_property(mat, "albedo_color:a", 0.0, 0.28)
+	tw.chain().tween_callback(func() -> void: _jelly_ring.visible = false)
+
+
+func _spawn_afterimage(is_jet: bool) -> void:
+	var parent_node: Node = get_parent()
+	if parent_node == null:
+		return
+	var ghost := MeshInstance3D.new()
+	if is_jet:
+		var sph := SphereMesh.new()
+		sph.radius = 0.44
+		sph.height = 0.88
+		ghost.mesh = sph
+	else:
+		var cyl := CylinderMesh.new()
+		cyl.top_radius = 0.20
+		cyl.bottom_radius = 0.44
+		cyl.height = 0.72
+		ghost.mesh = cyl
+	var mat := StandardMaterial3D.new()
+	mat.albedo_color = Color(1.0, 0.68, 0.22, 0.45) if is_jet else Color(0.50, 0.88, 0.92, 0.42)
+	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	mat.emission_enabled = true
+	mat.emission = Color(1.0, 0.68, 0.22) if is_jet else Color(0.45, 0.88, 0.92)
+	mat.emission_energy_multiplier = 1.2
+	ghost.set_surface_override_material(0, mat)
+	parent_node.add_child(ghost)
+	ghost.global_position = global_position + Vector3(0.0, 0.0 if is_jet else 0.14, -0.05)
+
+	var tw := create_tween()
+	tw.set_parallel(true)
+	tw.tween_property(ghost, "scale", Vector3(0.4, 0.4, 0.4), 0.20)
+	tw.tween_property(mat, "albedo_color:a", 0.0, 0.20)
+	tw.chain().tween_callback(ghost.queue_free)
