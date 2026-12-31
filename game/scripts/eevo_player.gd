@@ -2,7 +2,7 @@ class_name EevoPlayer
 extends CharacterBody3D
 
 ## eevo 核心角色控制器（锁 XY 平面 z=0 · 自定义重力 · 极简纯几何可变形态）
-## 已完整对齐 D-06 / D-17 / D-18 / D-30 / D-31 / D-34 / D-35 / D-36：
+## 已完整对齐 D-06 / D-17 / D-18 / D-30 / D-31 / D-34 / D-35 / D-36 / D-37：
 ## - A / Space：起跳（变高跳 + 0.12s 土狼/缓冲）、下落按住开伞漂浮、空中再按水母上冲（0.12~0.35s 节奏窗口 +20% 升力 & 耗能减半！）
 ## - LB / L：缩钟防身 + 头 0.25s 精准弹反（不变重！空中微停，挡住攻击 +1 爆槽并震晕敌人 2.0s！）+ 立刻掐停 Y 敲钟声！
 ## - LB + A（缩钟时按 A / Space）：变重成无四肢黑铁球（解放方向键！禁走跳、平地推左右滑稽微晃、斜坡加速滚动、保留水平动能、撞墙三态！）
@@ -87,6 +87,7 @@ var _jet_lock_until_release: bool = false
 var _dash_was_pressed: bool = false
 var _tuck_was_pressed: bool = false
 var _chime_was_pressed: bool = false
+var _iron_ball_latched: bool = false # D-37：LB+A 变成黑铁球后，只要按住 A 就锁定铁球态（松 LB/RB 不回退）
 var _jet_dir: Vector3 = Vector3(1.0, 0.0, 0.0)
 var _invuln_timer: float = 0.0
 var _respawn_timer: float = 0.0
@@ -213,6 +214,7 @@ func _physics_process(delta: float) -> void:
 	var just_jump: bool = Input.is_action_just_pressed(&"jump_glide")
 	var holding_jump: bool = Input.is_action_pressed(&"jump_glide")
 	var released_jump: bool = Input.is_action_just_released(&"jump_glide")
+	var holding_a: bool = holding_jump or just_jump
 
 	if not holding_dash:
 		_jet_lock_until_release = false
@@ -220,9 +222,11 @@ func _physics_process(delta: float) -> void:
 	if absf(move_x) > 0.1 and current_state != MoveState.IRON_BALL and current_state != MoveState.BELL_TUCK:
 		facing = 1.0 if move_x > 0.0 else -1.0
 
-	# 记录土狼时间 & 跳跃缓冲（按住 LB 缩钟时按 A 变黑铁球，绝不触发起跳缓冲；力竭时放行普通跳跃以防卡坑）
+	# 记录土狼时间 & 跳跃缓冲（按住 LB 缩钟或铁球锁态时按住 A，绝不触发起跳缓冲；力竭时放行普通跳跃以防卡坑）
 	var can_use_energy: bool = _has_any_energy()
-	var allow_tuck_block_jump: bool = holding_tuck and can_use_energy
+	if not holding_a or not can_use_energy:
+		_iron_ball_latched = false
+	var allow_tuck_block_jump: bool = (holding_tuck or _iron_ball_latched) and can_use_energy
 	if is_on_floor():
 		_coyote_timer = coyote_time
 		_air_dash_available = true
@@ -231,7 +235,7 @@ func _physics_process(delta: float) -> void:
 	elif allow_tuck_block_jump:
 		_jump_buffer_timer = 0.0
 
-	var want_iron_ball: bool = can_use_energy and holding_tuck and (holding_jump or just_jump)
+	var want_iron_ball: bool = can_use_energy and holding_a and (holding_tuck or _iron_ball_latched)
 
 	# 1. 按下 LB（缩钟/弹反/哑钟）：永远允许掐停 Y 钟声；仅在有可用能量且未力竭时开弹反窗
 	if just_tuck:
@@ -240,7 +244,7 @@ func _physics_process(delta: float) -> void:
 		if _has_any_energy():
 			_parry_window_timer = 0.25
 			_flash_parry_ring()
-			if not (holding_jump or just_jump) and not is_on_floor():
+			if not holding_a and not is_on_floor():
 				# 纯 LB 空中微停：防止点弹反直接砸坑！
 				velocity.y = maxf(velocity.y, -1.2)
 			_check_melee_parry_enemy()
@@ -251,31 +255,37 @@ func _physics_process(delta: float) -> void:
 	var combo_jet: bool = (
 		(holding_tuck and just_dash)
 		or (holding_dash and just_tuck)
+		or (_iron_ball_latched and holding_a and just_dash)
 	)
 	if jet_mode_unlocked:
 		if not holding_dash:
 			if _continuous_jet_active:
-				_stop_continuous_jet(false, holding_tuck, holding_jump or just_jump)
+				_stop_continuous_jet(false, holding_tuck, holding_a)
 		elif not _jet_lock_until_release and not _continuous_jet_active and _has_any_energy():
-			_start_continuous_jet(aim_input, holding_tuck)
+			var start_iron_jet: bool = holding_tuck or (_iron_ball_latched and holding_a)
+			if start_iron_jet and holding_a:
+				_iron_ball_latched = true
+			_start_continuous_jet(aim_input, start_iron_jet)
 		elif just_dash and not _has_any_energy():
 			state_feedback.emit("能量耗尽中，需完全静止回满才可喷气", Color(0.95, 0.42, 0.36))
 	else:
 		if combo_jet and _dash_cooldown <= 0.0 and _has_any_energy():
-			_start_iron_jet(move_x, holding_down)
-		elif just_dash and _dash_cooldown <= 0.0 and (_air_dash_available or is_on_floor()) and _has_any_energy() and not holding_tuck:
+			_start_iron_jet(move_x, holding_down, holding_a and (holding_tuck or _iron_ball_latched))
+		elif just_dash and _dash_cooldown <= 0.0 and (_air_dash_available or is_on_floor()) and _has_any_energy() and not holding_tuck and not (_iron_ball_latched and holding_a):
 			_start_dash(move_x)
 		elif just_dash and not _has_any_energy():
 			state_feedback.emit("能量耗尽中，需完全静止回满才可冲刺", Color(0.95, 0.42, 0.36))
 
 	# 3. 执行当前状态机与物理运动
 	if _continuous_jet_active and jet_mode_unlocked:
-		var is_iron_jet: bool = holding_tuck
+		var is_iron_jet: bool = holding_tuck or (_iron_ball_latched and holding_a)
+		if is_iron_jet and holding_a:
+			_iron_ball_latched = true
 		_continuous_jet_is_iron = is_iron_jet
 		var drain_rate: float = iron_jet_continuous_drain if is_iron_jet else jet_continuous_drain
 		var spent_ok: bool = _spend_energy(drain_rate * delta)
 		if not spent_ok or not _has_any_energy():
-			_stop_continuous_jet(true, holding_tuck, holding_jump or just_jump)
+			_stop_continuous_jet(true, holding_tuck, holding_a)
 		else:
 			if aim_input.length_squared() > 0.0225:
 				_jet_dir = Vector3(aim_input.x, aim_input.y, 0.0).normalized()
@@ -292,8 +302,13 @@ func _physics_process(delta: float) -> void:
 		floor_snap_length = 0.0
 		if _jet_timer <= 0.0:
 			velocity.x *= 0.65
-			if not want_iron_ball:
+			if want_iron_ball:
+				_iron_ball_latched = true
+				_apply_collider_mode(true)
+				current_state = MoveState.IRON_BALL
+			else:
 				_apply_collider_mode(false)
+				current_state = MoveState.NORMAL
 	elif _dash_timer > 0.0:
 		current_state = MoveState.DASH
 		_dash_timer -= delta
@@ -301,7 +316,7 @@ func _physics_process(delta: float) -> void:
 		if _dash_timer <= 0.0:
 			velocity.x *= 0.55
 	elif want_iron_ball:
-		# 只有同时按住 LB + A（缩钟情况下按 A / Space）才变重成无四肢黑铁球！
+		# LB + A 变重成无四肢黑铁球；进入后只要按住 A 就锁定铁球态（松 LB/RB 不回退）
 		if current_state != MoveState.IRON_BALL:
 			_enter_iron_ball()
 		if not _spend_energy(iron_drain * delta) or energy_exhausted:
@@ -310,7 +325,7 @@ func _physics_process(delta: float) -> void:
 				state_feedback.emit("能量耗尽，铁球弹回常态", Color(0.65, 0.85, 0.90))
 		else:
 			_process_iron_ball(delta, move_x)
-	elif holding_tuck and not (holding_jump or just_jump) and _has_any_energy():
+	elif holding_tuck and not holding_a and _has_any_energy():
 		# 纯按 LB（含 LB+下）：缩钟防身/弹反/哑钟，不变重、极低耗能！
 		if current_state == MoveState.IRON_BALL:
 			_exit_iron_ball()
@@ -536,6 +551,7 @@ func _process_bell_tuck(delta: float) -> void:
 func _enter_iron_ball() -> void:
 	# 保留进入前的全部水平动能，并清空跳跃缓冲与水母/滑翔残留！
 	current_state = MoveState.IRON_BALL
+	_iron_ball_latched = true
 	_was_gliding = false
 	_jelly_pulse_timer = 0.0
 	_jump_buffer_timer = 0.0
@@ -544,6 +560,7 @@ func _enter_iron_ball() -> void:
 
 
 func _exit_iron_ball() -> void:
+	_iron_ball_latched = false
 	current_state = MoveState.NORMAL
 	_apply_collider_mode(false)
 	_wobble_time = 0.0
@@ -621,11 +638,17 @@ func _start_continuous_jet(aim_input: Vector2, is_iron: bool) -> void:
 func _stop_continuous_jet(exhausted: bool, holding_tuck: bool, holding_jump: bool) -> void:
 	_continuous_jet_active = false
 	_continuous_jet_is_iron = false
-	velocity *= 0.55
-	if not (holding_tuck and holding_jump):
+	var stay_iron_ball: bool = not exhausted and _has_any_energy() and holding_jump and (holding_tuck or _iron_ball_latched)
+	velocity *= 0.65 if stay_iron_ball else 0.55
+	if stay_iron_ball:
+		_iron_ball_latched = true
+		_apply_collider_mode(true)
+		if current_state == MoveState.DASH or current_state == MoveState.IRON_JET:
+			current_state = MoveState.IRON_BALL
+	else:
 		_apply_collider_mode(false)
-	if current_state == MoveState.DASH or current_state == MoveState.IRON_JET:
-		current_state = MoveState.NORMAL
+		if current_state == MoveState.DASH or current_state == MoveState.IRON_JET:
+			current_state = MoveState.NORMAL
 	if exhausted:
 		_jet_lock_until_release = true
 		if not energy_exhausted:
@@ -649,9 +672,11 @@ func _start_dash(move_x: float) -> void:
 	state_feedback.emit("短距冲刺！", Color(0.50, 0.88, 0.92))
 
 
-func _start_iron_jet(move_x: float, holding_down: bool) -> void:
+func _start_iron_jet(move_x: float, holding_down: bool, latch_iron_ball: bool = false) -> void:
 	if not _spend_energy(jet_cost):
 		return
+	if latch_iron_ball and _has_any_energy():
+		_iron_ball_latched = true
 	var dir_x: float = signf(move_x) if absf(move_x) > 0.1 else facing
 	facing = dir_x
 	_jet_timer = jet_duration
@@ -773,6 +798,7 @@ func _resolve_single_collision(collider_obj: Object, raw_normal: Vector3, contac
 			_continuous_jet_active = false
 			_continuous_jet_is_iron = false
 			_jet_lock_until_release = true
+			_restore_state_after_jet_wall_stop()
 			velocity = pre_vel.slide(n) * 0.15 + n * minf(1.8, impact_normal_speed * 0.10)
 			if audio_chime != null:
 				audio_chime.play_iron_clang()
@@ -807,6 +833,7 @@ func _resolve_single_collision(collider_obj: Object, raw_normal: Vector3, contac
 			_continuous_jet_active = false
 			_continuous_jet_is_iron = false
 			_jet_lock_until_release = true
+			_restore_state_after_jet_wall_stop()
 			_last_bounce_wall = wall
 			_bounce_same_wall_cd = 0.08
 			wall.trigger_bounce(contact_pos, n)
@@ -819,6 +846,14 @@ func _resolve_single_collision(collider_obj: Object, raw_normal: Vector3, contac
 		return false
 
 	return false
+
+
+## 喷气撞上铁墙或弹性墙中断后，若玩家仍按住 A 且处于铁球锁态/按住 LB，直接无缝回落到黑铁球态（不闪烁、不重发提示）
+func _restore_state_after_jet_wall_stop() -> void:
+	if _has_any_energy() and Input.is_action_pressed(&"jump_glide") and (_iron_ball_latched or Input.is_action_pressed(&"bell_tuck")):
+		_iron_ball_latched = true
+		_apply_collider_mode(true)
+		current_state = MoveState.IRON_BALL
 
 
 func _check_enemy_overlap() -> void:
@@ -961,9 +996,11 @@ func _start_respawn(msg: String) -> void:
 	velocity = Vector3.ZERO
 	_jet_timer = 0.0
 	_dash_timer = 0.0
+	_dash_cooldown = 0.0
 	_continuous_jet_active = false
 	_continuous_jet_is_iron = false
 	_jet_lock_until_release = false
+	_iron_ball_latched = false
 	is_regenerating = false
 	respawn_flash_requested.emit()
 	state_feedback.emit(msg, Color(1.0, 0.88, 0.62))
@@ -1060,9 +1097,11 @@ func reset_for_playground(start_pos: Vector3) -> void:
 	_dash_was_pressed = false
 	_tuck_was_pressed = false
 	_chime_was_pressed = false
+	_iron_ball_latched = false
 	current_state = MoveState.NORMAL
 	_jet_timer = 0.0
 	_dash_timer = 0.0
+	_dash_cooldown = 0.0
 	_continuous_jet_active = false
 	_continuous_jet_is_iron = false
 	_jet_lock_until_release = false
@@ -1082,6 +1121,7 @@ func _enter_exhausted_state() -> void:
 	_jet_timer = 0.0
 	_continuous_jet_active = false
 	_continuous_jet_is_iron = false
+	_iron_ball_latched = false
 	state_feedback.emit("能量耗尽！需完全静止回满能量后才能再用技能", Color(0.95, 0.42, 0.36))
 
 
