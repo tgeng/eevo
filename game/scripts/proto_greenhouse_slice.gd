@@ -2,7 +2,7 @@ extends Node3D
 
 ## 「翡翠温室（Emerald Greenhouse）」2 分钟 G+E 混搭垂直切片总控脚本
 ## 串联 6 大生态区：
-## 1. 阳光入口与存档钟 -> 2. 钟声静默桥 (LT/LB) -> 3. D-40 安全防跌战斗与脆墙藏星
+## 1. 阳光入口与存档钟 -> 2. 钟声静默桥 (RT/LB) -> 3. D-40 安全防跌战斗与脆墙藏星
 ## -> 4. 橙色弹球井道 -> 5. 导磁树冠天轨 (Y/K) 取温室钥 -> 6. 熔金圣殿门与通关圣殿
 
 @onready var player: EevoPlayer = $EevoPlayer

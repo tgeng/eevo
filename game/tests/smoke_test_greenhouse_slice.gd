@@ -88,13 +88,13 @@ func _run_checks() -> void:
 		_assert(player.global_position.y >= 4.2, "Iron ball must stay on combat terrace above Y=4.2")
 		player._exit_iron_ball()
 
-	# 3. 验证 ChimePlatform 响应 LT/U 敲钟 (0 耗蓝) 与 LB 哑钟掐停
+	# 3. 验证 ChimePlatform 响应 RT/U 敲钟 (0 耗蓝) 与 LB 哑钟掐停
 	var energy_before_chime: float = player.normal_energy
 	player.is_chiming = true
 	player._chime_timer = 2.6
 	player.chime_started.emit()
 	_assert(is_equal_approx(player.normal_energy, energy_before_chime), "Chime should cost 0 energy")
-	_assert(chime_plat.is_moving, "ChimePlatform should start moving on LT/U chime")
+	_assert(chime_plat.is_moving, "ChimePlatform should start moving on RT/U chime")
 	var plat_pos0: Vector3 = chime_plat.position
 	await physics_frame
 	await physics_frame

@@ -57,7 +57,7 @@ func _run_checks() -> void:
 	_assert(get_nodes_in_group(&"energy_orbs").size() == 4, "Expected 4 EnergyOrbs (3 tower + 1 sky)")
 	_assert(get_nodes_in_group(&"star_pickups").size() == 3, "Expected 3 StarPickups")
 
-	# 1. 测试 LT/U 敲钟 (0 耗蓝) -> 平台开始移动 -> LB 哑钟掐停
+	# 1. 测试 RT/U 敲钟 (0 耗蓝) -> 平台开始移动 -> LB 哑钟掐停
 	var energy_before_chime: float = player.normal_energy
 	player.is_chiming = true
 	player._chime_timer = 2.6
@@ -236,7 +236,7 @@ func _run_checks() -> void:
 	_assert(player.jet_mode_unlocked, "Pressing V again should switch back to continuous jet mode")
 	_assert(jet_label != null and jet_label.text.contains("后期"), "HUD should update back to continuous jet mode")
 
-	# 12. 测试 D-57：零冲突七键布局（B/F 独立黑铁球 · LB/L 纯缩钟/弹反/哑钟 · Y/K 磁吸 · LT/U 免费敲钟 · A/Space 纯净跳跃）
+	# 12. 测试 D-57：零冲突七键布局（B/F 独立黑铁球 · LB/L 纯缩钟/弹反/哑钟 · Y/K 磁吸 · RT/U 免费敲钟 · A/Space 纯净跳跃）
 	# 12a. 确认场景提示牌与 HUD 已同步为 D-57 键位
 	var sign_enemy := root_scene.get_node_or_null("WorldSigns/SignEnemy") as Label3D
 	var sign_walls := root_scene.get_node_or_null("WorldSigns/SignWalls") as Label3D
@@ -245,9 +245,9 @@ func _run_checks() -> void:
 	_assert(sign_enemy != null and sign_enemy.text.contains("LB/L") and sign_enemy.text.contains("B/F"), "SignEnemy should show D-57 LB/L and B/F")
 	_assert(sign_walls != null and sign_walls.text.contains("B/F") and sign_walls.text.contains("B+RB") and sign_walls.text.contains("LB"), "SignWalls should show D-57 B/F, B+RB, and LB")
 	_assert(sign_grapple != null and sign_grapple.text.contains("B/F"), "SignGrapple should show D-57 B/F smash")
-	_assert(hint_line1 != null and hint_line1.text.contains("B/F 黑铁球") and hint_line1.text.contains("Y/K 磁吸") and hint_line1.text.contains("LT/U 敲钟") and hint_line1.text.contains("LB+RB 缩钟弹反冲刺") and hint_line1.text.contains("B+RB 铁球喷气"), "HUD Hint Line1 should show complete D-57 layout")
+	_assert(hint_line1 != null and hint_line1.text.contains("B/F 黑铁球") and hint_line1.text.contains("Y/K 磁吸") and hint_line1.text.contains("RT/U 敲钟") and hint_line1.text.contains("LB+RB 缩钟弹反冲刺") and hint_line1.text.contains("B+RB 铁球喷气"), "HUD Hint Line1 should show complete D-57 layout")
 
-	# 12b. 验证 B/F 独立黑铁球无弹反窗；LB/L 单独进入轻态 BELL_TUCK 开 0.25s 弹反窗并免费静音 LT/U 钟声
+	# 12b. 验证 B/F 独立黑铁球无弹反窗；LB/L 单独进入轻态 BELL_TUCK 开 0.25s 弹反窗并免费静音 RT/U 钟声
 	player.global_position = Vector3(-18.5, 0.7, 0.0)
 	player.velocity = Vector3.ZERO
 	player.normal_energy = 100.0
@@ -281,12 +281,12 @@ func _run_checks() -> void:
 	_assert(not player._normal_col.disabled and player._iron_col.disabled, "Exiting IRON_BALL must restore normal collider")
 	_assert(player.velocity.y <= 0.1, "Exiting B/F must NOT leave buffered jump")
 
-	# 12d2. 敲钟时单独按 LB -> 立刻掐停 LT/U 钟声、进入轻态 BELL_TUCK（非黑铁球！）并开 0.25s 弹反窗
+	# 12d2. 敲钟时单独按 LB -> 立刻掐停 RT/U 钟声、进入轻态 BELL_TUCK（非黑铁球！）并开 0.25s 弹反窗
 	player.is_chiming = true
 	player._chime_timer = 2.6
 	Input.action_press(&"bell_tuck")
 	await physics_frame
-	_assert(not player.is_chiming, "LB must mute LT/U chime immediately")
+	_assert(not player.is_chiming, "LB must mute RT/U chime immediately")
 	_assert(player._parry_window_timer > 0.0, "LB must open 0.25s golden parry window")
 	_assert(player.current_state == EevoPlayer.MoveState.BELL_TUCK, "LB alone must enter light BELL_TUCK (NOT IRON_BALL)")
 	_assert(not player._normal_col.disabled and player._iron_col.disabled, "BELL_TUCK must keep NormalCollider (not heavy ball)")
@@ -484,7 +484,7 @@ func _run_checks() -> void:
 	Input.action_release(&"jump_glide")
 	await physics_frame
 
-	# 免费 LT/U 敲钟仍可用，按 LB 依然可哑钟掐停且不开弹反窗
+	# 免费 RT/U 敲钟仍可用，按 LB 依然可哑钟掐停且不开弹反窗
 	var energy_pre_chime: float = player.normal_energy
 	Input.action_press(&"chime")
 	await physics_frame

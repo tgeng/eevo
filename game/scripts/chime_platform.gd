@@ -2,7 +2,7 @@ class_name ChimePlatform
 extends AnimatableBody3D
 
 ## 钟声控制移动平台（D-31 哑钟玩法示范）
-## 规则：LT / U 敲钟期间匀速往返移动；LB / L 缩钟掐停瞬间立刻定住！
+## 规则：RT / U 敲钟期间匀速往返移动；LB / L 缩钟掐停瞬间立刻定住！
 
 @export var move_offset: Vector3 = Vector3(0.0, 5.2, 0.0)
 @export var move_speed: float = 2.6

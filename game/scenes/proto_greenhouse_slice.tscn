@@ -1971,7 +1971,7 @@ position = Vector3(-9.0, 5.2, 0.0)
 pixel_size = 0.012
 modulate = Color(0.56, 0.96, 0.84, 1)
 text = "钟声静默桥（0 耗蓝）
-LT/U 敲钟升起平台 → LB 掐停定住过桥"
+RT/U 敲钟升起平台 → LB 掐停定住过桥"
 font_size = 30
 outline_size = 8
 
@@ -2172,7 +2172,7 @@ layout_mode = 2
 layout_mode = 2
 theme_override_colors/font_color = Color(0.86, 0.94, 0.90, 1)
 theme_override_font_sizes/font_size = 13
-text = "A/Space 跳/开伞/水母 ｜ B/F 黑铁球 ｜ X/J 红围巾 ｜ Y/K 磁吸 ｜ LT/U 敲钟(免费) ｜ LB/L 缩钟/弹反/哑钟 ｜ RB/Shift 冲刺/喷气 ｜ LB+RB 缩钟弹反冲刺 ｜ B+RB 铁球喷气 ｜ R 重玩"
+text = "A/Space 跳/开伞/水母 ｜ B/F 黑铁球 ｜ X/J 红围巾 ｜ Y/K 磁吸 ｜ RT/U 敲钟(免费) ｜ LB/L 缩钟/弹反/哑钟 ｜ RB/Shift 冲刺/喷气 ｜ LB+RB 缩钟弹反冲刺 ｜ B+RB 铁球喷气 ｜ R 重玩"
 
 [node name="VictoryOverlay" type="Control" parent="HUD"]
 visible = false

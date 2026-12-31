@@ -7,8 +7,8 @@ extends CharacterBody3D
 ## - B / F：独立重态黑铁球（禁走跳、平地微晃、斜坡滚动、三态撞墙、堵通风口；持怪时按 B/F 重砸 2 HP + 1 爆槽！）
 ## - X / J：朱砂红围巾抓钩（D-41 / D-51）——抓黄铜把手耗蓝直拉飞近（A/Space 弹射），或系住小怪当肉盾挡光弹 / 松手甩飞 / 接 B/F 重砸！
 ## - Y / K：脚踝磁力环吸附导磁/铁墙表面（贴墙攀爬、内角过渡到天花板倒走；静止 0 耗蓝、移动耗蓝、吸住禁跳！）
-## - LT / U：免费敲钟（0 耗蓝），发出扩散金色声波环与程序化合成小铜钟音！
-## - LB / L：纯缩钟 / 弹反 / 哑钟（不压重变铁球！按瞬间免费掐停 LT 钟声；有能量时开 0.25s 金钟弹反窗，可在黑铁球滚动时按 LB 弹反！）
+## - RT / U：免费敲钟（0 耗蓝），发出扩散金色声波环与程序化合成小铜钟音！
+## - LB / L：纯缩钟 / 弹反 / 哑钟（不压重变铁球！按瞬间免费掐停 RT 钟声；有能量时开 0.25s 金钟弹反窗，可在黑铁球滚动时按 LB 弹反！）
 ## - RB / Shift：前期短距水平冲刺；后期（默认开启，V 键可切对比）全向冲刺 + 按住持续喷气；LB+RB = 缩钟弹反冲刺；B+RB = 黑铁球全向持续喷气重撞（D-39）！
 
 signal stats_changed
@@ -461,7 +461,7 @@ func _physics_process(delta: float) -> void:
 	if just_magnet and not can_use_energy:
 		state_feedback.emit("能量耗尽中，需完全静止回满才可磁吸", Color(0.95, 0.42, 0.36))
 
-	# 1. 按下 LB / L（D-57 纯缩钟弹反 + 哑钟）：永远免费掐停 LT 钟声；即使已按住 B 变黑铁球滚动时也可开 0.25s 金钟弹反窗！
+	# 1. 按下 LB / L（D-57 纯缩钟弹反 + 哑钟）：永远免费掐停 RT 钟声；即使已按住 B 变黑铁球滚动时也可开 0.25s 金钟弹反窗！
 	if just_tuck:
 		var was_chiming: bool = is_chiming
 		stop_chime(true)
@@ -682,7 +682,7 @@ func _handle_chime_input() -> void:
 	var just_chime: bool = Input.is_action_just_pressed(&"chime") or (holding_chime and not _chime_was_pressed)
 	_chime_was_pressed = holding_chime
 	if just_chime:
-		# LT / U 敲钟彻底免费 0 耗蓝！
+		# RT / U 敲钟彻底免费 0 耗蓝！
 		is_chiming = true
 		_chime_timer = 2.6
 		_chime_ring_progress = 0.0

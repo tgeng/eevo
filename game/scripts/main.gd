@@ -13,7 +13,7 @@ const ACTION_DESCRIPTIONS: Array[Dictionary] = [
 	{"name": &"iron_ball", "label": "黑铁球（独立重态 · 滚斜坡 · 三态撞墙 · 堵通风口）", "keys": "手柄 B / F"},
 	{"name": &"grapple", "label": "红围巾抓钩 / 抓怪", "keys": "手柄 X / J"},
 	{"name": &"magnet", "label": "磁吸（按住吸附导磁/铁墙倒走）", "keys": "手柄 Y / K"},
-	{"name": &"chime", "label": "敲钟（免费 0 耗蓝）", "keys": "手柄 LT / U"},
+	{"name": &"chime", "label": "敲钟（免费 0 耗蓝）", "keys": "手柄 RT / U"},
 	{"name": &"bell_tuck", "label": "缩钟 / 弹反 / 哑钟（铁球态中也可按 LB 弹反！）", "keys": "手柄 LB / L"},
 	{"name": &"dash_jet", "label": "冲刺 / 喷气（LB+RB=缩钟弹反冲刺 · B+RB=铁球喷气）", "keys": "手柄 RB / Shift"},
 	{"name": &"pause", "label": "暂停 / 退出（连按两次退出）", "keys": "手柄 Start / Esc"},
