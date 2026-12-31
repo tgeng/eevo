@@ -2,7 +2,7 @@ class_name EevoPlayer
 extends CharacterBody3D
 
 ## eevo 核心角色控制器（锁 XY 平面 z=0 · 自定义重力 · 极简纯几何可变形态）
-## 已完整对齐 D-06 / D-17 / D-18 / D-30 / D-31 / D-34：
+## 已完整对齐 D-06 / D-17 / D-18 / D-30 / D-31 / D-34 / D-35：
 ## - A / Space：起跳（变高跳 + 0.12s 土狼/缓冲）、下落按住开伞漂浮、空中再按水母上冲（0.12~0.35s 节奏窗口 +20% 升力 & 耗能减半！）
 ## - LB / L：缩钟防身 + 头 0.25s 精准弹反（不变重！空中微停，挡住攻击 +1 爆槽并震晕敌人 2.0s！）+ 立刻掐停 Y 敲钟声！
 ## - LB + A（缩钟时按 A / Space）：变重成无四肢黑铁球（解放方向键！禁走跳、平地推左右滑稽微晃、斜坡加速滚动、保留水平动能、撞墙三态！）
@@ -60,6 +60,8 @@ var normal_energy: float = MAX_NORMAL_ENERGY
 var overcharge_max: int = 1
 var overcharge_energy: float = 0.0 # 每 100.0 = 1 格爆槽（永不自动消退！）
 var in_power_zone: bool = false
+var energy_exhausted: bool = false
+var is_regenerating: bool = false
 var current_state: MoveState = MoveState.NORMAL
 var respawn_position: Vector3 = Vector3(-18.5, 1.0, 0.0)
 var facing: float = 1.0
@@ -78,6 +80,8 @@ var _continuous_jet_active: bool = false
 var _continuous_jet_is_iron: bool = false
 var _jet_lock_until_release: bool = false
 var _dash_was_pressed: bool = false
+var _tuck_was_pressed: bool = false
+var _chime_was_pressed: bool = false
 var _jet_dir: Vector3 = Vector3(1.0, 0.0, 0.0)
 var _invuln_timer: float = 0.0
 var _respawn_timer: float = 0.0
@@ -184,14 +188,19 @@ func _physics_process(delta: float) -> void:
 		return
 
 	_tick_timers(delta)
-	_handle_energy_regen(delta)
 	_handle_chime_input()
+
+	if not in_power_zone and not energy_exhausted and (normal_energy + overcharge_energy) <= 0.001:
+		normal_energy = 0.0
+		overcharge_energy = 0.0
+		_enter_exhausted_state()
 
 	var move_x: float = Input.get_axis(&"move_left", &"move_right")
 	var aim_input: Vector2 = get_dash_aim_vector()
 	var holding_down: bool = Input.is_action_pressed(&"move_down")
 	var holding_tuck: bool = Input.is_action_pressed(&"bell_tuck")
-	var just_tuck: bool = Input.is_action_just_pressed(&"bell_tuck")
+	var just_tuck: bool = Input.is_action_just_pressed(&"bell_tuck") or (holding_tuck and not _tuck_was_pressed)
+	_tuck_was_pressed = holding_tuck
 	var holding_dash: bool = Input.is_action_pressed(&"dash_jet")
 	var just_dash: bool = Input.is_action_just_pressed(&"dash_jet") or (holding_dash and not _dash_was_pressed)
 	_dash_was_pressed = holding_dash
@@ -205,26 +214,32 @@ func _physics_process(delta: float) -> void:
 	if absf(move_x) > 0.1 and current_state != MoveState.IRON_BALL and current_state != MoveState.BELL_TUCK:
 		facing = 1.0 if move_x > 0.0 else -1.0
 
-	# 记录土狼时间 & 跳跃缓冲（按住 LB 缩钟时按 A 变黑铁球，绝不触发起跳缓冲）
+	# 记录土狼时间 & 跳跃缓冲（按住 LB 缩钟时按 A 变黑铁球，绝不触发起跳缓冲；力竭时放行普通跳跃以防卡坑）
+	var can_use_energy: bool = _has_any_energy()
+	var allow_tuck_block_jump: bool = holding_tuck and can_use_energy
 	if is_on_floor():
 		_coyote_timer = coyote_time
 		_air_dash_available = true
-	if just_jump and not holding_tuck:
+	if just_jump and not allow_tuck_block_jump:
 		_jump_buffer_timer = jump_buffer_time
-	elif holding_tuck:
+	elif allow_tuck_block_jump:
 		_jump_buffer_timer = 0.0
 
-	var want_iron_ball: bool = holding_tuck and (holding_jump or just_jump)
+	var want_iron_ball: bool = can_use_energy and holding_tuck and (holding_jump or just_jump)
 
-	# 1. 按下 LB（缩钟/弹反/哑钟）：立刻掐断钟声 + 开启 0.25s 弹反窗！
+	# 1. 按下 LB（缩钟/弹反/哑钟）：永远允许掐停 Y 钟声；仅在有可用能量且未力竭时开弹反窗
 	if just_tuck:
+		var was_chiming: bool = is_chiming
 		stop_chime(true)
-		_parry_window_timer = 0.25
-		_flash_parry_ring()
-		if not (holding_jump or just_jump) and not is_on_floor():
-			# 纯 LB 空中微停：防止点弹反直接砸坑！
-			velocity.y = maxf(velocity.y, -1.2)
-		_check_melee_parry_enemy()
+		if _has_any_energy():
+			_parry_window_timer = 0.25
+			_flash_parry_ring()
+			if not (holding_jump or just_jump) and not is_on_floor():
+				# 纯 LB 空中微停：防止点弹反直接砸坑！
+				velocity.y = maxf(velocity.y, -1.2)
+			_check_melee_parry_enemy()
+		elif not was_chiming:
+			state_feedback.emit("能量耗尽中，需完全静止回满才可缩钟/弹反", Color(0.95, 0.42, 0.36))
 
 	# 2. 冲刺 / 喷气触发（D-33：后期全向持续喷气 vs 前期短距冲刺）
 	var combo_jet: bool = (
@@ -237,11 +252,15 @@ func _physics_process(delta: float) -> void:
 				_stop_continuous_jet(false, holding_tuck, holding_jump or just_jump)
 		elif not _jet_lock_until_release and not _continuous_jet_active and _has_any_energy():
 			_start_continuous_jet(aim_input, holding_tuck)
+		elif just_dash and not _has_any_energy():
+			state_feedback.emit("能量耗尽中，需完全静止回满才可喷气", Color(0.95, 0.42, 0.36))
 	else:
 		if combo_jet and _dash_cooldown <= 0.0 and _has_any_energy():
 			_start_iron_jet(move_x, holding_down)
 		elif just_dash and _dash_cooldown <= 0.0 and (_air_dash_available or is_on_floor()) and _has_any_energy() and not holding_tuck:
 			_start_dash(move_x)
+		elif just_dash and not _has_any_energy():
+			state_feedback.emit("能量耗尽中，需完全静止回满才可冲刺", Color(0.95, 0.42, 0.36))
 
 	# 3. 执行当前状态机与物理运动
 	if _continuous_jet_active and jet_mode_unlocked:
@@ -249,8 +268,7 @@ func _physics_process(delta: float) -> void:
 		_continuous_jet_is_iron = is_iron_jet
 		var drain_rate: float = iron_jet_continuous_drain if is_iron_jet else jet_continuous_drain
 		var spent_ok: bool = _spend_energy(drain_rate * delta)
-		var has_energy_left: bool = in_power_zone or (normal_energy + overcharge_energy) > 0.001
-		if not spent_ok or not has_energy_left:
+		if not spent_ok or not _has_any_energy():
 			_stop_continuous_jet(true, holding_tuck, holding_jump or just_jump)
 		else:
 			if aim_input.length_squared() > 0.0225:
@@ -276,13 +294,14 @@ func _physics_process(delta: float) -> void:
 		floor_snap_length = 0.0
 		if _dash_timer <= 0.0:
 			velocity.x *= 0.55
-	elif want_iron_ball and (_has_any_energy() or current_state == MoveState.IRON_BALL and in_power_zone):
+	elif want_iron_ball:
 		# 只有同时按住 LB + A（缩钟情况下按 A / Space）才变重成无四肢黑铁球！
 		if current_state != MoveState.IRON_BALL:
 			_enter_iron_ball()
-		if not _spend_energy(iron_drain * delta):
+		if not _spend_energy(iron_drain * delta) or energy_exhausted:
 			_exit_iron_ball()
-			state_feedback.emit("能量耗尽，铁球弹回常态", Color(0.65, 0.85, 0.90))
+			if not energy_exhausted:
+				state_feedback.emit("能量耗尽，铁球弹回常态", Color(0.65, 0.85, 0.90))
 		else:
 			_process_iron_ball(delta, move_x)
 	elif holding_tuck and not (holding_jump or just_jump) and _has_any_energy():
@@ -291,16 +310,20 @@ func _physics_process(delta: float) -> void:
 			_exit_iron_ball()
 		current_state = MoveState.BELL_TUCK
 		_apply_collider_mode(false)
-		if not _spend_energy(tuck_drain * delta):
+		if not _spend_energy(tuck_drain * delta) or energy_exhausted:
 			current_state = MoveState.NORMAL
-		_process_bell_tuck(delta)
+		else:
+			_process_bell_tuck(delta)
 	else:
 		if current_state == MoveState.IRON_BALL:
 			_exit_iron_ball()
-		_process_normal_air_ground(delta, move_x, just_jump and not holding_tuck, holding_jump and not holding_tuck, released_jump)
+		_process_normal_air_ground(delta, move_x, just_jump and not allow_tuck_block_jump, holding_jump and not allow_tuck_block_jump, released_jump)
 
 	# 4. 移动与碰撞（高速铁球/喷气启用多子步防穿墙 + 撞前速度判定三态墙！）
 	_perform_move_and_collide(delta, move_x)
+
+	# 4.5. 静止慢回能（D-35：在状态机与碰撞落地/速度更新后判定，避免 1 帧闪烁；含 0g 空中悬停静止）
+	_handle_energy_regen(delta, move_x, aim_input)
 
 	# 5. 检查是否碰触到练习偶（踩头/铁球撞/冲刺撞/受伤）
 	_check_enemy_overlap()
@@ -346,18 +369,46 @@ func _tick_timers(delta: float) -> void:
 			stop_chime(false)
 
 
-func _handle_energy_regen(delta: float) -> void:
-	# 通电区：普通能量锁死 100%（不攒爆槽、不免爆槽消耗）
+func _handle_energy_regen(delta: float, move_x: float, aim_input: Vector2) -> void:
+	# 通电区：普通能量锁死 100%，解除力竭（不攒爆槽、不免爆槽消耗）
 	if in_power_zone:
 		normal_energy = MAX_NORMAL_ENERGY
+		energy_exhausted = false
+		is_regenerating = false
 		return
-	# 平时缓慢自动回普通蓝，永远不爆槽！
-	if _energy_regen_delay <= 0.0 and not _continuous_jet_active and current_state != MoveState.GLIDE and current_state != MoveState.IRON_BALL and current_state != MoveState.BELL_TUCK and current_state != MoveState.DASH and current_state != MoveState.IRON_JET:
-		normal_energy = minf(MAX_NORMAL_ENERGY, normal_energy + 18.0 * delta)
+
+	# D-35：仅完全静止时缓慢恢复普通蓝（含 0g 空中无输入且静止悬停）
+	var is_zero_g: bool = gravity_strength <= 0.001
+	var has_move_input: bool = absf(move_x) > 0.05 or (is_zero_g and aim_input.length_squared() > 0.0025)
+	var grounded_ok: bool = is_zero_g or is_on_floor()
+	var is_stationary: bool = (
+		not has_move_input
+		and grounded_ok
+		and velocity.length() <= 0.15
+		and current_state == MoveState.NORMAL
+		and not _continuous_jet_active
+		and _dash_timer <= 0.0
+		and _jet_timer <= 0.0
+	)
+
+	if _energy_regen_delay <= 0.0 and is_stationary and normal_energy < MAX_NORMAL_ENERGY:
+		is_regenerating = true
+		normal_energy = minf(MAX_NORMAL_ENERGY, normal_energy + 20.0 * delta)
+		if normal_energy >= MAX_NORMAL_ENERGY - 0.01:
+			normal_energy = MAX_NORMAL_ENERGY
+			is_regenerating = false
+			if energy_exhausted:
+				energy_exhausted = false
+				state_feedback.emit("能量已回满！技能恢复", Color(0.42, 0.94, 0.88))
+	else:
+		is_regenerating = false
 
 
 func _handle_chime_input() -> void:
-	if Input.is_action_just_pressed(&"chime"):
+	var holding_chime: bool = Input.is_action_pressed(&"chime")
+	var just_chime: bool = Input.is_action_just_pressed(&"chime") or (holding_chime and not _chime_was_pressed)
+	_chime_was_pressed = holding_chime
+	if just_chime:
 		# Y 敲钟彻底免费 0 耗蓝！
 		is_chiming = true
 		_chime_timer = 2.6
@@ -427,13 +478,13 @@ func _process_normal_air_ground(delta: float, move_x: float, just_jump: bool, ho
 
 	# 空中下落按住 jump_glide → 开伞漂浮！
 	if not is_on_floor() and holding_jump and velocity.y < 0.0 and _jelly_pulse_timer <= 0.0 and _has_any_energy():
-		if _spend_energy(glide_drain * delta):
+		if _spend_energy(glide_drain * delta) and not energy_exhausted:
 			is_gliding = true
 			current_state = MoveState.GLIDE
 			velocity.y = maxf(velocity.y - gravity_strength * 0.35 * delta, -glide_max_fall)
-		else:
+		elif not energy_exhausted:
 			state_feedback.emit("能量耗尽，开伞自动收拢", Color(0.65, 0.85, 0.90))
-	else:
+	if not is_gliding:
 		# 自定义重力
 		velocity += gravity_dir * gravity_strength * delta
 		velocity.y = maxf(velocity.y, -26.0)
@@ -555,7 +606,8 @@ func _stop_continuous_jet(exhausted: bool, holding_tuck: bool, holding_jump: boo
 		current_state = MoveState.NORMAL
 	if exhausted:
 		_jet_lock_until_release = true
-		state_feedback.emit("能量耗尽，喷气停止", Color(0.65, 0.85, 0.90))
+		if not energy_exhausted:
+			state_feedback.emit("能量耗尽，喷气停止", Color(0.65, 0.85, 0.90))
 
 
 func _start_dash(move_x: float) -> void:
@@ -890,6 +942,7 @@ func _start_respawn(msg: String) -> void:
 	_continuous_jet_active = false
 	_continuous_jet_is_iron = false
 	_jet_lock_until_release = false
+	is_regenerating = false
 	respawn_flash_requested.emit()
 	state_feedback.emit(msg, Color(1.0, 0.88, 0.62))
 
@@ -900,6 +953,8 @@ func _finish_respawn() -> void:
 	velocity = Vector3.ZERO
 	hp = MAX_HP
 	normal_energy = MAX_NORMAL_ENERGY
+	energy_exhausted = false
+	is_regenerating = false
 	current_state = MoveState.NORMAL
 	_invuln_timer = 0.7
 	_air_dash_available = true
@@ -912,6 +967,8 @@ func on_saved_at(new_pos: Vector3) -> void:
 	respawn_position = new_pos
 	hp = MAX_HP
 	normal_energy = MAX_NORMAL_ENERGY
+	energy_exhausted = false
+	is_regenerating = false
 	if audio_chime != null:
 		audio_chime.play_save_bell()
 	stats_changed.emit()
@@ -921,16 +978,20 @@ func set_in_power_zone(active: bool) -> void:
 	in_power_zone = active
 	if active:
 		normal_energy = MAX_NORMAL_ENERGY
+		energy_exhausted = false
+		is_regenerating = false
 		state_feedback.emit("进入通电区：普通能量锁死 100%（不攒爆槽）", Color(1.0, 0.84, 0.32))
 	stats_changed.emit()
 
 
 func collect_energy_orb(amount: float) -> void:
+	var was_exhausted: bool = energy_exhausted
 	_refill_normal_energy(amount)
 	_air_dash_available = true
 	if audio_chime != null:
 		audio_chime.play_orb_pickup()
-	state_feedback.emit("吃下回蓝球！+%.0f 普通能量" % amount, Color(0.42, 0.94, 0.88))
+	if not (was_exhausted and not energy_exhausted):
+		state_feedback.emit("吃下回蓝球！+%.0f 普通能量" % amount, Color(0.42, 0.94, 0.88))
 
 
 func gain_overcharge(slots: int) -> void:
@@ -966,6 +1027,17 @@ func reset_for_playground(start_pos: Vector3) -> void:
 	velocity = Vector3.ZERO
 	hp = MAX_HP
 	normal_energy = MAX_NORMAL_ENERGY
+	energy_exhausted = false
+	is_regenerating = false
+	_energy_regen_delay = 0.0
+	_coyote_timer = 0.0
+	_jump_buffer_timer = 0.0
+	_jelly_pulse_timer = 0.0
+	_jelly_rhythm_timer = 9.0
+	_was_gliding = false
+	_dash_was_pressed = false
+	_tuck_was_pressed = false
+	_chime_was_pressed = false
 	current_state = MoveState.NORMAL
 	_jet_timer = 0.0
 	_dash_timer = 0.0
@@ -981,19 +1053,35 @@ func reset_for_playground(start_pos: Vector3) -> void:
 	stats_changed.emit()
 
 
+func _enter_exhausted_state() -> void:
+	energy_exhausted = true
+	_parry_window_timer = 0.0
+	_dash_timer = 0.0
+	_jet_timer = 0.0
+	_continuous_jet_active = false
+	_continuous_jet_is_iron = false
+	state_feedback.emit("能量耗尽！需完全静止回满能量后才能再用技能", Color(0.95, 0.42, 0.36))
+
+
 func _has_any_energy() -> bool:
-	return in_power_zone or normal_energy > 0.1 or overcharge_energy > 0.1
+	return in_power_zone or (not energy_exhausted and (normal_energy > 0.001 or overcharge_energy > 0.001))
 
 
 ## 优先花普通能量条；不够再扣爆槽（通电区普通条锁 100%，正常不会扣爆槽）
 func _spend_energy(cost: float) -> bool:
-	if cost <= 0.0:
-		return true
 	if in_power_zone:
 		normal_energy = MAX_NORMAL_ENERGY
+		energy_exhausted = false
+		return true
+	if energy_exhausted:
+		return false
+	if cost <= 0.0:
 		return true
 	var total: float = normal_energy + overcharge_energy
-	if total < 0.05:
+	if total <= 0.001:
+		normal_energy = 0.0
+		overcharge_energy = 0.0
+		_enter_exhausted_state()
 		return false
 	_energy_regen_delay = 0.25
 	if normal_energy >= cost:
@@ -1002,11 +1090,20 @@ func _spend_energy(cost: float) -> bool:
 		var remain: float = cost - normal_energy
 		normal_energy = 0.0
 		overcharge_energy = maxf(0.0, overcharge_energy - remain)
+	if normal_energy + overcharge_energy <= 0.001:
+		normal_energy = 0.0
+		overcharge_energy = 0.0
+		_enter_exhausted_state()
 	return true
 
 
 func _refill_normal_energy(amount: float) -> void:
 	normal_energy = minf(MAX_NORMAL_ENERGY, normal_energy + amount)
+	if energy_exhausted and normal_energy >= MAX_NORMAL_ENERGY - 0.01:
+		normal_energy = MAX_NORMAL_ENERGY
+		energy_exhausted = false
+		is_regenerating = false
+		state_feedback.emit("能量已回满！技能恢复", Color(0.42, 0.94, 0.88))
 
 
 func _apply_collider_mode(use_iron_ball: bool) -> void:
@@ -1017,35 +1114,45 @@ func _apply_collider_mode(use_iron_ball: bool) -> void:
 
 
 func get_state_label_text() -> String:
+	var base_text: String = ""
 	match current_state:
 		MoveState.GLIDE:
-			return "开伞漂浮（持续耗能）"
+			base_text = "开伞漂浮（持续耗能）"
 		MoveState.JELLY:
-			return "水母上冲！"
+			base_text = "水母上冲！"
 		MoveState.BELL_TUCK:
 			if _parry_window_timer > 0.0:
-				return "缩钟弹反窗！（金环防身）"
-			return "缩钟防身（不变重 · 极低耗能）"
+				base_text = "缩钟弹反窗！（金环防身）"
+			else:
+				base_text = "缩钟防身（不变重 · 极低耗能）"
 		MoveState.IRON_BALL:
-			return "黑铁球（重态滚动 · 三态撞墙）"
+			base_text = "黑铁球（重态滚动 · 三态撞墙）"
 		MoveState.DASH:
 			if jet_mode_unlocked and _continuous_jet_active:
-				return "全向持续喷气！（按住 RB 任意方向）"
-			return "短距冲刺！"
+				base_text = "全向持续喷气！（按住 RB 任意方向）"
+			else:
+				base_text = "短距冲刺！"
 		MoveState.IRON_JET:
 			if jet_mode_unlocked and _continuous_jet_active:
-				return "铁球全向持续喷气！（LB+RB）"
-			return "缩钟/铁球喷气冲撞！（LB+RB）"
+				base_text = "铁球全向持续喷气！（LB+RB）"
+			else:
+				base_text = "缩钟/铁球喷气冲撞！（LB+RB）"
 		MoveState.RESPAWN:
-			return "无损闪回中..."
+			base_text = "无损闪回中..."
 		_:
 			if is_chiming:
-				return "敲钟发声中...（按 LB 掐停）"
-			if not is_on_floor():
-				return "空中（再按 A/Space 水母上冲）"
-			if absf(velocity.x) > 0.5:
-				return "常态 · 奔跑"
-			return "常态 · 待机"
+				base_text = "敲钟发声中...（按 LB 掐停）"
+			elif not is_on_floor():
+				base_text = "空中（再按 A/Space 水母上冲）"
+			elif absf(velocity.x) > 0.5:
+				base_text = "常态 · 奔跑"
+			else:
+				base_text = "常态 · 待机"
+	if energy_exhausted:
+		base_text += " (力竭·静止回满)"
+	if is_regenerating:
+		base_text += " · 静止回能中"
+	return base_text
 
 
 func _update_visuals(delta: float) -> void:
@@ -1089,7 +1196,15 @@ func _update_visuals(delta: float) -> void:
 		# 身体金缮细腰环直接显示能量高低（「身体即 UI」）
 		if _waist_ring_mat != null:
 			var ratio: float = normal_energy / MAX_NORMAL_ENERGY
-			if overcharge_energy > 1.0:
+			if energy_exhausted:
+				var pulse: float = 0.55 + 0.35 * sin(_anim_time * 6.0)
+				_waist_ring_mat.emission = Color(0.88, 0.30, 0.22)
+				_waist_ring_mat.emission_energy_multiplier = pulse
+			elif is_regenerating:
+				var glow: float = 1.25 + 0.35 * sin(_anim_time * 4.5)
+				_waist_ring_mat.emission = Color(0.36, 0.90, 0.92)
+				_waist_ring_mat.emission_energy_multiplier = glow
+			elif overcharge_energy > 1.0:
 				_waist_ring_mat.emission = Color(1.0, 0.86, 0.24)
 				_waist_ring_mat.emission_energy_multiplier = 2.6
 			elif in_power_zone:

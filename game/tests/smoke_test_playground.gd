@@ -214,7 +214,7 @@ func _run_checks() -> void:
 	# 前期模式按住 RB 只触发短距冲刺，不开启持续喷气
 	player.global_position = Vector3(-6.0, 14.0, 0.0)
 	player.velocity = Vector3.ZERO
-	player.normal_energy = 100.0
+	player._refill_normal_energy(100.0)
 	player._dash_cooldown = 0.0
 	player._air_dash_available = true
 	Input.action_press(&"move_right")
@@ -337,7 +337,194 @@ func _run_checks() -> void:
 	Input.action_release(&"jump_glide")
 	await physics_frame
 
-	# 13. 恢复 Engine.time_scale 防止 hitstop 异步定时器残留
+	# 13. 测试 D-35：能量耗尽锁死 + 仅完全静止回能（含 0g 空中静止）
+	# 13a. 地面移动中 / 空中下坠中均不会自动回能
+	player.reset_for_playground(Vector3(-18.5, 0.7, 0.0))
+	for _f in range(5):
+		await physics_frame
+	_assert(player.is_on_floor(), "Player should settle on floor before D-35 tests")
+	player.normal_energy = 50.0
+	player._energy_regen_delay = 0.0
+	Input.action_press(&"move_right")
+	for _f in range(5):
+		await physics_frame
+	_assert(not player.is_regenerating and player.normal_energy <= 50.001, "Moving on ground must NOT regenerate normal_energy")
+	Input.action_release(&"move_right")
+	await physics_frame
+
+	player.global_position = Vector3(-6.0, 12.0, 0.0)
+	player.velocity = Vector3(0.0, -3.0, 0.0)
+	player.normal_energy = 50.0
+	player._energy_regen_delay = 0.0
+	for _f in range(5):
+		await physics_frame
+	_assert(not player.is_regenerating and player.normal_energy <= 50.001, "Falling midair in normal gravity must NOT regenerate normal_energy")
+
+	# 13b. 地面完全静止（落地、速度 0、无输入）会缓慢恢复 normal_energy
+	player.global_position = Vector3(-18.5, 0.7, 0.0)
+	player.velocity = Vector3.ZERO
+	for _f in range(5):
+		await physics_frame
+	player.normal_energy = 50.0
+	player._energy_regen_delay = 0.0
+	for _f in range(5):
+		await physics_frame
+	_assert(player.is_regenerating and player.normal_energy > 50.5, "Stationary on ground must regenerate normal_energy")
+
+	# 13c. 0g 空中无输入静止悬停会回能；一旦漂移或推方向立即停回
+	player.global_position = Vector3(-6.0, 12.0, 0.0)
+	player.gravity_strength = 0.0
+	player.velocity = Vector3.ZERO
+	await physics_frame
+	player.normal_energy = 50.0
+	player._energy_regen_delay = 0.0
+	for _f in range(5):
+		await physics_frame
+	_assert(not player.is_on_floor() and player.is_regenerating and player.normal_energy > 50.5, "0g motionless midair must regenerate normal_energy")
+
+	player.velocity = Vector3(2.0, 0.0, 0.0)
+	var e_before_drift: float = player.normal_energy
+	await physics_frame
+	_assert(not player.is_regenerating and is_equal_approx(player.normal_energy, e_before_drift), "0g drifting velocity must stop energy regen")
+
+	player.velocity = Vector3.ZERO
+	var e_before_input: float = player.normal_energy
+	Input.action_press(&"move_up")
+	await physics_frame
+	_assert(not player.is_regenerating and is_equal_approx(player.normal_energy, e_before_input), "0g move input must stop energy regen")
+	Input.action_release(&"move_up")
+	player.gravity_strength = 34.0
+	await physics_frame
+
+	# 13d. 普通能量 + 爆槽耗光触发 energy_exhausted == true
+	player.global_position = Vector3(-6.0, 14.0, 0.0)
+	player.velocity = Vector3.ZERO
+	player.jet_mode_unlocked = true
+	player.normal_energy = 4.0
+	player.overcharge_energy = 2.0
+	player.energy_exhausted = false
+	Input.action_press(&"move_up")
+	Input.action_press(&"dash_jet")
+	for _f in range(60):
+		await physics_frame
+		if not player._continuous_jet_active:
+			break
+	Input.action_release(&"move_up")
+	Input.action_release(&"dash_jet")
+	await physics_frame
+	_assert(player.energy_exhausted and player.normal_energy <= 0.001 and player.overcharge_energy <= 0.001, "Draining both normal and overcharge energy must trigger energy_exhausted")
+
+	# 13e. 力竭状态下局部回蓝（如吃 +50 球）不解锁；所有耗能技能全锁，免费敲钟/哑钟与基础跳跃放行
+	player._refill_normal_energy(50.0)
+	_assert(is_equal_approx(player.normal_energy, 50.0) and player.energy_exhausted, "Partial refill to 50 must NOT clear energy_exhausted")
+
+	player.global_position = Vector3(-18.5, 0.7, 0.0)
+	player.velocity = Vector3.ZERO
+	for _f in range(5):
+		await physics_frame
+	player.normal_energy = 50.0
+	player._energy_regen_delay = 10.0
+
+	# LB 缩钟/弹反被锁
+	Input.action_press(&"bell_tuck")
+	await physics_frame
+	_assert(player._parry_window_timer <= 0.0 and player.current_state != EevoPlayer.MoveState.BELL_TUCK, "Exhausted LB must NOT open parry window or enter BELL_TUCK")
+	Input.action_release(&"bell_tuck")
+	await physics_frame
+
+	# LB + A 不变黑铁球，且按 A 仍能正常起跳防卡坑
+	Input.action_press(&"bell_tuck")
+	Input.action_press(&"jump_glide")
+	await physics_frame
+	await physics_frame
+	_assert(player.current_state != EevoPlayer.MoveState.IRON_BALL and player.velocity.y > 10.0, "Exhausted LB + A must NOT enter IRON_BALL and must still allow normal jump")
+	Input.action_release(&"bell_tuck")
+	Input.action_release(&"jump_glide")
+
+	# 落地后测 RB 持续喷气 & 前期短冲均被锁
+	player.global_position = Vector3(-18.5, 0.7, 0.0)
+	player.velocity = Vector3.ZERO
+	for _f in range(5):
+		await physics_frame
+	player.normal_energy = 50.0
+	player._energy_regen_delay = 10.0
+	Input.action_press(&"dash_jet")
+	await physics_frame
+	_assert(not player._continuous_jet_active and player.current_state != EevoPlayer.MoveState.DASH, "Exhausted RB in jet mode must NOT start continuous jet")
+	Input.action_release(&"dash_jet")
+	await physics_frame
+
+	player.jet_mode_unlocked = false
+	player._dash_cooldown = 0.0
+	Input.action_press(&"dash_jet")
+	await physics_frame
+	_assert(player._dash_timer <= 0.0 and player.current_state != EevoPlayer.MoveState.DASH, "Exhausted RB in early mode must NOT start short dash")
+	Input.action_release(&"dash_jet")
+	player.jet_mode_unlocked = true
+	await physics_frame
+
+	# 空中按住 A 不开伞、点按 A 不水母上冲
+	player.global_position = Vector3(-6.0, 12.0, 0.0)
+	player.velocity = Vector3(0.0, -5.0, 0.0)
+	await physics_frame
+	Input.action_press(&"jump_glide")
+	player.velocity = Vector3(0.0, -5.0, 0.0)
+	await physics_frame
+	_assert(player.current_state != EevoPlayer.MoveState.GLIDE and player.current_state != EevoPlayer.MoveState.JELLY, "Exhausted air A must NOT trigger GLIDE or JELLY")
+	Input.action_release(&"jump_glide")
+	await physics_frame
+
+	# 免费 Y 敲钟仍可用，按 LB 依然可哑钟掐停且不开弹反窗
+	var energy_pre_chime: float = player.normal_energy
+	Input.action_press(&"chime")
+	await physics_frame
+	_assert(player.is_chiming and is_equal_approx(player.normal_energy, energy_pre_chime), "Free Y chime must still work while exhausted")
+	Input.action_release(&"chime")
+	Input.action_press(&"bell_tuck")
+	await physics_frame
+	_assert(not player.is_chiming and player._parry_window_timer <= 0.0, "LB while exhausted must mute chime without opening parry window")
+	Input.action_release(&"bell_tuck")
+	await physics_frame
+
+	# 13f. 力竭期间获得爆槽不会解除力竭
+	player.gain_overcharge(1)
+	_assert(player.overcharge_energy >= 99.0 and player.energy_exhausted and not player._has_any_energy(), "gain_overcharge while exhausted must NOT clear energy_exhausted")
+
+	# 13g. 静止回满至 100.0 后自动解除力竭并恢复技能
+	player.global_position = Vector3(-18.5, 0.7, 0.0)
+	player.velocity = Vector3.ZERO
+	player.overcharge_energy = 0.0
+	for _f in range(5):
+		await physics_frame
+	player.normal_energy = 95.0
+	player._energy_regen_delay = 0.0
+	for _f in range(30):
+		await physics_frame
+		if not player.energy_exhausted:
+			break
+	_assert(not player.energy_exhausted and is_equal_approx(player.normal_energy, 100.0) and player._has_any_energy(), "Stationary regen reaching 100.0 must clear energy_exhausted")
+	Input.action_press(&"bell_tuck")
+	await physics_frame
+	_assert(player._parry_window_timer > 0.0 and player.current_state == EevoPlayer.MoveState.BELL_TUCK, "Skills must work again once exhaustion clears")
+	Input.action_release(&"bell_tuck")
+	await physics_frame
+
+	# 13h. 检查力竭 HUD 徽章/边框 & PowerZone 立刻解除力竭
+	player.normal_energy = 0.0
+	player.overcharge_energy = 0.0
+	player._enter_exhausted_state()
+	player.stats_changed.emit()
+	var power_badge := root_scene.get_node_or_null("HUD/TopLeft/Panel/VBox/PowerBadge") as Label
+	var energy_panel := root_scene.get_node_or_null("HUD/TopLeft/Panel/VBox/EnergyRow/EnergyBorder") as PanelContainer
+	_assert(power_badge != null and power_badge.visible and power_badge.text.contains("力竭"), "HUD PowerBadge should show 力竭 when exhausted")
+	_assert(energy_panel != null and energy_panel.get_theme_stylebox("panel") == root_scene._energy_border_exhausted, "HUD EnergyBorder should use exhausted coral-red stylebox")
+
+	player.set_in_power_zone(true)
+	_assert(not player.energy_exhausted and is_equal_approx(player.normal_energy, 100.0), "PowerZone must clear energy_exhausted immediately")
+	_assert(power_badge != null and power_badge.visible and power_badge.text.contains("通电"), "HUD PowerBadge should show 通电 in PowerZone")
+	player.set_in_power_zone(false)
+
+	# 14. 恢复 Engine.time_scale 防止 hitstop 异步定时器残留
 	Engine.time_scale = 1.0
 	await create_timer(0.15, true, false, true).timeout
 	root_scene.queue_free()

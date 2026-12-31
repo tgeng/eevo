@@ -36,6 +36,7 @@ var _hitstop_active: bool = false
 var _hp_pips: Array[ColorRect] = []
 var _energy_border_normal: StyleBoxFlat
 var _energy_border_power: StyleBoxFlat
+var _energy_border_exhausted: StyleBoxFlat
 
 
 func _ready() -> void:
@@ -72,6 +73,13 @@ func _ready() -> void:
 	_energy_border_power.border_width_top = 3
 	_energy_border_power.border_width_right = 3
 	_energy_border_power.border_width_bottom = 3
+
+	_energy_border_exhausted = _energy_border_normal.duplicate() as StyleBoxFlat
+	_energy_border_exhausted.border_color = Color(0.92, 0.34, 0.28, 0.95)
+	_energy_border_exhausted.border_width_left = 3
+	_energy_border_exhausted.border_width_top = 3
+	_energy_border_exhausted.border_width_right = 3
+	_energy_border_exhausted.border_width_bottom = 3
 
 	_build_hp_pips()
 
@@ -179,6 +187,21 @@ func _refresh_hud() -> void:
 	energy_label.text = "%d" % int(roundf(player.normal_energy))
 	if player.in_power_zone:
 		energy_panel.add_theme_stylebox_override("panel", _energy_border_power)
+		power_badge.text = "⚡ 通电：普通能量锁死 100%（不攒爆槽、不免爆槽消耗）"
+		power_badge.add_theme_color_override("font_color", Color(1.0, 0.86, 0.28, 1.0))
+		power_badge.visible = true
+	elif player.energy_exhausted:
+		energy_panel.add_theme_stylebox_override("panel", _energy_border_exhausted)
+		if player.is_regenerating:
+			power_badge.text = "力竭（静止回满 100% 中…）"
+		else:
+			power_badge.text = "力竭：需完全静止回满 100% 才可再用技能"
+		power_badge.add_theme_color_override("font_color", Color(0.95, 0.40, 0.34, 1.0))
+		power_badge.visible = true
+	elif player.is_regenerating:
+		energy_panel.add_theme_stylebox_override("panel", _energy_border_normal)
+		power_badge.text = "回能：静止自动恢复中"
+		power_badge.add_theme_color_override("font_color", Color(0.42, 0.92, 0.94, 1.0))
 		power_badge.visible = true
 	else:
 		energy_panel.add_theme_stylebox_override("panel", _energy_border_normal)
