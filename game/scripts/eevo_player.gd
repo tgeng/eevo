@@ -108,6 +108,8 @@ var _chime_ring_progress: float = 0.0
 var _anim_time: float = 0.0
 var _last_bounce_wall: Node = null
 var _bounce_same_wall_cd: float = 0.0
+var _bounce_dir_lock_timer: float = 0.0 # D-39：弹墙后短暂锁定反射方向，避免持续推方向键下一帧立刻覆写反弹
+var _iron_impact_cd: float = 0.0 # D-39：持续铁球喷气顶铁墙时防每帧重复触发撞击音效/火星/顿帧
 var _magnet_normal: Vector3 = Vector3.UP
 var _magnet_surface: WallSurface = null
 var _magnet_is_moving: bool = false
@@ -340,10 +342,10 @@ func _physics_process(delta: float) -> void:
 		if not spent_ok or not _has_any_energy():
 			_stop_continuous_jet(true, holding_tuck, holding_a)
 		else:
-			if aim_input.length_squared() > 0.0225:
+			if _bounce_dir_lock_timer <= 0.0 and aim_input.length_squared() > 0.0225:
 				_jet_dir = Vector3(aim_input.x, aim_input.y, 0.0).normalized()
-				if absf(_jet_dir.x) > 0.15:
-					facing = 1.0 if _jet_dir.x > 0.0 else -1.0
+			if absf(_jet_dir.x) > 0.15:
+				facing = 1.0 if _jet_dir.x > 0.0 else -1.0
 			_apply_collider_mode(is_iron_jet)
 			current_state = MoveState.IRON_JET if is_iron_jet else MoveState.DASH
 			var active_speed: float = jet_speed if is_iron_jet else dash_speed
@@ -436,6 +438,8 @@ func _tick_timers(delta: float) -> void:
 	_creak_cooldown = maxf(0.0, _creak_cooldown - delta)
 	_enemy_hit_cooldown = maxf(0.0, _enemy_hit_cooldown - delta)
 	_bounce_same_wall_cd = maxf(0.0, _bounce_same_wall_cd - delta)
+	_bounce_dir_lock_timer = maxf(0.0, _bounce_dir_lock_timer - delta)
+	_iron_impact_cd = maxf(0.0, _iron_impact_cd - delta)
 	_magnet_jump_warn_cd = maxf(0.0, _magnet_jump_warn_cd - delta)
 	if _bounce_same_wall_cd <= 0.0:
 		_last_bounce_wall = null
@@ -886,6 +890,7 @@ func _start_continuous_jet(aim_input: Vector2, is_iron: bool) -> void:
 func _stop_continuous_jet(exhausted: bool, holding_tuck: bool, holding_jump: bool) -> void:
 	_continuous_jet_active = false
 	_continuous_jet_is_iron = false
+	_bounce_dir_lock_timer = 0.0
 	var stay_iron_ball: bool = not exhausted and _has_any_energy() and holding_jump and (holding_tuck or _iron_ball_latched)
 	velocity *= 0.65 if stay_iron_ball else 0.55
 	if stay_iron_ball:
@@ -1040,9 +1045,22 @@ func _resolve_single_collision(collider_obj: Object, raw_normal: Vector3, contac
 			return true
 		return false
 
-	# 2. 深炭金属墙：「咣！」停住迸火星
+	# 2. 深炭金属墙：「咣！」停住迸火星（D-39：持续 LB+RB 铁球喷气顶墙保持 IRON_JET，不踢出喷气也不锁死！）
 	if wall.surface_kind == WallSurface.SurfaceKind.IRON:
 		if impact_normal_speed >= 3.2:
+			if _continuous_jet_active and _continuous_jet_is_iron and _has_any_energy():
+				_apply_collider_mode(true)
+				current_state = MoveState.IRON_JET
+				velocity = pre_vel.slide(n) * 0.25 + n * minf(0.8, impact_normal_speed * 0.06)
+				if _iron_impact_cd <= 0.0:
+					_iron_impact_cd = 0.25
+					wall.trigger_iron_impact(contact_pos, n)
+					if audio_chime != null:
+						audio_chime.play_iron_clang()
+					hitstop_requested.emit(0.04)
+					camera_shake_requested.emit(0.32, 0.20)
+					state_feedback.emit("「咣！」深炭铁墙阻挡（持续喷气中）", Color(0.98, 0.78, 0.36))
+				return true
 			wall.trigger_iron_impact(contact_pos, n)
 			_jet_timer = 0.0
 			_continuous_jet_active = false
@@ -1079,11 +1097,18 @@ func _resolve_single_collision(collider_obj: Object, raw_normal: Vector3, contac
 			global_position += n * 0.08
 			_bounce_unsnap_timer = 0.16
 			_air_dash_available = true
-			_jet_timer = 0.0
-			_continuous_jet_active = false
-			_continuous_jet_is_iron = false
-			_jet_lock_until_release = true
-			_restore_state_after_jet_wall_stop()
+			if _continuous_jet_active and _continuous_jet_is_iron and _has_any_energy():
+				# D-39：持续 LB+RB 铁球喷气撞橙墙后不断流、不锁键，改向并短暂锁住反射方向继续飞！
+				_jet_dir = reflected.normalized()
+				_bounce_dir_lock_timer = 0.16
+				_apply_collider_mode(true)
+				current_state = MoveState.IRON_JET
+			else:
+				_jet_timer = 0.0
+				_continuous_jet_active = false
+				_continuous_jet_is_iron = false
+				_jet_lock_until_release = true
+				_restore_state_after_jet_wall_stop()
 			_last_bounce_wall = wall
 			_bounce_same_wall_cd = 0.08
 			wall.trigger_bounce(contact_pos, n)
@@ -1251,6 +1276,8 @@ func _start_respawn(msg: String) -> void:
 	_continuous_jet_active = false
 	_continuous_jet_is_iron = false
 	_jet_lock_until_release = false
+	_bounce_dir_lock_timer = 0.0
+	_iron_impact_cd = 0.0
 	_iron_ball_latched = false
 	is_regenerating = false
 	respawn_flash_requested.emit()
@@ -1356,6 +1383,8 @@ func reset_for_playground(start_pos: Vector3) -> void:
 	_continuous_jet_active = false
 	_continuous_jet_is_iron = false
 	_jet_lock_until_release = false
+	_bounce_dir_lock_timer = 0.0
+	_iron_impact_cd = 0.0
 	_jet_dir = Vector3(facing, 0.0, 0.0)
 	_parry_window_timer = 0.0
 	_invuln_timer = 0.0
@@ -1377,6 +1406,7 @@ func _enter_exhausted_state() -> void:
 	_jet_timer = 0.0
 	_continuous_jet_active = false
 	_continuous_jet_is_iron = false
+	_bounce_dir_lock_timer = 0.0
 	_iron_ball_latched = false
 	_exit_magnet()
 	state_feedback.emit("能量耗尽！需完全静止回满能量后才能再用技能", Color(0.95, 0.42, 0.36))

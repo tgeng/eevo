@@ -805,7 +805,100 @@ func _run_checks() -> void:
 	player.normal_energy = 100.0
 	player.stats_changed.emit()
 
-	# 17. 恢复 Engine.time_scale 防止 hitstop 异步定时器残留
+	# 17. 测试 D-39：按住 LB+RB 持续铁球喷气 (IRON_JET) 撞障碍不中断、不锁键，仅耗尽能量或松手才退出
+	# 17a. 撞深炭铁墙 (IronWall) -> 保持 IRON_JET，继续按住直到能量归零才因耗尽退出
+	Engine.time_scale = 1.0
+	player.reset_for_playground(Vector3(22.2, 1.2, 0.0))
+	player.jet_mode_unlocked = true
+	player.normal_energy = 18.0
+	player.overcharge_energy = 0.0
+	Input.action_press(&"move_right")
+	Input.action_press(&"bell_tuck")
+	Input.action_press(&"dash_jet")
+	var hit_iron_17a: bool = false
+	for _f in range(25):
+		await physics_frame
+		if player._iron_impact_cd > 0.0:
+			hit_iron_17a = true
+			break
+	_assert(hit_iron_17a, "17a: LB+RB jetting right from x=22.2 must hit IronWall")
+	_assert(player._continuous_jet_active and player._continuous_jet_is_iron, "17a: Hitting IronWall during LB+RB must stay in continuous IRON_JET")
+	_assert(player.current_state == EevoPlayer.MoveState.IRON_JET, "17a: current_state must remain IRON_JET after IronWall impact")
+	_assert(not player._jet_lock_until_release, "17a: _jet_lock_until_release must remain false after IronWall impact")
+
+	var exhaust_frames_17a: int = 0
+	while player._continuous_jet_active and exhaust_frames_17a < 180:
+		await physics_frame
+		exhaust_frames_17a += 1
+	_assert(not player._continuous_jet_active and player.energy_exhausted, "17a: Holding LB+RB against IronWall must only exit IRON_JET upon energy exhaustion")
+	_assert(player.current_state != EevoPlayer.MoveState.IRON_JET, "17a: After exhaustion, current_state must exit IRON_JET")
+	Input.action_release(&"dash_jet")
+	Input.action_release(&"bell_tuck")
+	Input.action_release(&"move_right")
+	await physics_frame
+
+	# 17b. 撞橙色弹墙 (OrangeWallL1) -> 保持 IRON_JET，改向反射并锁定方向，下一帧仍按左时继续向外飞
+	Engine.time_scale = 1.0
+	player.reset_for_playground(Vector3(26.7, 4.4, 0.0))
+	player.normal_energy = 100.0
+	player.overcharge_energy = 0.0
+	Input.action_press(&"move_left")
+	Input.action_press(&"bell_tuck")
+	Input.action_press(&"dash_jet")
+	var bounced_17b: bool = false
+	for _f in range(25):
+		await physics_frame
+		if player._bounce_dir_lock_timer > 0.0:
+			bounced_17b = true
+			break
+	_assert(bounced_17b, "17b: LB+RB jetting into OrangeWallL1 must bounce and set _bounce_dir_lock_timer > 0")
+	_assert(player._continuous_jet_active and player._continuous_jet_is_iron, "17b: Bouncing off OrangeWallL1 must keep continuous IRON_JET active")
+	_assert(player.current_state == EevoPlayer.MoveState.IRON_JET, "17b: current_state must remain IRON_JET after OrangeWallL1 bounce")
+	_assert(not player._jet_lock_until_release, "17b: _jet_lock_until_release must stay false after OrangeWallL1 bounce")
+	_assert(player._jet_dir.x > 0.2, "17b: Reflected _jet_dir must point outward (+X) after OrangeWallL1 bounce")
+
+	var reflected_dir_17b: Vector3 = player._jet_dir
+	await physics_frame
+	_assert(player._continuous_jet_active and player.current_state == EevoPlayer.MoveState.IRON_JET, "17b: Next physics frame after bounce must remain in IRON_JET")
+	_assert(player._jet_dir.distance_to(reflected_dir_17b) < 0.05 and player.velocity.x > 4.0, "17b: Holding straight into wall next frame must keep flying outward along reflected _jet_dir")
+	Input.action_release(&"dash_jet")
+	Input.action_release(&"bell_tuck")
+	Input.action_release(&"move_left")
+	await physics_frame
+
+	# 17c. 撞碎乳白脆墙 (BrittleWall) -> 保持 IRON_JET 不退出
+	Engine.time_scale = 1.0
+	if brittle._collider != null:
+		brittle._collider.disabled = true
+	brittle.reset_surface()
+	await physics_frame
+	player.reset_for_playground(Vector3(19.4, 1.2, 0.0))
+	player.normal_energy = 100.0
+	player.overcharge_energy = 0.0
+	Input.action_press(&"move_right")
+	Input.action_press(&"bell_tuck")
+	Input.action_press(&"dash_jet")
+	var broke_17c: bool = false
+	for _f in range(25):
+		await physics_frame
+		if brittle.is_broken:
+			broke_17c = true
+			break
+	_assert(broke_17c, "17c: LB+RB jetting into BrittleWall must shatter it")
+	_assert(player._continuous_jet_active and player._continuous_jet_is_iron, "17c: Shattering BrittleWall must keep continuous IRON_JET active")
+	_assert(player.current_state == EevoPlayer.MoveState.IRON_JET and not player._jet_lock_until_release, "17c: current_state must remain IRON_JET without lock after shattering BrittleWall")
+	Input.action_release(&"dash_jet")
+	Input.action_release(&"bell_tuck")
+	Input.action_release(&"move_right")
+	await physics_frame
+
+	brittle.reset_surface()
+	player.reset_for_playground(Vector3(-18.5, 0.7, 0.0))
+	player.normal_energy = 100.0
+	player.energy_exhausted = false
+	player.stats_changed.emit()
+
+	# 18. 恢复 Engine.time_scale 防止 hitstop 异步定时器残留
 	Engine.time_scale = 1.0
 	await create_timer(0.15, true, false, true).timeout
 	root_scene.queue_free()
