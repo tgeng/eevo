@@ -27,7 +27,7 @@
   - 核心机制 / 镜头 / 舱室 / Seed 管线 → `docs/02-core-mechanics.md`
   - 技能矩阵 / 门禁多解 → `docs/03-player-abilities.md`
   - 主角造型 / 配色 / 概念原画 → `docs/04-character-design-eevo.md`
-- **决策落盘**：每次完成里程碑、拍板重大决定或更改核心设定后，同步更新 `docs/PROGRESS.md`（必要时更新对应 `docs/*.md`），并在合适节点提醒做 `git commit`。
+- **决策落盘**：每次完成里程碑、拍板重大决定或更改核心设定后，同步更新 `docs/PROGRESS.md`（必要时更新对应 `docs/*.md`），并在合适节点做 `git commit` 后**立即 `git push` 到 `origin`**（含标签按需推送）。
 - **资产与 Git 纪律**：
   - 代码、`.tscn`/`.tres`、`*.import`、GDD 文档入普通 Git；
   - 精选定稿美术资源放 `art/`（后续体量增大时启用 Git LFS，模板见 `.gitattributes`）；
