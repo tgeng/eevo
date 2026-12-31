@@ -135,10 +135,26 @@ def _make_edge(
     }
 
 
+def derive_ship_name(seed_str: str) -> str:
+    """将周目 Seed 映射为 D-50 正式船名与船号：Chime-000 ~ Chime-999（共 1,000 艘）。"""
+    cleaned = seed_str.strip()
+    if cleaned.lower().startswith("chime-"):
+        num_part = cleaned[6:]
+        if num_part.isdigit() and 0 <= int(num_part) <= 999:
+            return f"Chime-{int(num_part):03d}"
+    if cleaned.isdigit() and 0 <= int(cleaned) <= 999:
+        return f"Chime-{int(cleaned):03d}"
+    digest = hashlib.sha256(cleaned.encode("utf-8")).digest()
+    hull_num = int.from_bytes(digest[:4], "big") % 1000
+    return f"Chime-{hull_num:03d}"
+
+
 def generate_ship(seed: str) -> dict[str, Any]:
     """根据单周目 Seed 生成 6 积木迷你飞船数据结构（纯内存可序列化字典）。"""
     seed_str = str(seed)
-    rng = _rng_from_seed(seed_str)
+    ship_name = derive_ship_name(seed_str)
+    # D-50：船号即 Seed（如 Chime-053），确保同船号内部布局完全一致
+    rng = _rng_from_seed(ship_name)
 
     # 1. 为 6 个舱室分配对应重力环上的 2D 网格槽位
     slots_by_ring = {ring: list(coords) for ring, coords in RING_SLOTS.items()}
@@ -303,6 +319,7 @@ def generate_ship(seed: str) -> dict[str, Any]:
         )
 
     return {
+        "ship_name": ship_name,
         "seed": seed_str,
         "allow_mid_run_seed_mutation": False,
         "spawn_module": "jade_greenhouse",
@@ -335,8 +352,8 @@ def format_ship_summary(ship: dict[str, Any]) -> str:
         grid[y][x] = f" {tag}"
 
     lines = [
-        f"=== eevo 6 积木迷你飞船生成报告 (Seed: {ship['seed']}) ===",
-        f"单周目锁死种子: {'是' if not ship['allow_mid_run_seed_mutation'] else '否'} | 出生点: 翡翠温室 | 终点: 核心圣堂",
+        f"=== eevo 6 积木迷你飞船生成报告 ({ship['ship_name']} | 输入 Seed: {ship['seed']}) ===",
+        f"船号即 Seed (Chime-000~Chime-999): {ship['ship_name']} | 单周目锁死种子: {'是' if not ship['allow_mid_run_seed_mutation'] else '否'} | 出生点: 翡翠温室 | 终点: 核心圣堂",
         "",
         "【9x9 径向重力环 ASCII 示意图】([翠]温室 [炉]熔炉 [海]海洋 [冰]冰库 [控]控制 [核]圣堂；后缀 ! 表示中段破损)",
     ]
