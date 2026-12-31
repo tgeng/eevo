@@ -510,6 +510,10 @@ func _refresh_hud() -> void:
 		energy_panel.add_theme_stylebox_override("panel", _energy_border_power)
 	elif player.energy_exhausted:
 		energy_panel.add_theme_stylebox_override("panel", _energy_border_exhausted)
+		energy_label.text = "%d·锁" % int(roundf(player.normal_energy))
+	elif player.normal_energy <= 0.05 and player.overcharge_energy > 0.05:
+		energy_panel.add_theme_stylebox_override("panel", _energy_border_power)
+		energy_label.text = "爆槽"
 	else:
 		energy_panel.add_theme_stylebox_override("panel", _energy_border_normal)
 

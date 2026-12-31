@@ -1790,6 +1790,7 @@ func _enter_exhausted_state() -> void:
 	_bounce_dir_lock_timer = 0.0
 	_iron_ball_latched = false
 	_exit_magnet()
+	_exit_swing()
 	state_feedback.emit("能量耗尽！需完全静止回满能量后才能再用技能", Color(0.95, 0.42, 0.36))
 
 
