@@ -524,7 +524,72 @@ func _run_checks() -> void:
 	_assert(power_badge != null and power_badge.visible and power_badge.text.contains("通电"), "HUD PowerBadge should show 通电 in PowerZone")
 	player.set_in_power_zone(false)
 
-	# 14. 恢复 Engine.time_scale 防止 hitstop 异步定时器残留
+	# 14. 测试 D-36：百分比静止回能与回能耗时减免（加长蓝条不拖慢回满耗时，支持加速道具）
+	# 14a. 默认上限 100.0、base_regen_duration 5.0、multiplier 1.0 -> 耗时 5.0s，速率 20.0/s
+	player.max_normal_energy = 100.0
+	player.base_regen_duration = 5.0
+	player.regen_duration_multiplier = 1.0
+	_assert(is_equal_approx(player.get_full_regen_duration(), 5.0), "Default get_full_regen_duration() should be 5.0s")
+	_assert(is_equal_approx(player.get_regen_rate_per_second(), 20.0), "Default get_regen_rate_per_second() should be 20.0/s")
+
+	# 14b. 上限翻倍至 200.0 -> 总回满耗时仍为 5.0s，速率自动倍增至 40.0/s
+	player.max_normal_energy = 200.0
+	_assert(is_equal_approx(player.get_full_regen_duration(), 5.0), "Doubled max_normal_energy must keep get_full_regen_duration() at 5.0s")
+	_assert(is_equal_approx(player.get_regen_rate_per_second(), 40.0), "Doubled max_normal_energy must double get_regen_rate_per_second() to 40.0/s")
+
+	# 14c. 实测地面静止 30 帧（0.5s）：100 上限与 200 上限恢复的百分比几乎完全一致（~10%）
+	player.global_position = Vector3(-18.5, 0.7, 0.0)
+	player.velocity = Vector3.ZERO
+	player.energy_exhausted = false
+	for _f in range(5):
+		await physics_frame
+	_assert(player.is_on_floor(), "Player should settle on floor before D-36 regen tests")
+
+	player.max_normal_energy = 100.0
+	player.normal_energy = 0.0
+	player._energy_regen_delay = 0.0
+	for _f in range(30):
+		await physics_frame
+	var pct_100: float = player.normal_energy / player.max_normal_energy
+	_assert(absf(pct_100 - 0.10) < 0.02, "30 stationary frames at max=100 should recover ~10%% (got %.4f)" % pct_100)
+
+	player.max_normal_energy = 200.0
+	player.normal_energy = 0.0
+	player._energy_regen_delay = 0.0
+	for _f in range(30):
+		await physics_frame
+	var pct_200: float = player.normal_energy / player.max_normal_energy
+	_assert(absf(pct_200 - 0.10) < 0.02, "30 stationary frames at max=200 should also recover ~10%% (got %.4f)" % pct_200)
+	_assert(absf(pct_100 - pct_200) < 0.005, "Percentage recovered at max=100 and max=200 must match closely")
+
+	# 14d. 模拟后期回能加速道具（regen_duration_multiplier = 0.5 -> 2.5s 回满），同 30 帧恢复 ~2x 百分比（~20%）
+	player.apply_regen_duration_multiplier(0.5)
+	_assert(is_equal_approx(player.regen_duration_multiplier, 0.5), "apply_regen_duration_multiplier(0.5) should set multiplier to 0.5")
+	_assert(is_equal_approx(player.get_full_regen_duration(), 2.5), "get_full_regen_duration() at 0.5x should be 2.5s")
+	_assert(is_equal_approx(player.get_regen_rate_per_second(), 80.0), "get_regen_rate_per_second() at max=200 and 0.5x should be 80.0/s")
+	player.normal_energy = 0.0
+	player._energy_regen_delay = 0.0
+	for _f in range(30):
+		await physics_frame
+	var pct_fast: float = player.normal_energy / player.max_normal_energy
+	_assert(absf(pct_fast - 0.20) < 0.02, "30 stationary frames at 0.5x duration should recover ~20%% (got %.4f)" % pct_fast)
+	_assert(absf(pct_fast - pct_200 * 2.0) < 0.01, "0.5x duration should recover ~2x percentage over the same frames")
+
+	# 14e. 校验 HUD 能量条 max_value 跟随更新为 200.0
+	var energy_bar := root_scene.get_node_or_null("HUD/TopLeft/Panel/VBox/EnergyRow/EnergyBorder/EnergyBar") as ProgressBar
+	var energy_label := root_scene.get_node_or_null("HUD/TopLeft/Panel/VBox/EnergyRow/EnergyValue") as Label
+	player.stats_changed.emit()
+	_assert(energy_bar != null and is_equal_approx(energy_bar.max_value, 200.0), "HUD energy_bar.max_value should update to 200.0")
+	_assert(energy_label != null and energy_label.text.contains("/200"), "HUD energy_label should display current/200 when max != 100")
+
+	# 14f. 恢复默认数值，避免污染后续状态
+	player.max_normal_energy = 100.0
+	player.normal_energy = 100.0
+	player.regen_duration_multiplier = 1.0
+	player.energy_exhausted = false
+	player.stats_changed.emit()
+
+	# 15. 恢复 Engine.time_scale 防止 hitstop 异步定时器残留
 	Engine.time_scale = 1.0
 	await create_timer(0.15, true, false, true).timeout
 	root_scene.queue_free()

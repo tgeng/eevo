@@ -2,7 +2,7 @@ class_name EevoPlayer
 extends CharacterBody3D
 
 ## eevo 核心角色控制器（锁 XY 平面 z=0 · 自定义重力 · 极简纯几何可变形态）
-## 已完整对齐 D-06 / D-17 / D-18 / D-30 / D-31 / D-34 / D-35：
+## 已完整对齐 D-06 / D-17 / D-18 / D-30 / D-31 / D-34 / D-35 / D-36：
 ## - A / Space：起跳（变高跳 + 0.12s 土狼/缓冲）、下落按住开伞漂浮、空中再按水母上冲（0.12~0.35s 节奏窗口 +20% 升力 & 耗能减半！）
 ## - LB / L：缩钟防身 + 头 0.25s 精准弹反（不变重！空中微停，挡住攻击 +1 爆槽并震晕敌人 2.0s！）+ 立刻掐停 Y 敲钟声！
 ## - LB + A（缩钟时按 A / Space）：变重成无四肢黑铁球（解放方向键！禁走跳、平地推左右滑稽微晃、斜坡加速滚动、保留水平动能、撞墙三态！）
@@ -49,6 +49,11 @@ const MAX_NORMAL_ENERGY: float = 100.0
 @export var jet_mode_unlocked: bool = true # D-33：默认开启后期全向持续喷气，按 V 切回前期短冲
 @export var jet_continuous_drain: float = 34.0
 @export var iron_jet_continuous_drain: float = 42.0
+
+# D-36：可变普通能量上限 & 百分比静止回能参数（默认 5.0 秒从 0% 回满至 100%，即 20% / 秒）
+@export var max_normal_energy: float = MAX_NORMAL_ENERGY
+@export var base_regen_duration: float = 5.0
+@export var regen_duration_multiplier: float = 1.0 # 越小回能越快，例如 0.6 表示回满耗时缩短 40%
 
 enum MoveState { NORMAL, GLIDE, JELLY, BELL_TUCK, IRON_BALL, DASH, IRON_JET, RESPAWN }
 
@@ -129,6 +134,7 @@ func _ready() -> void:
 	floor_max_angle = deg_to_rad(52.0)
 	floor_snap_length = 0.28
 	up_direction = Vector3(0.0, 1.0, 0.0)
+	normal_energy = max_normal_energy
 	respawn_position = global_position
 	_bind_nodes()
 	_apply_collider_mode(false)
@@ -372,12 +378,12 @@ func _tick_timers(delta: float) -> void:
 func _handle_energy_regen(delta: float, move_x: float, aim_input: Vector2) -> void:
 	# 通电区：普通能量锁死 100%，解除力竭（不攒爆槽、不免爆槽消耗）
 	if in_power_zone:
-		normal_energy = MAX_NORMAL_ENERGY
+		normal_energy = max_normal_energy
 		energy_exhausted = false
 		is_regenerating = false
 		return
 
-	# D-35：仅完全静止时缓慢恢复普通蓝（含 0g 空中无输入且静止悬停）
+	# D-35 / D-36：仅完全静止时按百分比总耗时缓慢恢复普通蓝（含 0g 空中无输入且静止悬停）
 	var is_zero_g: bool = gravity_strength <= 0.001
 	var has_move_input: bool = absf(move_x) > 0.05 or (is_zero_g and aim_input.length_squared() > 0.0025)
 	var grounded_ok: bool = is_zero_g or is_on_floor()
@@ -391,17 +397,33 @@ func _handle_energy_regen(delta: float, move_x: float, aim_input: Vector2) -> vo
 		and _jet_timer <= 0.0
 	)
 
-	if _energy_regen_delay <= 0.0 and is_stationary and normal_energy < MAX_NORMAL_ENERGY:
+	if _energy_regen_delay <= 0.0 and is_stationary and normal_energy < max_normal_energy:
 		is_regenerating = true
-		normal_energy = minf(MAX_NORMAL_ENERGY, normal_energy + 20.0 * delta)
-		if normal_energy >= MAX_NORMAL_ENERGY - 0.01:
-			normal_energy = MAX_NORMAL_ENERGY
+		normal_energy = minf(max_normal_energy, normal_energy + get_regen_rate_per_second() * delta)
+		if normal_energy >= max_normal_energy - 0.01:
+			normal_energy = max_normal_energy
 			is_regenerating = false
 			if energy_exhausted:
 				energy_exhausted = false
 				state_feedback.emit("能量已回满！技能恢复", Color(0.42, 0.94, 0.88))
 	else:
 		is_regenerating = false
+
+
+## 计算当前从 0% 回满普通能量所需的总秒数（保底 0.15s 防除零）
+func get_full_regen_duration() -> float:
+	return maxf(0.15, base_regen_duration * regen_duration_multiplier)
+
+
+## 计算当前每秒恢复的普通能量点数（按总上限百分比折算，加长蓝条也不降回满速度）
+func get_regen_rate_per_second() -> float:
+	return maxf(1.0, max_normal_energy) / get_full_regen_duration()
+
+
+## 叠加回能耗时倍率道具（factor < 1.0 表示加速回能，总倍率保底 0.15）
+func apply_regen_duration_multiplier(factor: float) -> void:
+	regen_duration_multiplier = maxf(0.15, regen_duration_multiplier * clampf(factor, 0.2, 2.0))
+	stats_changed.emit()
 
 
 func _handle_chime_input() -> void:
@@ -952,7 +974,7 @@ func _finish_respawn() -> void:
 	global_position.z = 0.0
 	velocity = Vector3.ZERO
 	hp = MAX_HP
-	normal_energy = MAX_NORMAL_ENERGY
+	normal_energy = max_normal_energy
 	energy_exhausted = false
 	is_regenerating = false
 	current_state = MoveState.NORMAL
@@ -966,7 +988,7 @@ func _finish_respawn() -> void:
 func on_saved_at(new_pos: Vector3) -> void:
 	respawn_position = new_pos
 	hp = MAX_HP
-	normal_energy = MAX_NORMAL_ENERGY
+	normal_energy = max_normal_energy
 	energy_exhausted = false
 	is_regenerating = false
 	if audio_chime != null:
@@ -977,7 +999,7 @@ func on_saved_at(new_pos: Vector3) -> void:
 func set_in_power_zone(active: bool) -> void:
 	in_power_zone = active
 	if active:
-		normal_energy = MAX_NORMAL_ENERGY
+		normal_energy = max_normal_energy
 		energy_exhausted = false
 		is_regenerating = false
 		state_feedback.emit("进入通电区：普通能量锁死 100%（不攒爆槽）", Color(1.0, 0.84, 0.32))
@@ -1026,7 +1048,7 @@ func reset_for_playground(start_pos: Vector3) -> void:
 	global_position.z = 0.0
 	velocity = Vector3.ZERO
 	hp = MAX_HP
-	normal_energy = MAX_NORMAL_ENERGY
+	normal_energy = max_normal_energy
 	energy_exhausted = false
 	is_regenerating = false
 	_energy_regen_delay = 0.0
@@ -1070,7 +1092,7 @@ func _has_any_energy() -> bool:
 ## 优先花普通能量条；不够再扣爆槽（通电区普通条锁 100%，正常不会扣爆槽）
 func _spend_energy(cost: float) -> bool:
 	if in_power_zone:
-		normal_energy = MAX_NORMAL_ENERGY
+		normal_energy = max_normal_energy
 		energy_exhausted = false
 		return true
 	if energy_exhausted:
@@ -1098,9 +1120,9 @@ func _spend_energy(cost: float) -> bool:
 
 
 func _refill_normal_energy(amount: float) -> void:
-	normal_energy = minf(MAX_NORMAL_ENERGY, normal_energy + amount)
-	if energy_exhausted and normal_energy >= MAX_NORMAL_ENERGY - 0.01:
-		normal_energy = MAX_NORMAL_ENERGY
+	normal_energy = minf(max_normal_energy, normal_energy + amount)
+	if energy_exhausted and normal_energy >= max_normal_energy - 0.01:
+		normal_energy = max_normal_energy
 		energy_exhausted = false
 		is_regenerating = false
 		state_feedback.emit("能量已回满！技能恢复", Color(0.42, 0.94, 0.88))
@@ -1195,7 +1217,7 @@ func _update_visuals(delta: float) -> void:
 
 		# 身体金缮细腰环直接显示能量高低（「身体即 UI」）
 		if _waist_ring_mat != null:
-			var ratio: float = normal_energy / MAX_NORMAL_ENERGY
+			var ratio: float = clampf(normal_energy / maxf(1.0, max_normal_energy), 0.0, 1.0)
 			if energy_exhausted:
 				var pulse: float = 0.55 + 0.35 * sin(_anim_time * 6.0)
 				_waist_ring_mat.emission = Color(0.88, 0.30, 0.22)

@@ -182,9 +182,12 @@ func _refresh_hud() -> void:
 		else:
 			_hp_pips[i].color = Color(0.22, 0.25, 0.32, 0.7)
 
-	energy_bar.max_value = EevoPlayer.MAX_NORMAL_ENERGY
+	energy_bar.max_value = maxf(1.0, player.max_normal_energy)
 	energy_bar.value = player.normal_energy
-	energy_label.text = "%d" % int(roundf(player.normal_energy))
+	if not is_equal_approx(player.max_normal_energy, EevoPlayer.MAX_NORMAL_ENERGY):
+		energy_label.text = "%d/%d" % [int(roundf(player.normal_energy)), int(roundf(player.max_normal_energy))]
+	else:
+		energy_label.text = "%d" % int(roundf(player.normal_energy))
 	if player.in_power_zone:
 		energy_panel.add_theme_stylebox_override("panel", _energy_border_power)
 		power_badge.text = "⚡ 通电：普通能量锁死 100%（不攒爆槽、不免爆槽消耗）"
