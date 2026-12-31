@@ -1,13 +1,15 @@
 class_name EnemyProjectile
 extends Area3D
 
-## 铜锤练习偶吐出的慢速可弹反光弹
-## - LB 精准弹反窗内碰到 → 反弹成亮金光弹飞向敌人（+1 爆槽！）
-## - 黑铁球 / 冲刺状态下撞到 → 直接崩散不掉血
+## 铜锤练习偶吐出的慢速可弹反光弹（复用为 D-60 玩家吞弹反吐光弹）
+## - LB 精准弹反窗内碰到 → 被主角吞入钟内（原弹销毁，不再自动反弹）
+## - 轻态缩钟（LB 过期后）→ 扣 45% 能量硬扛不掉血；纯黑铁球（B/F 无 LB）不再挡弹，直接受伤！
+## - 玩家 360° 选向反吐后（is_player_reflected = true）→ 伤敌 2 HP + 震退 + 击碎脆墙，撞实墙或超时销毁
 
 var velocity: Vector3 = Vector3(-6.4, 0.0, 0.0)
 var owner_enemy: Node3D = null
 var is_reflected: bool = false
+var is_player_reflected: bool = false
 var _life: float = 5.0
 var _mat: StandardMaterial3D
 
@@ -28,43 +30,58 @@ func _physics_process(delta: float) -> void:
 		queue_free()
 
 
-## 被玩家 LB 精准弹反时调用：反飞向来源并变成耀眼金色
-func reflect(from_pos: Vector3) -> void:
-	if is_reflected:
-		return
+## 被玩家 LB 精准弹反后重新初始化为 360° 选向反吐光弹（金青高亮）
+func setup_player_reflected(dir: Vector3, speed: float = 17.5) -> void:
+	is_player_reflected = true
 	is_reflected = true
 	_life = 3.0
+	var clean_dir := Vector3(dir.x, dir.y, 0.0)
+	if clean_dir.length_squared() < 0.0001:
+		clean_dir = Vector3.RIGHT
+	velocity = clean_dir.normalized() * speed
+	if _mat == null:
+		var orb := get_node_or_null("OrbMesh") as MeshInstance3D
+		if orb != null:
+			_mat = orb.get_surface_override_material(0) as StandardMaterial3D
+	if _mat != null:
+		_mat.albedo_color = Color(0.86, 0.98, 0.62)
+		_mat.emission_enabled = true
+		_mat.emission = Color(0.42, 0.96, 0.88)
+		_mat.emission_energy_multiplier = 3.4
+	scale = Vector3(1.35, 1.35, 1.35)
+
+
+## 保留旧版自动反弹辅助方法（同步标记 is_player_reflected）
+func reflect(from_pos: Vector3) -> void:
+	if is_reflected or is_player_reflected:
+		return
 	var dir: Vector3 = Vector3(-signf(velocity.x), 0.12, 0.0)
 	if owner_enemy != null and is_instance_valid(owner_enemy):
 		dir = (owner_enemy.global_position + Vector3(0.0, 0.25, 0.0) - from_pos)
 		dir.z = 0.0
 	if dir.length_squared() < 0.01:
 		dir = Vector3.RIGHT
-	velocity = dir.normalized() * 14.5
-	if _mat != null:
-		_mat.albedo_color = Color(1.0, 0.88, 0.26)
-		_mat.emission = Color(1.0, 0.82, 0.20)
-		_mat.emission_energy_multiplier = 3.0
-	scale = Vector3(1.3, 1.3, 1.3)
+	setup_player_reflected(dir, 14.5)
 
 
 func _on_body_entered(body: Node3D) -> void:
-	if is_reflected:
+	if is_player_reflected or is_reflected:
 		if body.is_in_group(&"enemies") and body.has_method("take_damage"):
 			body.call("take_damage", 2, velocity.normalized(), true, false)
 			queue_free()
 			return
 		if body is WallSurface:
+			var wall := body as WallSurface
+			if wall.surface_kind == WallSurface.SurfaceKind.BRITTLE and not wall.is_broken:
+				wall.shatter(velocity)
 			queue_free()
 			return
 		return
 
 	if body.is_in_group(&"player"):
 		if body.has_method("receive_projectile"):
-			var handled: String = String(body.call("receive_projectile", self))
-			if handled == "parried":
-				reflect(body.global_position)
-				return
+			# D-60："parried" 时光弹已被主角吞入钟内等待 360° 反吐，原弹直接销毁不再自动反弹
+			var _handled: String = String(body.call("receive_projectile", self))
 			queue_free()
 		return
 

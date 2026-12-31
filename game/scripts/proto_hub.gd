@@ -7,7 +7,7 @@ const ENTRIES: Array[Dictionary] = [
 	{
 		"key": "F1",
 		"title": "F1 · 基础动作与三态撞墙游乐场（D-57 七键零冲突）",
-		"desc": "A/Space 跳/开伞/水母 · B/F 黑铁球 · LB/L 缩钟/弹反/哑钟 · LB+RB 弹反冲刺 · B+RB 铁球喷气 · Y/K 磁吸倒走 · X/J 红围巾 · RT/U 敲钟",
+		"desc": "A/Space 跳/开伞/水母 · B/F 黑铁球(纯变重不挡命) · LB/L 弹反吞弹选向发射/缩钟/哑钟 · LB+RB 弹反冲刺 · B+RB 铁球喷气 · Y/K 磁吸倒走 · X/J 红围巾 · RT/U 敲钟",
 		"path": "res://scenes/playground.tscn",
 		"accent": Color(0.95, 0.78, 0.34),
 	},

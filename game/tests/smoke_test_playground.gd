@@ -1115,9 +1115,11 @@ func _run_checks() -> void:
 	_assert(is_equal_approx(player.overcharge_energy, 0.0), "19b: Consumed overcharge slot must become 0.0")
 	_assert(not player.energy_exhausted, "19b: Player must NOT be exhausted after overcharge refill")
 
-	# 19c. 未卡准弹反窗硬扛（IRON_BALL 且 _parry_window_timer=0.0）挡下光弹 -> 0 扣血、耗能 45%（~55.0）
+	# 19c. D-60：纯黑铁球（IRON_BALL 且 _parry_window_timer=0.0）不再挡弹 → 直接扣 1 HP 返回 "hit"，不扣 45% 能量！
+	player.reset_for_playground(Vector3(-18.5, 0.7, 0.0))
 	player.current_state = EevoPlayer.MoveState.IRON_BALL
 	player._parry_window_timer = 0.0
+	player._invuln_timer = 0.0
 	player.hp = EevoPlayer.MAX_HP
 	player.normal_energy = 100.0
 	player.overcharge_energy = 0.0
@@ -1126,13 +1128,15 @@ func _run_checks() -> void:
 	d54_block_proj.velocity = Vector3(-6.4, 0.0, 0.0)
 	var d54_block_res: String = player.receive_projectile(d54_block_proj)
 	d54_block_proj.free()
-	_assert(d54_block_res == "blocked", "19c: Missed parry in IRON_BALL with energy must return blocked")
-	_assert(player.hp == EevoPlayer.MAX_HP, "19c: Missed parry block must deal 0 HP damage")
-	_assert(is_equal_approx(player.normal_energy, 55.0), "19c: Missed parry block must drain 45% of max_normal_energy (100 -> 55)")
+	_assert(d54_block_res == "hit", "19c: D-60 IRON_BALL without LB parry must return hit (no longer shields)")
+	_assert(player.hp == EevoPlayer.MAX_HP - 1, "19c: D-60 IRON_BALL without LB parry must deal 1 HP damage")
+	_assert(is_equal_approx(player.normal_energy, 100.0), "19c: D-60 IRON_BALL hit must NOT drain 45% guard energy")
 
-	# 19d. 残余 30.0 能量时再次未卡准硬扛 -> 能量耗尽触发 energy_exhausted=true，但该次仍保住不扣血
-	player.current_state = EevoPlayer.MoveState.IRON_BALL
+	# 19d. 残余 30.0 能量时未卡准弹反窗的缩钟防御（BELL_TUCK）硬扛 → 能量耗尽触发 energy_exhausted=true，但该次仍保住不扣血
+	player.current_state = EevoPlayer.MoveState.BELL_TUCK
 	player._parry_window_timer = 0.0
+	player._invuln_timer = 0.0
+	player.hp = EevoPlayer.MAX_HP
 	player.normal_energy = 30.0
 	player.overcharge_energy = 0.0
 	player.energy_exhausted = false
@@ -1140,9 +1144,9 @@ func _run_checks() -> void:
 	d54_exhaust_proj.velocity = Vector3(-6.4, 0.0, 0.0)
 	var d54_exhaust_res: String = player.receive_projectile(d54_exhaust_proj)
 	d54_exhaust_proj.free()
-	_assert(d54_exhaust_res == "blocked", "19d: Final block with 30.0 energy must still block the shot")
-	_assert(player.hp == EevoPlayer.MAX_HP, "19d: Final block must still take 0 HP damage")
-	_assert(player.normal_energy <= 0.001 and player.energy_exhausted, "19d: Draining last 30.0 energy on block must trigger energy_exhausted == true")
+	_assert(d54_exhaust_res == "blocked", "19d: Final BELL_TUCK block with 30.0 energy must still block the shot")
+	_assert(player.hp == EevoPlayer.MAX_HP, "19d: Final BELL_TUCK block must still take 0 HP damage")
+	_assert(player.normal_energy <= 0.001 and player.energy_exhausted, "19d: Draining last 30.0 energy on BELL_TUCK block must trigger energy_exhausted == true")
 
 	# 19e. 空能量/力竭状态下被光弹击中 -> 直接扣 1 HP
 	player._invuln_timer = 0.0
@@ -1169,7 +1173,98 @@ func _run_checks() -> void:
 	_assert(player.hp == EevoPlayer.MAX_HP, "19f: Missed parry in BELL_TUCK must deal 0 HP damage")
 	_assert(is_equal_approx(player.normal_energy, 55.0), "19f: Missed parry in BELL_TUCK must drain 45% energy (100 -> 55)")
 
+	# 20. 测试 D-60：吞弹慢镜 360° 选向反吐 + 纯黑铁球不挡伤
+	Engine.time_scale = 1.0
+	enemy.reset_enemy()
+	brittle.reset_surface()
+	for old_p in get_nodes_in_group(&"enemy_projectiles"):
+		old_p.queue_free()
+	player.reset_for_playground(Vector3(-18.5, 0.7, 0.0))
+	player.normal_energy = 30.0
+	player.overcharge_energy = 0.0
+	player.hp = EevoPlayer.MAX_HP
+	player.energy_exhausted = false
+	for _f in range(5):
+		await physics_frame
+
+	# 20a. 按住 LB 弹反光弹 -> 返回 "parried"、回满 100% 蓝、+1 爆槽、吞弹进入慢镜并显示瞄准箭头
+	Input.action_press(&"bell_tuck")
+	await physics_frame
+	var d60_in_proj := EnemyProjectile.new()
+	d60_in_proj.velocity = Vector3(-6.4, 0.0, 0.0)
+	var d60_parry_res: String = player.receive_projectile(d60_in_proj)
+	d60_in_proj.free()
+	_assert(d60_parry_res == "parried", "20a: LB parry on projectile must return parried")
+	_assert(is_equal_approx(player.normal_energy, 100.0), "20a: Projectile parry must refill normal_energy to 100%")
+	_assert(is_equal_approx(player.overcharge_energy, 100.0), "20a: Projectile parry must grant +1 overcharge slot")
+	_assert(player.has_swallowed_projectile, "20a: Projectile parry must set has_swallowed_projectile == true")
+	_assert(player._swallow_aim_arrow != null and player._swallow_aim_arrow.visible, "20a: _swallow_aim_arrow must be visible while swallowing projectile")
+	_assert(is_equal_approx(Engine.time_scale, 0.25), "20a: Swallowing projectile must slow Engine.time_scale to 0.25")
+
+	# 20b. 按住 move_up + move_right 对角瞄准并松开 LB 发射 -> 生成 is_player_reflected 光弹斜右上飞出并恢复 time_scale=1.0
+	Input.action_press(&"move_up")
+	Input.action_press(&"move_right")
+	Input.action_release(&"bell_tuck")
+	await physics_frame
+	Input.action_release(&"move_up")
+	Input.action_release(&"move_right")
+	_assert(not player.has_swallowed_projectile, "20b: Firing swallowed projectile must clear has_swallowed_projectile")
+	_assert(is_equal_approx(Engine.time_scale, 1.0), "20b: Firing swallowed projectile must restore Engine.time_scale == 1.0")
+	_assert(player._swallow_aim_arrow != null and not player._swallow_aim_arrow.visible, "20b: _swallow_aim_arrow must hide after firing")
+
+	var spawned_reflected: EnemyProjectile = null
+	for p_node in get_nodes_in_group(&"enemy_projectiles"):
+		var ep := p_node as EnemyProjectile
+		if ep != null and ep.is_player_reflected:
+			spawned_reflected = ep
+			break
+	_assert(spawned_reflected != null, "20b: Firing must spawn an EnemyProjectile with is_player_reflected == true")
+	if spawned_reflected != null:
+		_assert(spawned_reflected.velocity.x > 8.0 and spawned_reflected.velocity.y > 8.0, "20b: Diagonal up-right spit-shot must fly with vel.x > 8 and vel.y > 8 (got %s)" % str(spawned_reflected.velocity))
+
+		# 20c. 反吐光弹命中 TestEnemy -> 造成 2 HP 伤害并销毁；再测一发命中脆墙 -> 击碎 BrittleWall！
+		enemy.reset_enemy()
+		var hp_before_spit: int = enemy.hp
+		spawned_reflected.global_position = enemy.global_position
+		for _f in range(3):
+			await physics_frame
+		_assert(enemy.hp == hp_before_spit - 2, "20c: Player-reflected projectile must deal 2 HP damage to TestEnemy (before=%d, after=%d)" % [hp_before_spit, enemy.hp])
+		_assert(not is_instance_valid(spawned_reflected), "20c: Player-reflected projectile must despawn after hitting TestEnemy")
+
+	# 验证反吐光弹也能击碎 BrittleWall
+	var brittle_shot: EnemyProjectile = player._fire_swallowed_projectile(Vector2.RIGHT)
+	_assert(brittle_shot != null and brittle_shot.is_player_reflected, "20c: Helper _fire_swallowed_projectile must spawn reflected shot")
+	if brittle_shot != null:
+		brittle.reset_surface()
+		brittle_shot.global_position = brittle.global_position
+		for _f in range(3):
+			await physics_frame
+		_assert(brittle.is_broken, "20c: Player-reflected projectile must shatter BrittleWall on impact")
+
+	# 20d. 纯黑铁球（无 LB 弹反窗）不再挡光弹也不挡慢速碰敌 → 均扣 1 HP！
+	enemy.reset_enemy()
+	player.reset_for_playground(Vector3(-18.5, 0.7, 0.0))
+	player.current_state = EevoPlayer.MoveState.IRON_BALL
+	player._parry_window_timer = 0.0
+	player._invuln_timer = 0.0
+	player.hp = EevoPlayer.MAX_HP
+	player.normal_energy = 100.0
+	var d60_iron_proj := EnemyProjectile.new()
+	d60_iron_proj.velocity = Vector3(-6.4, 0.0, 0.0)
+	var d60_iron_res: String = player.receive_projectile(d60_iron_proj)
+	d60_iron_proj.free()
+	_assert(d60_iron_res == "hit" and player.hp == EevoPlayer.MAX_HP - 1, "20d: Pure IRON_BALL without LB must return hit and take 1 HP damage from projectile")
+
+	player._invuln_timer = 0.0
+	player._enemy_hit_cooldown = 0.0
+	player.hp = EevoPlayer.MAX_HP
+	player.velocity = Vector3(1.0, 0.0, 0.0)
+	player.global_position = enemy.global_position + Vector3(-0.6, 0.0, 0.0)
+	player._check_enemy_overlap()
+	_assert(player.hp == EevoPlayer.MAX_HP - 1, "20d: Slow IRON_BALL without LB overlapping enemy must take 1 HP damage (no longer shields)")
+
 	# 清理并恢复测试状态
+	brittle.reset_surface()
 	enemy.reset_enemy()
 	player.reset_for_playground(Vector3(-18.5, 0.7, 0.0))
 	player.normal_energy = 100.0
@@ -1178,7 +1273,7 @@ func _run_checks() -> void:
 	player.hp = EevoPlayer.MAX_HP
 	player.stats_changed.emit()
 
-	# 20. 恢复 Engine.time_scale 防止 hitstop 异步定时器残留
+	# 21. 恢复 Engine.time_scale 防止 hitstop 异步定时器残留
 	Engine.time_scale = 1.0
 	await create_timer(0.15, true, false, true).timeout
 	root_scene.queue_free()

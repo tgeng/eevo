@@ -2,13 +2,13 @@ class_name EevoPlayer
 extends CharacterBody3D
 
 ## eevo 核心角色控制器（锁 XY 平面 z=0 · 自定义重力 · 极简纯几何可变形态）
-## 已完整对齐 D-06 / D-17 / D-18 / D-20 / D-30 / D-31 / D-35 / D-36 / D-38 / D-39 / D-41 / D-51 / D-54 / D-55 / D-56 / D-57：
+## 已完整对齐 D-06 / D-17 / D-18 / D-20 / D-30 / D-31 / D-35 / D-36 / D-38 / D-39 / D-41 / D-51 / D-54 / D-55 / D-56 / D-57 / D-60：
 ## - A / Space：纯净跳跃（变高跳 + 0.12s 土狼/缓冲）、下落按住开伞漂浮、空中再按水母上冲（0.12~0.35s 节奏窗口 +20% 升力 & 耗能减半！）、抓钩弹射
-## - B / F：独立重态黑铁球（禁走跳、平地微晃、斜坡滚动、三态撞墙、堵通风口；持怪时按 B/F 重砸 2 HP + 1 爆槽！）
+## - B / F：独立重态黑铁球（纯变重不挡命！禁走跳、平地微晃、斜坡滚动、三态撞墙、堵通风口；高速撞敌 2 伤；持怪时按 B/F 重砸 2 HP + 1 爆槽！）
 ## - X / J：朱砂红围巾抓钩（D-41 / D-51）——抓黄铜把手耗蓝直拉飞近（A/Space 弹射），或系住小怪当肉盾挡光弹 / 松手甩飞 / 接 B/F 重砸！
 ## - Y / K：脚踝磁力环吸附导磁/铁墙表面（贴墙攀爬、内角过渡到天花板倒走；静止 0 耗蓝、移动耗蓝、吸住禁跳！）
 ## - RT / U：免费敲钟（0 耗蓝），发出扩散金色声波环与程序化合成小铜钟音！
-## - LB / L：纯缩钟 / 弹反 / 哑钟（不压重变铁球！按瞬间免费掐停 RT 钟声；有能量时开 0.25s 金钟弹反窗，可在黑铁球滚动时按 LB 弹反！）
+## - LB / L：纯缩钟 / 弹反吞弹选向发射 / 哑钟（不压重变铁球！按瞬间免费掐停 RT 钟声；有能量时开 0.25s 金钟弹反窗；精准弹反光弹会吞入钟内进入慢镜 360° 瞄准反吐，D-60！）
 ## - RB / Shift：前期短距水平冲刺；后期（默认开启，V 键可切对比）全向冲刺 + 按住持续喷气；LB+RB = 缩钟弹反冲刺；B+RB = 黑铁球全向持续喷气重撞（D-39）！
 
 signal stats_changed
@@ -21,6 +21,9 @@ signal respawn_flash_requested
 
 const MAX_HP: int = 5
 const MAX_NORMAL_ENERGY: float = 100.0
+const SWALLOW_AIM_DURATION: float = 0.85
+const SWALLOW_SLOW_TIME_SCALE: float = 0.25
+const SWALLOW_SPIT_SPEED: float = 17.5
 
 # 移动与跳跃参数（参考 Ori：起步急刹干脆，空中灵活不发飘）
 @export var gravity_dir: Vector3 = Vector3(0.0, -1.0, 0.0)
@@ -138,6 +141,11 @@ var _grabbed_enemy: TestEnemy = null
 var _target_enemy: TestEnemy = null
 var _scarf_tether: MeshInstance3D = null
 var _enemy_target_reticle: MeshInstance3D = null
+# D-60：吞弹慢镜 360° 瞄准反吐状态
+var has_swallowed_projectile: bool = false
+var _swallow_aim_timer: float = 0.0
+var _swallow_require_tuck_release: bool = false
+var _swallow_aim_arrow: Node3D = null
 
 # 形态子部件（纯 MeshInstance3D 可变造型）
 var _normal_col: CollisionShape3D
@@ -176,9 +184,16 @@ func _ready() -> void:
 	_setup_magnet_ankle_arcs()
 	_setup_iron_bell_cap()
 	_setup_scarf_tether()
+	_setup_swallow_aim_arrow()
 	_apply_collider_mode(false)
 	_update_visuals(0.016)
 	stats_changed.emit()
+
+
+func _exit_tree() -> void:
+	if has_swallowed_projectile:
+		has_swallowed_projectile = false
+		Engine.time_scale = 1.0
 
 
 func _bind_nodes() -> void:
@@ -368,6 +383,57 @@ func _setup_scarf_tether() -> void:
 		add_child(_enemy_target_reticle)
 
 
+## D-60：动态创建吞弹 360° 瞄准发光金青箭头（零 .tscn 改动）
+func _setup_swallow_aim_arrow() -> void:
+	if _swallow_aim_arrow != null:
+		return
+	_swallow_aim_arrow = Node3D.new()
+	_swallow_aim_arrow.name = "SwallowAimArrow"
+	_swallow_aim_arrow.visible = false
+	add_child(_swallow_aim_arrow)
+
+	var mat := StandardMaterial3D.new()
+	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	mat.albedo_color = Color(1.0, 0.92, 0.34, 0.95)
+	mat.emission_enabled = true
+	mat.emission = Color(0.46, 0.96, 0.90)
+	mat.emission_energy_multiplier = 2.8
+
+	# 钟口内闪烁的吞入光弹核心
+	var core := MeshInstance3D.new()
+	core.name = "SwallowedOrbCore"
+	var core_mesh := SphereMesh.new()
+	core_mesh.radius = 0.22
+	core_mesh.height = 0.44
+	core.mesh = core_mesh
+	core.position = Vector3(0.56, 0.0, 0.46)
+	core.set_surface_override_material(0, mat)
+	_swallow_aim_arrow.add_child(core)
+
+	# 箭杆
+	var shaft := MeshInstance3D.new()
+	shaft.name = "ArrowShaft"
+	var shaft_mesh := BoxMesh.new()
+	shaft_mesh.size = Vector3(1.12, 0.14, 0.08)
+	shaft.mesh = shaft_mesh
+	shaft.position = Vector3(1.14, 0.0, 0.46)
+	shaft.set_surface_override_material(0, mat)
+	_swallow_aim_arrow.add_child(shaft)
+
+	# 箭头尖端
+	var tip := MeshInstance3D.new()
+	tip.name = "ArrowTip"
+	var tip_mesh := CylinderMesh.new()
+	tip_mesh.top_radius = 0.0
+	tip_mesh.bottom_radius = 0.30
+	tip_mesh.height = 0.50
+	tip.mesh = tip_mesh
+	tip.rotation = Vector3(0.0, 0.0, -PI * 0.5)
+	tip.position = Vector3(1.86, 0.0, 0.46)
+	tip.set_surface_override_material(0, mat)
+	_swallow_aim_arrow.add_child(tip)
+
+
 func _physics_process(delta: float) -> void:
 	_anim_time += delta
 
@@ -380,7 +446,6 @@ func _physics_process(delta: float) -> void:
 		return
 
 	_tick_timers(delta)
-	_handle_chime_input()
 
 	if not in_power_zone and not energy_exhausted and (normal_energy + overcharge_energy) <= 0.001:
 		normal_energy = 0.0
@@ -399,6 +464,9 @@ func _physics_process(delta: float) -> void:
 	var holding_dash: bool = Input.is_action_pressed(&"dash_jet")
 	var just_dash: bool = Input.is_action_just_pressed(&"dash_jet") or (holding_dash and not _dash_was_pressed)
 	_dash_was_pressed = holding_dash
+	var holding_chime: bool = Input.is_action_pressed(&"chime")
+	var just_chime: bool = Input.is_action_just_pressed(&"chime") or (holding_chime and not _chime_was_pressed)
+	_chime_was_pressed = holding_chime
 	var holding_jump: bool = Input.is_action_pressed(&"jump_glide")
 	# 严格单边沿检测：避免无头测试/高帧率下 is_action_just_pressed 跨帧重复触发（保留 <1 帧超短点按兜底）
 	var just_jump: bool = (not _jump_was_pressed) and (holding_jump or Input.is_action_just_pressed(&"jump_glide"))
@@ -415,6 +483,27 @@ func _physics_process(delta: float) -> void:
 		_jet_lock_until_release = false
 	if not holding_grapple:
 		_grapple_lock_until_release = false
+
+	# D-60：吞弹慢镜瞄准计时（使用还原后的真实 dt，避免低 time_scale 下卡死）
+	var suppress_chime: bool = false
+	var suppress_dash: bool = false
+	if has_swallowed_projectile:
+		var raw_dt: float = delta / maxf(0.05, Engine.time_scale)
+		_swallow_aim_timer -= raw_dt
+		if holding_tuck:
+			_swallow_require_tuck_release = true
+		var released_tuck_fire: bool = _swallow_require_tuck_release and not holding_tuck
+		if released_tuck_fire or just_chime or just_dash or _swallow_aim_timer <= 0.0:
+			if just_chime:
+				suppress_chime = true
+			if just_dash:
+				suppress_dash = true
+				if holding_dash:
+					_jet_lock_until_release = true
+			_fire_swallowed_projectile(aim_input)
+
+	if not suppress_chime:
+		_handle_chime_input(just_chime)
 
 	# 清理已失活或击败的系住敌人
 	if _grabbed_enemy != null and (not is_instance_valid(_grabbed_enemy) or _grabbed_enemy.is_defeated):
@@ -474,21 +563,21 @@ func _physics_process(delta: float) -> void:
 				state_feedback.emit("能量耗尽中，需完全静止回满才可缩钟弹反", Color(0.95, 0.42, 0.36))
 
 	# 2. 冲刺 / 喷气触发（D-33 / D-57：B+RB = 黑铁球全向持续喷气；LB+RB = 缩钟弹反冲刺/喷气）
-	var combo_jet: bool = (holding_iron_ball and just_dash) or (holding_dash and just_iron_ball)
+	var combo_jet: bool = (not suppress_dash) and ((holding_iron_ball and just_dash) or (holding_dash and just_iron_ball))
 	if jet_mode_unlocked:
 		if not holding_dash:
 			if _continuous_jet_active:
 				_stop_continuous_jet(false, holding_iron_ball, holding_tuck)
-		elif not _jet_lock_until_release and not _continuous_jet_active and _has_any_energy():
+		elif not suppress_dash and not _jet_lock_until_release and not _continuous_jet_active and _has_any_energy():
 			_start_continuous_jet(aim_input, holding_iron_ball)
-		elif just_dash and not _has_any_energy():
+		elif not suppress_dash and just_dash and not _has_any_energy():
 			state_feedback.emit("能量耗尽中，需完全静止回满才可喷气", Color(0.95, 0.42, 0.36))
 	else:
 		if combo_jet and _dash_cooldown <= 0.0 and _has_any_energy():
 			_start_iron_jet(move_x, holding_down)
-		elif just_dash and _dash_cooldown <= 0.0 and (_air_dash_available or is_on_floor()) and _has_any_energy() and not holding_iron_ball:
+		elif not suppress_dash and just_dash and _dash_cooldown <= 0.0 and (_air_dash_available or is_on_floor()) and _has_any_energy() and not holding_iron_ball:
 			_start_dash(move_x)
-		elif just_dash and not _has_any_energy():
+		elif not suppress_dash and just_dash and not _has_any_energy():
 			state_feedback.emit("能量耗尽中，需完全静止回满才可冲刺", Color(0.95, 0.42, 0.36))
 
 	# 3. 执行当前状态机与物理运动
@@ -677,10 +766,7 @@ func apply_regen_duration_multiplier(factor: float) -> void:
 	stats_changed.emit()
 
 
-func _handle_chime_input() -> void:
-	var holding_chime: bool = Input.is_action_pressed(&"chime")
-	var just_chime: bool = Input.is_action_just_pressed(&"chime") or (holding_chime and not _chime_was_pressed)
-	_chime_was_pressed = holding_chime
+func _handle_chime_input(just_chime: bool) -> void:
 	if just_chime:
 		# RT / U 敲钟彻底免费 0 耗蓝！
 		is_chiming = true
@@ -814,7 +900,7 @@ func _enter_iron_ball() -> void:
 	_jelly_pulse_timer = 0.0
 	_jump_buffer_timer = 0.0
 	_apply_collider_mode(true)
-	state_feedback.emit("黑铁球形态（B / F 变重 · 滚动中按 LB 可缩钟弹反！）", Color(0.84, 0.86, 0.92))
+	state_feedback.emit("黑铁球形态（B/F 纯变重不挡命 · 滚动中按 LB 可缩钟弹反！）", Color(0.84, 0.86, 0.92))
 
 
 func _exit_iron_ball() -> void:
@@ -1610,8 +1696,9 @@ func _check_enemy_overlap() -> void:
 			_trigger_parry_success(enemy)
 			continue
 
-		# Priority 2: 未卡准弹反窗的缩钟防御或低速黑铁球碰敌 → 硬扛大幅耗能（45%，空蓝则掉 1 HP，D-54 / D-57）
-		if (current_state == MoveState.BELL_TUCK or (current_state == MoveState.IRON_BALL and velocity.length() < 6.0)) and _parry_window_timer <= 0.0 and enemy.stun_timer <= 0.0 and _enemy_hit_cooldown <= 0.0:
+		# Priority 2: 仅轻态缩钟防御（BELL_TUCK，弹反窗过期后）硬扛大幅耗能（45%，空蓝则掉 1 HP，D-54 / D-57 / D-60）
+		# 纯黑铁球（B/F 低速无 LB 弹反窗）不再挡伤，直接落入下方普通受伤判定！
+		if current_state == MoveState.BELL_TUCK and _parry_window_timer <= 0.0 and enemy.stun_timer <= 0.0 and _enemy_hit_cooldown <= 0.0:
 			_enemy_hit_cooldown = 0.55
 			var push_dir: float = signf(diff.x) if absf(diff.x) > 0.05 else -facing
 			if absf(push_dir) < 0.1:
@@ -1624,10 +1711,7 @@ func _check_enemy_overlap() -> void:
 				velocity = Vector3(push_dir * 5.5, maxf(velocity.y, 3.0), 0.0)
 				state_feedback.emit("缩钟硬扛！大幅消耗能量（未卡准弹反窗）", Color(0.95, 0.72, 0.42))
 				if energy_exhausted:
-					if current_state == MoveState.IRON_BALL:
-						_exit_iron_ball()
-					else:
-						_exit_bell_tuck()
+					_exit_bell_tuck()
 			else:
 				take_damage(1, Vector3(push_dir, 0.5, 0.0))
 			continue
@@ -1690,7 +1774,7 @@ func _on_heavy_enemy_impact(enemy: TestEnemy) -> void:
 	state_feedback.emit("黑铁重击！震晕敌人 & +1 爆槽能量！", Color(1.0, 0.80, 0.24))
 
 
-func _trigger_parry_success(enemy: TestEnemy = null) -> void:
+func _trigger_parry_success(enemy: TestEnemy = null, emit_hitstop: bool = true) -> void:
 	_parry_window_timer = 0.0
 	_air_dash_available = true
 	gain_overcharge(1)
@@ -1700,18 +1784,98 @@ func _trigger_parry_success(enemy: TestEnemy = null) -> void:
 	_flash_parry_ring(true)
 	if audio_chime != null:
 		audio_chime.play_parry_ding()
-	hitstop_requested.emit(0.075)
+	if emit_hitstop:
+		hitstop_requested.emit(0.075)
 	camera_shake_requested.emit(0.28, 0.18)
-	state_feedback.emit("精准弹反！普通能量回满 & 震晕 2.0s & +1 爆槽能量！", Color(1.0, 0.88, 0.28))
+	if enemy != null or emit_hitstop:
+		state_feedback.emit("精准弹反！普通能量回满 & 震晕 2.0s & +1 爆槽能量！", Color(1.0, 0.88, 0.28))
+
+
+## D-60：将弹反到的光弹吞入瓷钟内，开启慢镜 360° 选向反吐窗口
+func _begin_projectile_swallow() -> void:
+	has_swallowed_projectile = true
+	_swallow_aim_timer = SWALLOW_AIM_DURATION
+	_swallow_require_tuck_release = Input.is_action_pressed(&"bell_tuck")
+	Engine.time_scale = SWALLOW_SLOW_TIME_SCALE
+	if _swallow_aim_arrow != null:
+		var aim_dir: Vector3 = _get_swallow_aim_dir()
+		_swallow_aim_arrow.rotation = Vector3(0.0, 0.0, atan2(aim_dir.y, aim_dir.x))
+		_swallow_aim_arrow.visible = true
+	state_feedback.emit("铛！吞弹入钟！拨方向瞄准，松 LB / 按 RT·RB 发射！", Color(0.54, 0.98, 0.92))
+
+
+func _clear_swallow_state() -> void:
+	if has_swallowed_projectile:
+		has_swallowed_projectile = false
+		_swallow_aim_timer = 0.0
+		_swallow_require_tuck_release = false
+		Engine.time_scale = 1.0
+	if _swallow_aim_arrow != null:
+		_swallow_aim_arrow.visible = false
+
+
+func _get_swallow_aim_dir() -> Vector3:
+	var aim_2d: Vector2 = get_dash_aim_vector()
+	if aim_2d.length_squared() > 0.0225:
+		return Vector3(aim_2d.x, aim_2d.y, 0.0).normalized()
+	return Vector3(facing if absf(facing) > 0.05 else 1.0, 0.0, 0.0)
+
+
+## D-60：朝指定 2D 方向反吐金青高亮光弹（伤敌 2 HP + 震退 + 可击碎脆墙）
+func _fire_swallowed_projectile(dir: Vector2) -> EnemyProjectile:
+	_clear_swallow_state()
+	var aim_2d: Vector2 = dir if dir.length_squared() > 0.0225 else Vector2(facing if absf(facing) > 0.05 else 1.0, 0.0)
+	var dir_3d := Vector3(aim_2d.x, aim_2d.y, 0.0).normalized()
+	if absf(dir_3d.x) > 0.1:
+		facing = 1.0 if dir_3d.x > 0.0 else -1.0
+
+	var proj: EnemyProjectile = null
+	var parent_node: Node = get_parent()
+	if parent_node != null:
+		proj = EnemyProjectile.new()
+		proj.name = "PlayerReflectedProjectile"
+		proj.owner_enemy = null
+
+		var shape_node := CollisionShape3D.new()
+		var sph := SphereShape3D.new()
+		sph.radius = 0.32
+		shape_node.shape = sph
+		proj.add_child(shape_node)
+
+		var orb := MeshInstance3D.new()
+		orb.name = "OrbMesh"
+		var mesh := SphereMesh.new()
+		mesh.radius = 0.32
+		mesh.height = 0.64
+		orb.mesh = mesh
+		var mat := StandardMaterial3D.new()
+		mat.albedo_color = Color(0.86, 0.98, 0.62)
+		mat.emission_enabled = true
+		mat.emission = Color(0.42, 0.96, 0.88)
+		mat.emission_energy_multiplier = 3.4
+		orb.set_surface_override_material(0, mat)
+		proj.add_child(orb)
+
+		parent_node.add_child(proj)
+		proj.global_position = Vector3(global_position.x, global_position.y, 0.0) + dir_3d * 0.85
+		proj.setup_player_reflected(dir_3d, SWALLOW_SPIT_SPEED)
+
+	_flash_parry_ring(true)
+	if audio_chime != null:
+		audio_chime.play_parry_ding()
+	camera_shake_requested.emit(0.22, 0.14)
+	state_feedback.emit("铛！吞弹反吐！", Color(1.0, 0.90, 0.30))
+	return proj
 
 
 ## 光弹撞击回调（返回 "parried" / "blocked" / "hit"）
 func receive_projectile(proj: EnemyProjectile) -> String:
 	if current_state == MoveState.RESPAWN:
 		return "blocked"
-	# Priority 1: 精准弹反窗（BELL_TUCK / IRON_BALL / LB+RB 冲刺全部生效！）
+	# Priority 1: 精准弹反窗（BELL_TUCK / IRON_BALL / LB+RB 冲刺全部生效！）→ D-60 吞弹入钟选向反吐
 	if _parry_window_timer > 0.0:
-		_trigger_parry_success(null)
+		_trigger_parry_success(null, false)
+		_begin_projectile_swallow()
 		return "parried"
 	# 红围巾系住小怪时可当肉盾挡光弹（不破 LB 精准弹反优先级，D-17）
 	if _grabbed_enemy != null and is_instance_valid(_grabbed_enemy) and not _grabbed_enemy.is_defeated:
@@ -1726,8 +1890,9 @@ func receive_projectile(proj: EnemyProjectile) -> String:
 			camera_shake_requested.emit(0.14, 0.10)
 			state_feedback.emit("围巾肉盾挡下光弹！", Color(0.95, 0.68, 0.34))
 		return "blocked"
-	# Priority 2: 未卡准弹反窗的缩钟防御或黑铁球硬扛 -> 消耗 45% 能量保命，空能量则扣 1 HP（D-54 / D-57）
-	if current_state == MoveState.IRON_BALL or current_state == MoveState.BELL_TUCK:
+	# Priority 2: 仅轻态缩钟防御（BELL_TUCK，弹反窗过期后）硬扛耗 45% 能量保命，空能量则扣 1 HP（D-54 / D-57 / D-60）
+	# Priority 3: 纯黑铁球（IRON_BALL 无 LB 弹反窗）不再挡弹，直接落入下方扣 1 HP 受伤返回 "hit"！
+	if current_state == MoveState.BELL_TUCK:
 		if _has_any_energy():
 			_spend_energy(max_normal_energy * iron_block_drain_ratio)
 			if audio_chime != null:
@@ -1735,10 +1900,7 @@ func receive_projectile(proj: EnemyProjectile) -> String:
 			camera_shake_requested.emit(0.16, 0.12)
 			state_feedback.emit("缩钟硬扛！大幅消耗能量（未卡准弹反窗）", Color(0.95, 0.72, 0.42))
 			if energy_exhausted:
-				if current_state == MoveState.IRON_BALL:
-					_exit_iron_ball()
-				else:
-					_exit_bell_tuck()
+				_exit_bell_tuck()
 			return "blocked"
 	elif current_state == MoveState.IRON_JET or current_state == MoveState.DASH:
 		if audio_chime != null:
@@ -1777,6 +1939,7 @@ func hit_spike() -> void:
 
 func _start_respawn(msg: String) -> void:
 	stop_chime(false)
+	_clear_swallow_state()
 	_exit_magnet()
 	_exit_swing()
 	_drop_grabbed_enemy_silently()
@@ -1917,6 +2080,7 @@ func reset_for_playground(start_pos: Vector3) -> void:
 	if _normal_rig != null:
 		_normal_rig.rotation.z = 0.0
 	stop_chime(false)
+	_clear_swallow_state()
 	_apply_collider_mode(false)
 	stats_changed.emit()
 
@@ -2022,7 +2186,7 @@ func get_state_label_text() -> String:
 			if _parry_window_timer > 0.0:
 				base_text = "黑铁球 · 弹反窗！（金钟护体）"
 			else:
-				base_text = "黑铁球（重态滚动 · 三态撞墙）"
+				base_text = "黑铁球（纯变重不挡命 · 三态撞墙）"
 		MoveState.DASH:
 			if _parry_window_timer > 0.0:
 				base_text = "缩钟弹反冲刺！（LB+RB）"
@@ -2055,6 +2219,8 @@ func get_state_label_text() -> String:
 				base_text = "常态 · 待机"
 	if _grabbed_enemy != null and is_instance_valid(_grabbed_enemy) and not _grabbed_enemy.is_defeated:
 		base_text += " · 围巾系住小怪（松手甩飞 / B·F 重砸）"
+	if has_swallowed_projectile:
+		base_text += " · 吞弹瞄准中（松 LB / 按 RT·RB 反吐）"
 	if energy_exhausted:
 		base_text += " (力竭·静止回满)"
 	if is_regenerating:
@@ -2261,6 +2427,14 @@ func _update_visuals(delta: float) -> void:
 				m2.albedo_color.a = (1.0 - p2) * 0.75
 
 	_update_scarf_tether()
+
+	if _swallow_aim_arrow != null:
+		_swallow_aim_arrow.visible = has_swallowed_projectile and current_state != MoveState.RESPAWN
+		if _swallow_aim_arrow.visible:
+			var aim_dir: Vector3 = _get_swallow_aim_dir()
+			_swallow_aim_arrow.rotation = Vector3(0.0, 0.0, atan2(aim_dir.y, aim_dir.x))
+			var arrow_pulse: float = 1.0 + 0.08 * sin(_anim_time * 24.0)
+			_swallow_aim_arrow.scale = Vector3(arrow_pulse, arrow_pulse, 1.0)
 
 
 func _flash_parry_ring(success: bool = false) -> void:

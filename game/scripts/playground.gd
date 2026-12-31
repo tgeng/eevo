@@ -110,7 +110,7 @@ func _ready() -> void:
 			star.collected.connect(_on_star_collected)
 
 	_refresh_hud()
-	_show_toast("欢迎！左右逛逛测试各项能力（RT/U 敲钟 / LB 缩钟弹反 / B/F 黑铁球）", Color(0.55, 0.88, 0.90))
+	_show_toast("欢迎！左右逛逛测试各项能力（RT/U 敲钟 / LB 弹反吞弹选向发射 / B/F 纯变重不挡命）", Color(0.55, 0.88, 0.90))
 
 
 func _process(delta: float) -> void:
@@ -254,7 +254,7 @@ func _setup_jet_mode_hud() -> void:
 		var state_idx: int = state_label.get_index() if state_label != null else top_left_vbox.get_child_count() - 1
 		top_left_vbox.move_child(_jet_mode_label, state_idx)
 	if hint_line1 != null:
-		hint_line1.text = "A/Space 跳/开伞/水母 ｜ B/F 黑铁球 ｜ X/J 红围巾 ｜ Y/K 磁吸 ｜ RT/U 敲钟(免费) ｜ LB/L 缩钟/弹反/哑钟 ｜ RB/Shift 冲刺/喷气 ｜ LB+RB 缩钟弹反冲刺 ｜ B+RB 铁球喷气"
+		hint_line1.text = "A/Space 跳/开伞/水母 ｜ B/F 黑铁球(纯变重不挡命) ｜ X/J 红围巾 ｜ Y/K 磁吸 ｜ RT/U 敲钟(免费) ｜ LB/L 缩钟/弹反吞弹选向发射/哑钟 ｜ RB/Shift 冲刺/喷气 ｜ LB+RB 缩钟弹反冲刺 ｜ B+RB 铁球喷气"
 	if hint_line2 != null:
 		hint_line2.text = "测试热键：V 切短冲/持续喷气 ｜ Tab 切换爆槽上限(1~5) ｜ R 重置位置、脆墙、小怪与移动台 ｜ Esc 连按两次退出"
 
@@ -315,13 +315,14 @@ func _on_camera_shake(strength: float, duration: float) -> void:
 
 
 func _on_hitstop(duration: float) -> void:
-	if _hitstop_active:
+	if _hitstop_active or player.has_swallowed_projectile:
 		return
 	_hitstop_active = true
 	Engine.time_scale = 0.08
 	await get_tree().create_timer(duration, true, false, true).timeout
-	Engine.time_scale = 1.0
 	_hitstop_active = false
+	if not player.has_swallowed_projectile:
+		Engine.time_scale = 1.0
 
 
 func _on_respawn_flash() -> void:
