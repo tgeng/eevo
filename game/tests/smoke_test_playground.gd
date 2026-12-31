@@ -898,7 +898,139 @@ func _run_checks() -> void:
 	player.energy_exhausted = false
 	player.stats_changed.emit()
 
-	# 18. 恢复 Engine.time_scale 防止 hitstop 异步定时器残留
+	# 18. 测试 D-41：朱砂红围巾抓钩（X / J）——黄铜把手荡秋千 + 敌人系住/肉盾/铁球重撞/甩飞
+	Engine.time_scale = 1.0
+	enemy.reset_enemy()
+
+	# 18a. 验证场景中存在 3 个位于 grapple_anchors 组的 GrappleAnchor 节点
+	var grapple_anchors := get_nodes_in_group(&"grapple_anchors")
+	var valid_anchor_count: int = 0
+	for node in grapple_anchors:
+		if node is GrappleAnchor:
+			valid_anchor_count += 1
+	_assert(valid_anchor_count == 3, "18a: Expected 3 GrappleAnchor nodes in group grapple_anchors (got %d)" % valid_anchor_count)
+	var anchor_ramp := root_scene.get_node_or_null("Interactables/GrappleAnchors/AnchorRamp") as GrappleAnchor
+	_assert(anchor_ramp != null, "18a: AnchorRamp should exist")
+
+	# 18b. 在 AnchorRamp 附近按住 grapple 进入 SWING，0 耗蓝且红围巾绳索可见
+	player.reset_for_playground(Vector3(10.0, 4.0, 0.0))
+	player.facing = 1.0
+	player.normal_energy = 100.0
+	player.overcharge_energy = 0.0
+	player.energy_exhausted = false
+	await physics_frame
+	Input.action_press(&"grapple")
+	await physics_frame
+	_assert(player.current_state == EevoPlayer.MoveState.SWING, "18b: Holding grapple near AnchorRamp should enter SWING")
+	_assert(is_equal_approx(player.normal_energy, 100.0), "18b: Swinging on brass anchor must cost 0 normal_energy")
+	_assert(player._scarf_tether != null and player._scarf_tether.visible, "18b: _scarf_tether must be visible while swinging")
+	_assert(anchor_ramp != null and anchor_ramp.is_targeted(), "18b: AnchorRamp reticle must highlight while targeted/swung")
+
+	# 18c. 向右推方向键加速摆荡，验证钟摆运动与绳长约束（仍为 0 耗蓝）
+	var swing_x0: float = player.global_position.x
+	Input.action_press(&"move_right")
+	for _f in range(12):
+		await physics_frame
+	_assert(player.current_state == EevoPlayer.MoveState.SWING, "18c: Should stay in SWING while holding grapple")
+	_assert(player.global_position.x > swing_x0 + 0.5, "18c: Pumping right should swing player rightward")
+	_assert(is_equal_approx(player.normal_energy, 100.0), "18c: Continued swinging must cost 0 normal_energy")
+	var dist_to_anchor: float = Vector2(player.global_position.x - anchor_ramp.global_position.x, player.global_position.y - anchor_ramp.global_position.y).length()
+	_assert(dist_to_anchor <= player._swing_rope_len + 0.25, "18c: Pendulum swing must stay constrained within rope length")
+
+	# 18d. 荡跃时按 A/Space 向上猛跃退出 SWING
+	Input.action_press(&"jump_glide")
+	await physics_frame
+	_assert(player.current_state != EevoPlayer.MoveState.SWING, "18d: Pressing jump while swinging must exit SWING")
+	_assert(player.velocity.y > 8.0, "18d: Swing jump must launch player upward (got %.2f)" % player.velocity.y)
+	Input.action_release(&"jump_glide")
+	Input.action_release(&"move_right")
+	Input.action_release(&"grapple")
+	await physics_frame
+
+	# 18b2. 验证力竭状态下抓黄铜把手仍可使用（0 耗蓝免费基础能力）
+	player.reset_for_playground(Vector3(10.0, 4.0, 0.0))
+	player.facing = 1.0
+	player.normal_energy = 0.0
+	player.overcharge_energy = 0.0
+	player.energy_exhausted = true
+	await physics_frame
+	Input.action_press(&"grapple")
+	await physics_frame
+	_assert(player.current_state == EevoPlayer.MoveState.SWING, "18b2: Exhausted player must still be able to swing on 0-cost brass anchor")
+	Input.action_release(&"grapple")
+	await physics_frame
+
+	# 18e. 靠近 TestEnemy 按住 grapple 系住小怪
+	Engine.time_scale = 1.0
+	enemy.reset_enemy()
+	player.reset_for_playground(Vector3(1.6, 0.9, 0.0))
+	player.facing = 1.0
+	player.normal_energy = 100.0
+	player.overcharge_energy = 0.0
+	player.energy_exhausted = false
+	await physics_frame
+	Input.action_press(&"grapple")
+	await physics_frame
+	await physics_frame
+	_assert(player._grabbed_enemy == enemy and enemy.is_grabbed, "18e: Holding grapple near TestEnemy must tether enemy")
+	_assert(player._scarf_tether != null and player._scarf_tether.visible, "18e: _scarf_tether must be visible while holding tethered enemy")
+
+	# 18f. 持怪时被光弹命中 -> 肉盾挡伤（返回 "blocked"，主角满血，小怪扣 1 HP）
+	player._parry_window_timer = 0.0
+	player.hp = EevoPlayer.MAX_HP
+	var enemy_hp_before_shield: int = enemy.hp
+	var shield_proj := EnemyProjectile.new()
+	shield_proj.velocity = Vector3(-6.4, 0.0, 0.0)
+	var shield_res: String = player.receive_projectile(shield_proj)
+	shield_proj.free()
+	_assert(shield_res == "blocked", "18f: Tethered enemy should block incoming projectile")
+	_assert(player.hp == EevoPlayer.MAX_HP, "18f: Player must take 0 damage when tethered enemy blocks shot")
+	_assert(enemy.hp == enemy_hp_before_shield - 1, "18f: Tethered enemy must absorb 1 HP damage from blocked shot")
+
+	# 18g. 持怪时触发 LB + A -> 黑铁球重砸 2 HP、+1 爆槽并解除系住
+	var enemy_hp_before_smash: int = enemy.hp
+	player.overcharge_energy = 0.0
+	Input.action_press(&"bell_tuck")
+	Input.action_press(&"jump_glide")
+	await physics_frame
+	_assert(enemy.hp == maxi(0, enemy_hp_before_smash - 2), "18g: LB+A iron-ball smash while grabbing must deal 2 HP heavy damage")
+	_assert(player.overcharge_energy >= 99.0, "18g: LB+A iron-ball smash must grant +1 overcharge slot")
+	_assert(player._grabbed_enemy == null, "18g: LB+A iron-ball smash must release tethered enemy")
+	Engine.time_scale = 1.0
+	Input.action_release(&"bell_tuck")
+	Input.action_release(&"jump_glide")
+	Input.action_release(&"grapple")
+	await physics_frame
+	await physics_frame
+
+	# 18h. 重置小怪并重新系住，推右方向键后松开 grapple -> 小怪被向右甩飞
+	enemy.reset_enemy()
+	player.reset_for_playground(Vector3(1.6, 0.9, 0.0))
+	player.facing = 1.0
+	player.normal_energy = 100.0
+	player.overcharge_energy = 0.0
+	await physics_frame
+	Input.action_press(&"grapple")
+	await physics_frame
+	await physics_frame
+	_assert(player._grabbed_enemy == enemy and enemy.is_grabbed, "18h: Setup re-grab enemy before throw")
+	Input.action_press(&"move_right")
+	Input.action_release(&"grapple")
+	await physics_frame
+	_assert(player._grabbed_enemy == null, "18h: Releasing grapple must clear _grabbed_enemy")
+	_assert(enemy.is_flung and enemy.velocity.x > 8.0, "18h: Releasing grapple while holding right must fling enemy rightward (got vx=%.2f)" % enemy.velocity.x)
+	Input.action_release(&"move_right")
+	await physics_frame
+
+	# 清理并恢复测试状态
+	enemy.reset_enemy()
+	player.reset_for_playground(Vector3(-18.5, 0.7, 0.0))
+	player.normal_energy = 100.0
+	player.overcharge_energy = 0.0
+	player.energy_exhausted = false
+	player.stats_changed.emit()
+
+	# 19. 恢复 Engine.time_scale 防止 hitstop 异步定时器残留
 	Engine.time_scale = 1.0
 	await create_timer(0.15, true, false, true).timeout
 	root_scene.queue_free()

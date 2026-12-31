@@ -4,6 +4,7 @@ extends CharacterBody3D
 ## 铜锤练习偶（中庭测试小怪）
 ## - 来回巡逻，周期性举锤闪金光预告并吐出慢速可弹反光弹
 ## - 可被：LB 弹反震晕 2.0s（+1 爆槽）、黑铁球/喷气撞击（+1 爆槽）、RB 冲刺近身撞、跳踩伤害
+## - 可被红围巾（X/J）系住当肉盾挡光弹、甩飞撞墙/掉刺（D-41）或接 LB+A 重撞
 ## - 打倒后在存档钟或按 R 可重新刷新（D-30）
 
 signal defeated(enemy: TestEnemy)
@@ -20,6 +21,10 @@ var hp: int = 3
 var stun_timer: float = 0.0
 var is_defeated: bool = false
 var is_telegraphing: bool = false
+var is_grabbed: bool = false
+var is_flung: bool = false
+var _fling_timer: float = 0.0
+var _grab_wobble_time: float = 0.0
 
 var _home_pos: Vector3 = Vector3.ZERO
 var _facing: float = -1.0
@@ -76,6 +81,57 @@ func _physics_process(delta: float) -> void:
 		_hit_cooldown = maxf(0.0, _hit_cooldown - delta)
 	if _hurt_flash_timer > 0.0:
 		_hurt_flash_timer = maxf(0.0, _hurt_flash_timer - delta)
+
+	# 被红围巾系住时：暂停巡逻、攻击与重力，由主角驱动悬停在身前
+	if is_grabbed:
+		_grab_wobble_time += delta * 14.0
+		velocity = Vector3.ZERO
+		is_telegraphing = false
+		if _stun_ring != null:
+			_stun_ring.visible = false
+		if _visual_root != null:
+			_visual_root.rotation.z = sin(_grab_wobble_time) * 0.14
+		_update_visual_tint()
+		return
+
+	# 被红围巾甩飞或重撞飞出：受重力抛物线飞行，撞墙扣血、掉刺秒杀！
+	if is_flung:
+		_fling_timer = maxf(0.0, _fling_timer - delta)
+		stun_timer = maxf(0.0, stun_timer - delta)
+		is_telegraphing = false
+		velocity.y = maxf(-28.0, velocity.y - 30.0 * delta)
+		var pre_vel: Vector3 = velocity
+		var pre_speed: float = pre_vel.length()
+		if _stun_ring != null:
+			_stun_ring.visible = stun_timer > 0.0
+			_stun_ring.rotation.y += delta * 6.5
+		if _visual_root != null:
+			var spin_dir: float = signf(velocity.x) if absf(velocity.x) > 0.1 else 1.0
+			_visual_root.rotation.z -= delta * 10.5 * spin_dir
+		_move_xy()
+		if _check_spike_hazard_kill():
+			return
+		var hit_wall_impact: bool = false
+		for i in range(get_slide_collision_count()):
+			var col: KinematicCollision3D = get_slide_collision(i)
+			var col_n := Vector3(col.get_normal().x, col.get_normal().y, 0.0)
+			if col_n.length_squared() > 0.0001:
+				col_n = col_n.normalized()
+				var normal_speed: float = -pre_vel.dot(col_n)
+				if normal_speed > 9.0 or (absf(col_n.x) > 0.6 and pre_speed > 9.0):
+					hit_wall_impact = true
+					break
+		if hit_wall_impact:
+			is_flung = false
+			_fling_timer = 0.0
+			take_damage(1, -pre_vel, false, true)
+			return
+		if _fling_timer <= 0.0 or (is_on_floor() and _fling_timer < 0.95):
+			is_flung = false
+			_fling_timer = 0.0
+			_knock_vel_x = velocity.x * 0.5
+		_update_visual_tint()
+		return
 
 	# 应用自定义重力（项目默认重力为 0）
 	if not is_on_floor():
@@ -198,6 +254,54 @@ func _fire_projectile() -> void:
 	proj.global_position = spawn_pos
 
 
+## 红围巾系住敌人（进入肉盾/待甩飞态）
+func begin_grab() -> void:
+	if is_defeated:
+		return
+	is_grabbed = true
+	is_flung = false
+	_fling_timer = 0.0
+	_grab_wobble_time = 0.0
+	is_telegraphing = false
+	_attack_timer = attack_interval
+	_knock_vel_x = 0.0
+	velocity = Vector3.ZERO
+
+
+## 松开红围巾：速度 > 3.0 视为甩飞（带眩晕与撞墙/尖刺判定）
+func release_grab(launch_vel: Vector3) -> void:
+	is_grabbed = false
+	var clean_vel := Vector3(launch_vel.x, launch_vel.y, 0.0)
+	if clean_vel.length() > 3.0:
+		is_flung = true
+		_fling_timer = 1.2
+		velocity = clean_vel
+		stun_timer = maxf(stun_timer, 1.2)
+		is_telegraphing = false
+		_attack_timer = attack_interval
+		_knock_vel_x = clean_vel.x * 0.4
+	else:
+		is_flung = false
+		_fling_timer = 0.0
+		velocity = clean_vel
+		_knock_vel_x = clean_vel.x
+
+
+func _check_spike_hazard_kill() -> bool:
+	var spikes := get_tree().get_nodes_in_group(&"spike_hazards")
+	for node in spikes:
+		var spike := node as Node3D
+		if spike == null or not is_instance_valid(spike):
+			continue
+		if absf(global_position.x - spike.global_position.x) <= 2.3 and global_position.y < spike.global_position.y + 0.95:
+			take_damage(max_hp, Vector3.UP, false, true)
+			return true
+	if global_position.y < -2.6 and global_position.x > -6.2 and global_position.x < -1.6:
+		take_damage(max_hp, Vector3.UP, false, true)
+		return true
+	return false
+
+
 ## 被弹反震晕 2.0s（D-30）
 func apply_stun(duration: float = 2.0, push_dir: Vector3 = Vector3.ZERO) -> void:
 	if is_defeated:
@@ -233,6 +337,9 @@ func take_damage(amount: int, hit_dir: Vector3, cause_stun: bool = false, ignore
 func _die() -> void:
 	is_defeated = true
 	is_telegraphing = false
+	is_grabbed = false
+	is_flung = false
+	_fling_timer = 0.0
 	if _collider != null:
 		_collider.set_deferred("disabled", true)
 	if _visual_root != null:
@@ -250,6 +357,10 @@ func reset_enemy() -> void:
 	hp = max_hp
 	stun_timer = 0.0
 	is_telegraphing = false
+	is_grabbed = false
+	is_flung = false
+	_fling_timer = 0.0
+	_grab_wobble_time = 0.0
 	_hit_cooldown = 0.0
 	_hurt_flash_timer = 0.0
 	_knock_vel_x = 0.0
