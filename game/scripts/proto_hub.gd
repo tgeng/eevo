@@ -6,8 +6,8 @@ extends Control
 const ENTRIES: Array[Dictionary] = [
 	{
 		"key": "F1",
-		"title": "F1 · 基础动作与三态撞墙游乐场（含红围巾抓钩 · D-41）",
-		"desc": "跳/开伞/水母 · LB 一键缩钟黑铁球/弹反/哑钟 · RB 全向喷气 · LB+RB 撞物不退 · B/F 磁吸倒走 · X/J 红围巾拉向把手(耗蓝)与抓怪肉盾/甩飞",
+		"title": "F1 · 基础动作与三态撞墙游乐场（D-57 七键零冲突）",
+		"desc": "A/Space 跳/开伞/水母 · B/F 黑铁球 · LB/L 缩钟/弹反/哑钟 · LB+RB 弹反冲刺 · B+RB 铁球喷气 · Y/K 磁吸倒走 · X/J 红围巾 · LT/U 敲钟",
 		"path": "res://scenes/playground.tscn",
 		"accent": Color(0.95, 0.78, 0.34),
 	},
@@ -21,14 +21,14 @@ const ENTRIES: Array[Dictionary] = [
 	{
 		"key": "F3",
 		"title": "F3 · 增压 / 真空大风扇 · 通风管堵口 · 破口漏气防爆门（B）",
-		"desc": "双态大风扇(1/E) · 真空开伞零升力下坠 · 失压通风管 LB 铁球堵口憋压弹射(2) · 船破漏气吸风与双面防爆门复压(3/E) · 太空硬边界",
+		"desc": "双态大风扇(1/E) · 真空开伞零升力下坠 · 失压通风管 B/F 铁球堵口憋压弹射(2) · 船破漏气吸风与双面防爆门复压(3/E) · 太空硬边界",
 		"path": "res://scenes/proto_vacuum_fan.tscn",
 		"accent": Color(0.96, 0.56, 0.24),
 	},
 	{
 		"key": "F4",
 		"title": "F4 · 「翡翠温室」2 分钟 G+E 垂直切片小关卡（C）",
-		"desc": "敲钟哑钟桥 · 带 D-40 左右挡边的战斗区 · 脆墙/橙墙弹球 · B/F 磁吸倒走过坑 · 拿温室钥匙开门通关计时与收集星结算",
+		"desc": "敲钟哑钟桥(LT/LB) · 带 D-40 左右挡边的战斗区 · 脆墙/橙墙弹球(B/F · B+RB) · Y/K 磁吸倒走过坑 · 拿温室钥匙开门通关计时与收集星结算",
 		"path": "res://scenes/proto_greenhouse_slice.tscn",
 		"accent": Color(0.44, 0.88, 0.62),
 	},

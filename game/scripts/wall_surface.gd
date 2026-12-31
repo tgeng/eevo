@@ -6,7 +6,7 @@ extends StaticBody3D
 ## BRITTLE = 乳白半透锯齿裂纹脆墙（高速铁球/喷气碎穿，回普通蓝）
 ## IRON = 深炭黑金属墙（撞上「咣！」停住迸火星，同时可磁吸）
 ## ORANGE_BOUNCE = 亮柿子橙弹性墙（仅铁球 100% 无损弹性反弹，普通形态不弹！）
-## MAGNETIC = 导磁合金墙/天花板（可按住 B/F 磁吸攀爬与倒走）
+## MAGNETIC = 导磁合金墙/天花板（可按住 Y/K 磁吸攀爬与倒走）
 
 signal shattered(wall: WallSurface)
 

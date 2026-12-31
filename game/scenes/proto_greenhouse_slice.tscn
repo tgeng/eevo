@@ -1971,7 +1971,7 @@ position = Vector3(-9.0, 5.2, 0.0)
 pixel_size = 0.012
 modulate = Color(0.56, 0.96, 0.84, 1)
 text = "钟声静默桥（0 耗蓝）
-Y 敲钟升起平台 → LB 掐停定住过桥"
+LT/U 敲钟升起平台 → LB 掐停定住过桥"
 font_size = 30
 outline_size = 8
 
@@ -1980,7 +1980,7 @@ position = Vector3(2.4, 7.6, 0.0)
 pixel_size = 0.012
 modulate = Color(1.0, 0.84, 0.44, 1)
 text = "花坛护栏战区（D-40 防跌落缓冲）
-LB / L 弹反震晕 +1 爆槽 ｜ 铁球重撞"
+LB/L 缩钟弹反震晕 +1 爆槽 ｜ B/F 黑铁球重撞"
 font_size = 30
 outline_size = 8
 
@@ -1989,7 +1989,7 @@ position = Vector3(12.2, 9.2, 0.0)
 pixel_size = 0.012
 modulate = Color(0.84, 0.98, 0.94, 1)
 text = "玻璃脆墙藏星室
-LB+RB 喷气撞碎玻璃拿金星 #1（上方花坛亦可绕行）"
+B+RB 喷气撞碎玻璃拿金星 #1（上方花坛亦可绕行）"
 font_size = 28
 outline_size = 8
 
@@ -1998,7 +1998,7 @@ position = Vector3(21.4, 5.8, 0.0)
 pixel_size = 0.012
 modulate = Color(1.0, 0.64, 0.28, 1)
 text = "橙色弹性井道（下有安全地板）
-变铁球 LB / L 或 LB+RB 连弹上树冠，顺手吃回蓝球！"
+变铁球 B/F 或 B+RB 连弹上树冠，顺手吃回蓝球！"
 font_size = 28
 outline_size = 8
 
@@ -2006,7 +2006,7 @@ outline_size = 8
 position = Vector3(33.8, 20.1, 0.0)
 pixel_size = 0.012
 modulate = Color(0.36, 0.96, 0.86, 1)
-text = "导磁树冠天轨｜按住 B/F 贴墙拐上天花板倒走
+text = "导磁树冠天轨｜按住 Y/K 贴墙拐上天花板倒走
 悬空静止 0 耗蓝 · 尽头取得「温室钥」"
 font_size = 28
 outline_size = 8
@@ -2172,7 +2172,7 @@ layout_mode = 2
 layout_mode = 2
 theme_override_colors/font_color = Color(0.86, 0.94, 0.90, 1)
 theme_override_font_sizes/font_size = 13
-text = "移动 A/D/←→ ｜ 跳/开伞/水母 A/Space ｜ 磁吸(按住) B/F ｜ 缩钟黑铁球/弹反/哑钟 LB/L ｜ 喷气 RB/Shift ｜ 铁球喷气 LB+RB ｜ 敲钟 Y/K ｜ R 重玩"
+text = "A/Space 跳/开伞/水母 ｜ B/F 黑铁球 ｜ X/J 红围巾 ｜ Y/K 磁吸 ｜ LT/U 敲钟(免费) ｜ LB/L 缩钟/弹反/哑钟 ｜ RB/Shift 冲刺/喷气 ｜ LB+RB 缩钟弹反冲刺 ｜ B+RB 铁球喷气 ｜ R 重玩"
 
 [node name="VictoryOverlay" type="Control" parent="HUD"]
 visible = false

@@ -2,13 +2,14 @@ class_name EevoPlayer
 extends CharacterBody3D
 
 ## eevo 核心角色控制器（锁 XY 平面 z=0 · 自定义重力 · 极简纯几何可变形态）
-## 已完整对齐 D-06 / D-17 / D-18 / D-20 / D-30 / D-31 / D-35 / D-36 / D-38 / D-39 / D-41 / D-51 / D-52：
+## 已完整对齐 D-06 / D-17 / D-18 / D-20 / D-30 / D-31 / D-35 / D-36 / D-38 / D-39 / D-41 / D-51 / D-54 / D-55 / D-56 / D-57：
 ## - A / Space：纯净跳跃（变高跳 + 0.12s 土狼/缓冲）、下落按住开伞漂浮、空中再按水母上冲（0.12~0.35s 节奏窗口 +20% 升力 & 耗能减半！）、抓钩弹射
-## - B / F：脚踝磁力环吸附导磁/铁墙表面（贴墙攀爬、内角过渡到天花板倒走；静止 0 耗蓝、移动耗蓝、吸住禁跳！）
-## - LB / L：一键缩钟黑铁球（D-52 合并！按下瞬间掐停 Y 钟声 + 头 0.25s 精准弹反金环，并直接变重成无四肢黑铁球；禁走跳、平地微晃、斜坡滚动、三态撞墙、堵通风口！）
-## - RB / Shift：前期短距水平冲刺；后期（默认开启，V 键可切对比）全向冲刺 + 按住持续喷气；LB + RB = 黑铁球全向持续喷气重撞（D-39）！
-## - X / J：朱砂红围巾抓钩（D-41 / D-51）——抓黄铜把手耗蓝直拉飞近（A/Space 弹射），或系住小怪当肉盾挡光弹 / 松手甩飞 / 接 LB 重撞！
-## - Y / K：免费敲钟（0 耗蓝），发出扩散金色声波环与程序化合成小铜钟音！
+## - B / F：独立重态黑铁球（禁走跳、平地微晃、斜坡滚动、三态撞墙、堵通风口；持怪时按 B/F 重砸 2 HP + 1 爆槽！）
+## - X / J：朱砂红围巾抓钩（D-41 / D-51）——抓黄铜把手耗蓝直拉飞近（A/Space 弹射），或系住小怪当肉盾挡光弹 / 松手甩飞 / 接 B/F 重砸！
+## - Y / K：脚踝磁力环吸附导磁/铁墙表面（贴墙攀爬、内角过渡到天花板倒走；静止 0 耗蓝、移动耗蓝、吸住禁跳！）
+## - LT / U：免费敲钟（0 耗蓝），发出扩散金色声波环与程序化合成小铜钟音！
+## - LB / L：纯缩钟 / 弹反 / 哑钟（不压重变铁球！按瞬间免费掐停 LT 钟声；有能量时开 0.25s 金钟弹反窗，可在黑铁球滚动时按 LB 弹反！）
+## - RB / Shift：前期短距水平冲刺；后期（默认开启，V 键可切对比）全向冲刺 + 按住持续喷气；LB+RB = 缩钟弹反冲刺；B+RB = 黑铁球全向持续喷气重撞（D-39）！
 
 signal stats_changed
 signal state_feedback(message: String, accent_color: Color)
@@ -101,6 +102,7 @@ var _continuous_jet_active: bool = false
 var _continuous_jet_is_iron: bool = false
 var _jet_lock_until_release: bool = false
 var _dash_was_pressed: bool = false
+var _iron_ball_was_pressed: bool = false
 var _tuck_was_pressed: bool = false
 var _jump_was_pressed: bool = false
 var _chime_was_pressed: bool = false
@@ -388,6 +390,9 @@ func _physics_process(delta: float) -> void:
 	var move_x: float = Input.get_axis(&"move_left", &"move_right")
 	var aim_input: Vector2 = get_dash_aim_vector()
 	var holding_down: bool = Input.is_action_pressed(&"move_down")
+	var holding_iron_ball: bool = Input.is_action_pressed(&"iron_ball")
+	var just_iron_ball: bool = Input.is_action_just_pressed(&"iron_ball") or (holding_iron_ball and not _iron_ball_was_pressed)
+	_iron_ball_was_pressed = holding_iron_ball
 	var holding_tuck: bool = Input.is_action_pressed(&"bell_tuck")
 	var just_tuck: bool = Input.is_action_just_pressed(&"bell_tuck") or (holding_tuck and not _tuck_was_pressed)
 	_tuck_was_pressed = holding_tuck
@@ -431,9 +436,9 @@ func _physics_process(delta: float) -> void:
 		elif best_target is TestEnemy and current_state != MoveState.IRON_BALL and current_state != MoveState.IRON_JET:
 			_begin_enemy_grab(best_target as TestEnemy)
 
-	# 记录土狼时间 & 跳跃缓冲（D-52：按住 LB 变铁球、磁吸或荡秋千时禁跳；力竭时放行普通跳跃以防卡坑）
+	# 记录土狼时间 & 跳跃缓冲（D-57：按住 B/F 铁球、LB/L 缩钟、磁吸或荡秋千时禁跳；力竭时放行普通跳跃以防卡坑）
 	var can_use_energy: bool = _has_any_energy()
-	var allow_tuck_block_jump: bool = (holding_tuck and can_use_energy) or (current_state == MoveState.MAGNET and holding_magnet and can_use_energy) or current_state == MoveState.SWING
+	var allow_tuck_block_jump: bool = ((holding_iron_ball or holding_tuck) and can_use_energy) or (current_state == MoveState.MAGNET and holding_magnet and can_use_energy) or current_state == MoveState.SWING
 	if is_on_floor():
 		_coyote_timer = coyote_time
 		_air_dash_available = true
@@ -442,16 +447,21 @@ func _physics_process(delta: float) -> void:
 	elif allow_tuck_block_jump:
 		_jump_buffer_timer = 0.0
 
-	var want_iron_ball: bool = can_use_energy and holding_tuck
+	var want_iron_ball: bool = can_use_energy and holding_iron_ball
+	var want_bell_tuck: bool = can_use_energy and holding_tuck and not holding_iron_ball
 
 	# 持怪期间：若未进入铁球/喷气重撞，松开 X/J 则按方向甩飞
 	if _grabbed_enemy != null and not holding_grapple and not want_iron_ball:
 		_release_grabbed_enemy(aim_input)
 
+	# 持怪期间按下 B/F：直接触发铁球重砸（2 HP + 1 爆槽，解除系住）
+	if _grabbed_enemy != null and just_iron_ball and can_use_energy:
+		_smash_grabbed_enemy_if_any()
+
 	if just_magnet and not can_use_energy:
 		state_feedback.emit("能量耗尽中，需完全静止回满才可磁吸", Color(0.95, 0.42, 0.36))
 
-	# 1. 按下 LB（D-52 合并缩钟弹反 + 黑铁球 + 哑钟）：永远允许掐停 Y 钟声；磁吸中不触发弹反，仅在有可用能量且未力竭时开 0.25s 弹反窗
+	# 1. 按下 LB / L（D-57 纯缩钟弹反 + 哑钟）：永远免费掐停 LT 钟声；即使已按住 B 变黑铁球滚动时也可开 0.25s 金钟弹反窗！
 	if just_tuck:
 		var was_chiming: bool = is_chiming
 		stop_chime(true)
@@ -461,34 +471,34 @@ func _physics_process(delta: float) -> void:
 				_flash_parry_ring()
 				_check_melee_parry_enemy()
 			elif not was_chiming:
-				state_feedback.emit("能量耗尽中，需完全静止回满才可缩钟/铁球弹反", Color(0.95, 0.42, 0.36))
+				state_feedback.emit("能量耗尽中，需完全静止回满才可缩钟弹反", Color(0.95, 0.42, 0.36))
 
-	# 2. 冲刺 / 喷气触发（D-33：后期全向持续喷气 vs 前期短距冲刺；D-52：LB+RB 触发黑铁球喷气）
-	var combo_jet: bool = (holding_tuck and just_dash) or (holding_dash and just_tuck)
+	# 2. 冲刺 / 喷气触发（D-33 / D-57：B+RB = 黑铁球全向持续喷气；LB+RB = 缩钟弹反冲刺/喷气）
+	var combo_jet: bool = (holding_iron_ball and just_dash) or (holding_dash and just_iron_ball)
 	if jet_mode_unlocked:
 		if not holding_dash:
 			if _continuous_jet_active:
-				_stop_continuous_jet(false, holding_tuck)
+				_stop_continuous_jet(false, holding_iron_ball, holding_tuck)
 		elif not _jet_lock_until_release and not _continuous_jet_active and _has_any_energy():
-			_start_continuous_jet(aim_input, holding_tuck)
+			_start_continuous_jet(aim_input, holding_iron_ball)
 		elif just_dash and not _has_any_energy():
 			state_feedback.emit("能量耗尽中，需完全静止回满才可喷气", Color(0.95, 0.42, 0.36))
 	else:
 		if combo_jet and _dash_cooldown <= 0.0 and _has_any_energy():
 			_start_iron_jet(move_x, holding_down)
-		elif just_dash and _dash_cooldown <= 0.0 and (_air_dash_available or is_on_floor()) and _has_any_energy() and not holding_tuck:
+		elif just_dash and _dash_cooldown <= 0.0 and (_air_dash_available or is_on_floor()) and _has_any_energy() and not holding_iron_ball:
 			_start_dash(move_x)
 		elif just_dash and not _has_any_energy():
 			state_feedback.emit("能量耗尽中，需完全静止回满才可冲刺", Color(0.95, 0.42, 0.36))
 
 	# 3. 执行当前状态机与物理运动
 	if _continuous_jet_active and jet_mode_unlocked:
-		var is_iron_jet: bool = holding_tuck
+		var is_iron_jet: bool = holding_iron_ball
 		_continuous_jet_is_iron = is_iron_jet
 		var drain_rate: float = iron_jet_continuous_drain if is_iron_jet else jet_continuous_drain
 		var spent_ok: bool = _spend_energy(drain_rate * delta)
 		if not spent_ok or not _has_any_energy():
-			_stop_continuous_jet(true, holding_tuck)
+			_stop_continuous_jet(true, holding_iron_ball, holding_tuck)
 		else:
 			if _bounce_dir_lock_timer <= 0.0 and aim_input.length_squared() > 0.0225:
 				_jet_dir = Vector3(aim_input.x, aim_input.y, 0.0).normalized()
@@ -508,6 +518,9 @@ func _physics_process(delta: float) -> void:
 			if want_iron_ball:
 				_apply_collider_mode(true)
 				current_state = MoveState.IRON_BALL
+			elif want_bell_tuck:
+				_apply_collider_mode(false)
+				current_state = MoveState.BELL_TUCK
 			else:
 				_apply_collider_mode(false)
 				current_state = MoveState.NORMAL
@@ -517,8 +530,17 @@ func _physics_process(delta: float) -> void:
 		floor_snap_length = 0.0
 		if _dash_timer <= 0.0:
 			velocity.x *= 0.55
+			if want_iron_ball:
+				_apply_collider_mode(true)
+				current_state = MoveState.IRON_BALL
+			elif want_bell_tuck:
+				_apply_collider_mode(false)
+				current_state = MoveState.BELL_TUCK
+			else:
+				_apply_collider_mode(false)
+				current_state = MoveState.NORMAL
 	elif want_iron_ball:
-		# D-52：按住 LB / L 直接进入无四肢黑铁球重态（松 RB 不回退、松 LB 退出）
+		# D-57：按住 B / F 独立进入重态黑铁球（滚动中仍可按 LB 缩进金钟弹反；松 RB 不回退、松 B 退出）
 		if current_state != MoveState.IRON_BALL:
 			_enter_iron_ball()
 		if not _spend_energy(iron_drain * delta) or energy_exhausted:
@@ -527,6 +549,16 @@ func _physics_process(delta: float) -> void:
 				state_feedback.emit("能量耗尽，铁球弹回常态", Color(0.65, 0.85, 0.90))
 		else:
 			_process_iron_ball(delta, move_x)
+	elif want_bell_tuck:
+		# D-57：单独按住 LB / L 进入轻态缩钟防御（不压重变球！前 0.25s 弹反，之后硬扛耗 45% 能量）
+		if current_state != MoveState.BELL_TUCK:
+			_enter_bell_tuck()
+		if not _spend_energy(tuck_drain * delta) or energy_exhausted:
+			_exit_bell_tuck()
+			if not energy_exhausted:
+				state_feedback.emit("能量耗尽，缩钟自动松开", Color(0.65, 0.85, 0.90))
+		else:
+			_process_bell_tuck(delta)
 	elif current_state == MoveState.SWING:
 		_process_swing(delta, holding_grapple, just_jump)
 	elif _should_process_magnet(holding_magnet):
@@ -534,12 +566,14 @@ func _physics_process(delta: float) -> void:
 	else:
 		if current_state == MoveState.IRON_BALL:
 			_exit_iron_ball()
+		elif current_state == MoveState.BELL_TUCK:
+			_exit_bell_tuck()
 		_process_normal_air_ground(delta, move_x, just_jump and not allow_tuck_block_jump, holding_jump and not allow_tuck_block_jump, released_jump)
 
 	# 4. 移动与碰撞（高速铁球/喷气启用多子步防穿墙 + 撞前速度判定三态墙！）
 	_perform_move_and_collide(delta, move_x)
 
-	# 4.2. 若红围巾正系住小怪，平滑牵引到身前（肉盾挡光弹 / 随时甩飞或接 LB 重撞）
+	# 4.2. 若红围巾正系住小怪，平滑牵引到身前（肉盾挡光弹 / 随时甩飞或接 B/F 重砸）
 	_update_grabbed_enemy(delta)
 
 	# 4.5. 静止慢回能（D-35：在状态机与碰撞落地/速度更新后判定，避免 1 帧闪烁；含 0g 空中悬停静止）
@@ -648,7 +682,7 @@ func _handle_chime_input() -> void:
 	var just_chime: bool = Input.is_action_just_pressed(&"chime") or (holding_chime and not _chime_was_pressed)
 	_chime_was_pressed = holding_chime
 	if just_chime:
-		# Y 敲钟彻底免费 0 耗蓝！
+		# LT / U 敲钟彻底免费 0 耗蓝！
 		is_chiming = true
 		_chime_timer = 2.6
 		_chime_ring_progress = 0.0
@@ -750,6 +784,26 @@ func _process_bell_tuck(delta: float) -> void:
 		velocity.y = 0.0
 
 
+func _enter_bell_tuck() -> void:
+	_exit_magnet()
+	_exit_swing()
+	if current_state == MoveState.IRON_BALL:
+		_exit_iron_ball()
+	current_state = MoveState.BELL_TUCK
+	_was_gliding = false
+	_jelly_pulse_timer = 0.0
+	_jump_buffer_timer = 0.0
+	_apply_collider_mode(false)
+	_wobble_time = 0.0
+
+
+func _exit_bell_tuck() -> void:
+	if current_state == MoveState.BELL_TUCK:
+		current_state = MoveState.NORMAL
+	_apply_collider_mode(false)
+	_wobble_time = 0.0
+
+
 func _enter_iron_ball() -> void:
 	# 保留进入前的全部水平动能，并清空跳跃缓冲与水母/滑翔/磁吸/摆荡残留！
 	_exit_magnet()
@@ -760,7 +814,7 @@ func _enter_iron_ball() -> void:
 	_jelly_pulse_timer = 0.0
 	_jump_buffer_timer = 0.0
 	_apply_collider_mode(true)
-	state_feedback.emit("黑铁球形态（LB / L 变重 · 头 0.25s 弹反！）", Color(0.84, 0.86, 0.92))
+	state_feedback.emit("黑铁球形态（B / F 变重 · 滚动中按 LB 可缩钟弹反！）", Color(0.84, 0.86, 0.92))
 
 
 func _exit_iron_ball() -> void:
@@ -878,7 +932,7 @@ func _process_magnet(delta: float, move_x: float, aim_input: Vector2, just_jump:
 		_jump_buffer_timer = 0.0
 		if _magnet_jump_warn_cd <= 0.0:
 			_magnet_jump_warn_cd = 1.0
-			state_feedback.emit("磁吸时不能跳！松开 B/F 下落再跳", Color(0.98, 0.78, 0.32))
+			state_feedback.emit("磁吸时不能跳！松开 Y/K 下落再跳", Color(0.98, 0.78, 0.32))
 
 	var input_vec := Vector3(move_x, aim_input.y, 0.0)
 	var ray_origin := Vector3(global_position.x, global_position.y, 0.0)
@@ -1168,7 +1222,7 @@ func _begin_enemy_grab(enemy: TestEnemy) -> void:
 	_exit_swing()
 	_grabbed_enemy = enemy
 	enemy.begin_grab()
-	state_feedback.emit("围巾系住小怪！（挡光弹 / 松手甩飞 / LB 重撞）", Color(0.95, 0.62, 0.34))
+	state_feedback.emit("围巾系住小怪！（挡光弹 / 松手甩飞 / B·F 重砸）", Color(0.95, 0.62, 0.34))
 
 
 func _update_grabbed_enemy(delta: float) -> void:
@@ -1279,21 +1333,28 @@ func _start_continuous_jet(aim_input: Vector2, is_iron: bool) -> void:
 	current_state = MoveState.IRON_JET if is_iron else MoveState.DASH
 	if is_iron:
 		camera_shake_requested.emit(0.18, 0.14)
-		state_feedback.emit("铁球全向持续喷气！(LB+RB)", Color(1.0, 0.72, 0.24))
+		state_feedback.emit("铁球全向持续喷气！(B+RB)", Color(1.0, 0.72, 0.24))
+	elif _parry_window_timer > 0.0:
+		state_feedback.emit("缩钟弹反冲刺！(LB+RB)", Color(1.0, 0.88, 0.28))
 	else:
 		state_feedback.emit("全向持续喷气！（按住 RB 任意方向）", Color(0.50, 0.88, 0.92))
 
 
-func _stop_continuous_jet(exhausted: bool, holding_tuck: bool) -> void:
+func _stop_continuous_jet(exhausted: bool, holding_iron_ball: bool, holding_tuck: bool) -> void:
 	_continuous_jet_active = false
 	_continuous_jet_is_iron = false
 	_bounce_dir_lock_timer = 0.0
-	var stay_iron_ball: bool = not exhausted and _has_any_energy() and holding_tuck
+	var stay_iron_ball: bool = not exhausted and _has_any_energy() and holding_iron_ball
+	var stay_bell_tuck: bool = not exhausted and _has_any_energy() and (not stay_iron_ball) and holding_tuck
 	velocity *= 0.65 if stay_iron_ball else 0.55
 	if stay_iron_ball:
 		_apply_collider_mode(true)
 		if current_state == MoveState.DASH or current_state == MoveState.IRON_JET:
 			current_state = MoveState.IRON_BALL
+	elif stay_bell_tuck:
+		_apply_collider_mode(false)
+		if current_state == MoveState.DASH or current_state == MoveState.IRON_JET:
+			current_state = MoveState.BELL_TUCK
 	else:
 		_apply_collider_mode(false)
 		if current_state == MoveState.DASH or current_state == MoveState.IRON_JET:
@@ -1341,7 +1402,7 @@ func _start_iron_jet(move_x: float, holding_down: bool) -> void:
 	current_state = MoveState.IRON_JET
 	_afterimage_timer = 0.0
 	camera_shake_requested.emit(0.18, 0.14)
-	state_feedback.emit("铁球喷气冲撞！(LB+RB)", Color(1.0, 0.72, 0.24))
+	state_feedback.emit("铁球喷气冲撞！(B+RB)", Color(1.0, 0.72, 0.24))
 
 
 ## 执行带多子步防穿墙的移动，并在碰撞前后用「碰撞前一帧速度」判定三态撞墙！
@@ -1438,11 +1499,11 @@ func _resolve_single_collision(collider_obj: Object, raw_normal: Vector3, contac
 			velocity = pre_vel.bounce(n) * 0.25
 			if audio_chime != null:
 				audio_chime.play_wobble_creak()
-			state_feedback.emit("速度太慢没撞碎（斜坡滚球或 LB+RB 喷气！）", Color(0.92, 0.90, 0.82))
+			state_feedback.emit("速度太慢没撞碎（斜坡滚球或 B+RB 喷气！）", Color(0.92, 0.90, 0.82))
 			return true
 		return false
 
-	# 2. 深炭金属墙：「咣！」停住迸火星（D-39：持续 LB+RB 铁球喷气顶墙保持 IRON_JET，不踢出喷气也不锁死！）
+	# 2. 深炭金属墙：「咣！」停住迸火星（D-39：持续 B+RB 铁球喷气顶墙保持 IRON_JET，不踢出喷气也不锁死！）
 	if wall.surface_kind == WallSurface.SurfaceKind.IRON:
 		if impact_normal_speed >= 3.2:
 			if _continuous_jet_active and _continuous_jet_is_iron and _has_any_energy():
@@ -1495,7 +1556,7 @@ func _resolve_single_collision(collider_obj: Object, raw_normal: Vector3, contac
 			_bounce_unsnap_timer = 0.16
 			_air_dash_available = true
 			if _continuous_jet_active and _continuous_jet_is_iron and _has_any_energy():
-				# D-39：持续 LB+RB 铁球喷气撞橙墙后不断流、不锁键，改向并短暂锁住反射方向继续飞！
+				# D-39：持续 B+RB 铁球喷气撞橙墙后不断流、不锁键，改向并短暂锁住反射方向继续飞！
 				_jet_dir = reflected.normalized()
 				_bounce_dir_lock_timer = 0.16
 				_apply_collider_mode(true)
@@ -1520,11 +1581,15 @@ func _resolve_single_collision(collider_obj: Object, raw_normal: Vector3, contac
 	return false
 
 
-## 喷气撞上铁墙或弹性墙中断后，若玩家仍按住 LB，直接无缝回落到黑铁球态（不闪烁、不重发提示）
+## 喷气撞上铁墙或弹性墙中断后，若玩家仍按住 B 保持黑铁球，若仅按住 LB 保持缩钟（不闪烁、不重发提示）
 func _restore_state_after_jet_wall_stop() -> void:
-	if _has_any_energy() and Input.is_action_pressed(&"bell_tuck"):
-		_apply_collider_mode(true)
-		current_state = MoveState.IRON_BALL
+	if _has_any_energy():
+		if Input.is_action_pressed(&"iron_ball"):
+			_apply_collider_mode(true)
+			current_state = MoveState.IRON_BALL
+		elif Input.is_action_pressed(&"bell_tuck"):
+			_apply_collider_mode(false)
+			current_state = MoveState.BELL_TUCK
 
 
 func _check_enemy_overlap() -> void:
@@ -1540,13 +1605,40 @@ func _check_enemy_overlap() -> void:
 		if absf(diff.x) > 1.05 or absf(diff.y) > 1.15:
 			continue
 
+		# Priority 1: 精准弹反窗（BELL_TUCK / IRON_BALL / LB+RB 冲刺全部生效！）
+		if _parry_window_timer > 0.0 and enemy.stun_timer <= 0.0:
+			_trigger_parry_success(enemy)
+			continue
+
+		# Priority 2: 未卡准弹反窗的缩钟防御或低速黑铁球碰敌 → 硬扛大幅耗能（45%，空蓝则掉 1 HP，D-54 / D-57）
+		if (current_state == MoveState.BELL_TUCK or (current_state == MoveState.IRON_BALL and velocity.length() < 6.0)) and _parry_window_timer <= 0.0 and enemy.stun_timer <= 0.0 and _enemy_hit_cooldown <= 0.0:
+			_enemy_hit_cooldown = 0.55
+			var push_dir: float = signf(diff.x) if absf(diff.x) > 0.05 else -facing
+			if absf(push_dir) < 0.1:
+				push_dir = -1.0
+			if _has_any_energy():
+				_spend_energy(max_normal_energy * iron_block_drain_ratio)
+				if audio_chime != null:
+					audio_chime.play_iron_clang()
+				camera_shake_requested.emit(0.16, 0.12)
+				velocity = Vector3(push_dir * 5.5, maxf(velocity.y, 3.0), 0.0)
+				state_feedback.emit("缩钟硬扛！大幅消耗能量（未卡准弹反窗）", Color(0.95, 0.72, 0.42))
+				if energy_exhausted:
+					if current_state == MoveState.IRON_BALL:
+						_exit_iron_ball()
+					else:
+						_exit_bell_tuck()
+			else:
+				take_damage(1, Vector3(push_dir, 0.5, 0.0))
+			continue
+
 		# 1. 跳踩头顶（友好平台手感）
 		if current_state != MoveState.IRON_BALL and current_state != MoveState.IRON_JET and velocity.y < -0.5 and diff.y > 0.35:
 			if enemy.take_damage(1, Vector3(signf(-diff.x), -1.0, 0.0), false, false):
 				velocity.y = 12.2
 				_air_dash_available = true
 				hitstop_requested.emit(0.035)
-				state_feedback.emit("跳踩命中！（试试 LB / L 铁球弹反或重撞）", Color(0.95, 0.85, 0.42))
+				state_feedback.emit("跳踩命中！（试试 LB 弹反或 B/F 铁球重撞）", Color(0.95, 0.85, 0.42))
 				if audio_chime != null:
 					audio_chime.play_bounce_boing()
 			continue
@@ -1565,31 +1657,7 @@ func _check_enemy_overlap() -> void:
 				state_feedback.emit("冲刺撞击！", Color(0.55, 0.90, 0.96))
 			continue
 
-		# 4. 弹反窗内贴身碰撞
-		if _parry_window_timer > 0.0 and enemy.stun_timer <= 0.0:
-			_trigger_parry_success(enemy)
-			continue
-
-		# 4.5. 未卡准弹反窗的低速/静止黑铁球碰敌 → 缩钟硬扛大幅耗能（空蓝则掉血，D-54）
-		if current_state == MoveState.IRON_BALL and velocity.length() < 6.0 and _parry_window_timer <= 0.0 and enemy.stun_timer <= 0.0 and _enemy_hit_cooldown <= 0.0:
-			_enemy_hit_cooldown = 0.55
-			var push_dir: float = signf(diff.x) if absf(diff.x) > 0.05 else -facing
-			if absf(push_dir) < 0.1:
-				push_dir = -1.0
-			if _has_any_energy():
-				_spend_energy(max_normal_energy * iron_block_drain_ratio)
-				if audio_chime != null:
-					audio_chime.play_iron_clang()
-				camera_shake_requested.emit(0.16, 0.12)
-				velocity = Vector3(push_dir * 5.5, maxf(velocity.y, 3.0), 0.0)
-				state_feedback.emit("缩钟硬扛！大幅消耗能量（未卡准弹反窗）", Color(0.95, 0.72, 0.42))
-				if energy_exhausted:
-					_exit_iron_ball()
-			else:
-				take_damage(1, Vector3(push_dir, 0.5, 0.0))
-			continue
-
-		# 5. 普通碰触（未晕的敌人）→ 玩家受伤
+		# 4. 普通碰触（未晕的敌人）→ 玩家受伤
 		if enemy.stun_timer <= 0.0 and _invuln_timer <= 0.0 and _enemy_hit_cooldown <= 0.0:
 			_enemy_hit_cooldown = 0.6
 			take_damage(1, Vector3(signf(diff.x) if absf(diff.x) > 0.05 else -1.0, 0.5, 0.0))
@@ -1641,6 +1709,7 @@ func _trigger_parry_success(enemy: TestEnemy = null) -> void:
 func receive_projectile(proj: EnemyProjectile) -> String:
 	if current_state == MoveState.RESPAWN:
 		return "blocked"
+	# Priority 1: 精准弹反窗（BELL_TUCK / IRON_BALL / LB+RB 冲刺全部生效！）
 	if _parry_window_timer > 0.0:
 		_trigger_parry_success(null)
 		return "parried"
@@ -1657,15 +1726,19 @@ func receive_projectile(proj: EnemyProjectile) -> String:
 			camera_shake_requested.emit(0.14, 0.10)
 			state_feedback.emit("围巾肉盾挡下光弹！", Color(0.95, 0.68, 0.34))
 		return "blocked"
-	if current_state == MoveState.IRON_BALL:
-		if not energy_exhausted and (normal_energy > 0.001 or overcharge_energy > 0.001):
+	# Priority 2: 未卡准弹反窗的缩钟防御或黑铁球硬扛 -> 消耗 45% 能量保命，空能量则扣 1 HP（D-54 / D-57）
+	if current_state == MoveState.IRON_BALL or current_state == MoveState.BELL_TUCK:
+		if _has_any_energy():
 			_spend_energy(max_normal_energy * iron_block_drain_ratio)
 			if audio_chime != null:
 				audio_chime.play_iron_clang()
 			camera_shake_requested.emit(0.16, 0.12)
 			state_feedback.emit("缩钟硬扛！大幅消耗能量（未卡准弹反窗）", Color(0.95, 0.72, 0.42))
 			if energy_exhausted:
-				_exit_iron_ball()
+				if current_state == MoveState.IRON_BALL:
+					_exit_iron_ball()
+				else:
+					_exit_bell_tuck()
 			return "blocked"
 	elif current_state == MoveState.IRON_JET or current_state == MoveState.DASH:
 		if audio_chime != null:
@@ -1787,7 +1860,7 @@ func cycle_overcharge_max() -> void:
 func toggle_jet_mode() -> void:
 	jet_mode_unlocked = not jet_mode_unlocked
 	if not jet_mode_unlocked and _continuous_jet_active:
-		_stop_continuous_jet(false, Input.is_action_pressed(&"bell_tuck"))
+		_stop_continuous_jet(false, Input.is_action_pressed(&"iron_ball"), Input.is_action_pressed(&"bell_tuck"))
 	_jet_lock_until_release = false
 	if jet_mode_unlocked:
 		state_feedback.emit("模式切换：后期全向持续喷气（按住 RB 任意方向一直冲！）", Color(0.46, 0.94, 0.96))
@@ -1812,6 +1885,7 @@ func reset_for_playground(start_pos: Vector3) -> void:
 	_jelly_rhythm_timer = 9.0
 	_was_gliding = false
 	_dash_was_pressed = false
+	_iron_ball_was_pressed = false
 	_tuck_was_pressed = false
 	_jump_was_pressed = false
 	_chime_was_pressed = false
@@ -1941,24 +2015,26 @@ func get_state_label_text() -> String:
 			base_text = "水母上冲！"
 		MoveState.BELL_TUCK:
 			if _parry_window_timer > 0.0:
-				base_text = "黑铁球 · 弹反窗！（金环防身）"
+				base_text = "缩钟弹反窗！（金环防身）"
 			else:
-				base_text = "黑铁球（重态滚动 · 弹反 · 三态撞墙）"
+				base_text = "缩钟防御（轻态 · 硬扛耗蓝 45%）"
 		MoveState.IRON_BALL:
 			if _parry_window_timer > 0.0:
-				base_text = "黑铁球 · 弹反窗！（金环防身）"
+				base_text = "黑铁球 · 弹反窗！（金钟护体）"
 			else:
-				base_text = "黑铁球（重态滚动 · 弹反 · 三态撞墙）"
+				base_text = "黑铁球（重态滚动 · 三态撞墙）"
 		MoveState.DASH:
-			if jet_mode_unlocked and _continuous_jet_active:
+			if _parry_window_timer > 0.0:
+				base_text = "缩钟弹反冲刺！（LB+RB）"
+			elif jet_mode_unlocked and _continuous_jet_active:
 				base_text = "全向持续喷气！（按住 RB 任意方向）"
 			else:
 				base_text = "短距冲刺！"
 		MoveState.IRON_JET:
 			if jet_mode_unlocked and _continuous_jet_active:
-				base_text = "铁球全向持续喷气！（LB+RB）"
+				base_text = "铁球全向持续喷气！（B+RB）"
 			else:
-				base_text = "铁球喷气冲撞！（LB+RB）"
+				base_text = "铁球喷气冲撞！（B+RB）"
 		MoveState.MAGNET:
 			if _magnet_is_moving:
 				base_text = "磁力吸附 · 移动（耗蓝 · 禁跳）"
@@ -1978,7 +2054,7 @@ func get_state_label_text() -> String:
 			else:
 				base_text = "常态 · 待机"
 	if _grabbed_enemy != null and is_instance_valid(_grabbed_enemy) and not _grabbed_enemy.is_defeated:
-		base_text += " · 围巾系住小怪（松手甩飞 / LB 重撞）"
+		base_text += " · 围巾系住小怪（松手甩飞 / B·F 重砸）"
 	if energy_exhausted:
 		base_text += " (力竭·静止回满)"
 	if is_regenerating:
@@ -1987,11 +2063,14 @@ func get_state_label_text() -> String:
 
 
 func _update_visuals(delta: float) -> void:
-	var is_ball: bool = current_state == MoveState.IRON_BALL or current_state == MoveState.IRON_JET
+	# D-55 / D-57：IRON_BALL、IRON_JET 与 BELL_TUCK 共用直立钟盖+黑球骨架；弹反窗内球藏钟里，窗后弹出！
+	var show_iron_rig: bool = current_state == MoveState.IRON_BALL or current_state == MoveState.IRON_JET or current_state == MoveState.BELL_TUCK
+	var in_parry_tuck: bool = show_iron_rig and _parry_window_timer > 0.0
+	var dash_parry_glow: bool = (current_state == MoveState.DASH) and _parry_window_timer > 0.0
 	if _normal_rig != null:
-		_normal_rig.visible = not is_ball
+		_normal_rig.visible = not show_iron_rig
 	if _iron_ball_root != null:
-		_iron_ball_root.visible = is_ball
+		_iron_ball_root.visible = show_iron_rig
 
 	# 受伤无敌轻微闪烁
 	if _visual_root != null:
@@ -2005,11 +2084,10 @@ func _update_visuals(delta: float) -> void:
 	if _magnet_ankle_arc_r != null:
 		_magnet_ankle_arc_r.visible = current_state == MoveState.MAGNET
 
-	# 身体金缮细腰环直接显示能量高低（常态与黑铁球顶钟共用同一材质；弹反窗内亮金！）
-	var in_parry_tuck: bool = is_ball and current_state == MoveState.IRON_BALL and _parry_window_timer > 0.0
+	# 身体金缮细腰环直接显示能量高低（常态与顶钟共用同一材质；弹反窗/缩钟弹反冲刺内亮金！）
 	if _waist_ring_mat != null:
 		var ratio: float = clampf(normal_energy / maxf(1.0, max_normal_energy), 0.0, 1.0)
-		if in_parry_tuck:
+		if in_parry_tuck or dash_parry_glow:
 			_waist_ring_mat.emission = Color(1.0, 0.90, 0.28)
 			_waist_ring_mat.emission_energy_multiplier = 3.2
 		elif energy_exhausted:
@@ -2034,7 +2112,7 @@ func _update_visuals(delta: float) -> void:
 			_waist_ring_mat.emission = Color(0.32, 0.82, 0.86)
 			_waist_ring_mat.emission_energy_multiplier = 0.2 + ratio * 1.3
 
-	if is_ball:
+	if show_iron_rig:
 		if _normal_rig != null:
 			_normal_rig.rotation.z = lerp_angle(_normal_rig.rotation.z, 0.0, minf(1.0, delta * 14.0))
 		if _iron_wobble_pivot != null:
@@ -2073,7 +2151,7 @@ func _update_visuals(delta: float) -> void:
 			elif current_state == MoveState.JELLY:
 				target_scale = Vector3(1.36, 0.84, 1.36)
 				target_y = 0.30
-			elif current_state == MoveState.BELL_TUCK:
+			elif current_state == MoveState.BELL_TUCK or dash_parry_glow:
 				target_scale = Vector3(1.18, 0.78, 1.18)
 				target_y = 0.06
 			_bell_head.scale = _bell_head.scale.lerp(target_scale, minf(1.0, delta * 15.0))

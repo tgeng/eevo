@@ -13,7 +13,7 @@ var _player: AudioStreamPlayer
 var _playback: AudioStreamGeneratorPlayback
 var _phase: float = 0.0
 
-# 当前正在响的主铜钟音（受 Y 开启与 LB 哑钟掐停控制）
+# 当前正在响的主铜钟音（受 LT/U 开启与 LB/L 哑钟掐停控制）
 var _chime_active: bool = false
 var _chime_time: float = 0.0
 var _chime_duration: float = 2.6

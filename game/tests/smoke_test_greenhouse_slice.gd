@@ -88,13 +88,13 @@ func _run_checks() -> void:
 		_assert(player.global_position.y >= 4.2, "Iron ball must stay on combat terrace above Y=4.2")
 		player._exit_iron_ball()
 
-	# 3. 验证 ChimePlatform 响应 Y 敲钟 (0 耗蓝) 与 LB 哑钟掐停
+	# 3. 验证 ChimePlatform 响应 LT/U 敲钟 (0 耗蓝) 与 LB 哑钟掐停
 	var energy_before_chime: float = player.normal_energy
 	player.is_chiming = true
 	player._chime_timer = 2.6
 	player.chime_started.emit()
 	_assert(is_equal_approx(player.normal_energy, energy_before_chime), "Chime should cost 0 energy")
-	_assert(chime_plat.is_moving, "ChimePlatform should start moving on Y chime")
+	_assert(chime_plat.is_moving, "ChimePlatform should start moving on LT/U chime")
 	var plat_pos0: Vector3 = chime_plat.position
 	await physics_frame
 	await physics_frame
@@ -102,11 +102,11 @@ func _run_checks() -> void:
 	player.stop_chime(true)
 	_assert(not chime_plat.is_moving, "ChimePlatform should freeze immediately on LB mute chime")
 
-	# 4. 验证 LB+RB 喷气碎穿 BrittleWall + OrangeBounceWall 弹性反弹 + B/F 磁吸墙拐向
+	# 4. 验证 B+RB 喷气碎穿 BrittleWall + OrangeBounceWall 弹性反弹 + Y/K 磁吸墙拐向
 	player.reset_for_playground(Vector3(10.8, 5.1, 0.0))
 	player.normal_energy = 100.0
 	Input.action_press(&"move_right")
-	Input.action_press(&"bell_tuck")
+	Input.action_press(&"iron_ball")
 	Input.action_press(&"dash_jet")
 	var shattered_brittle: bool = false
 	for _f in range(25):
@@ -115,10 +115,10 @@ func _run_checks() -> void:
 			shattered_brittle = true
 			break
 	Input.action_release(&"dash_jet")
-	Input.action_release(&"bell_tuck")
+	Input.action_release(&"iron_ball")
 	Input.action_release(&"move_right")
 	await physics_frame
-	_assert(shattered_brittle, "LB+RB jet must shatter BrittleWall in Zone 3")
+	_assert(shattered_brittle, "B+RB jet must shatter BrittleWall in Zone 3")
 
 	player.current_state = EevoPlayer.MoveState.IRON_BALL
 	var bounce_res: bool = player._resolve_single_collision(orange, Vector3(0.98, 0.15, 0.0), orange.global_position, Vector3(-12.0, -3.0, 0.0), 0.0)
@@ -128,7 +128,7 @@ func _run_checks() -> void:
 	player.normal_energy = 100.0
 	Input.action_press(&"magnet")
 	await physics_frame
-	_assert(player.current_state == EevoPlayer.MoveState.MAGNET, "Holding B/F near MagnetWall must enter MAGNET state")
+	_assert(player.current_state == EevoPlayer.MoveState.MAGNET, "Holding Y/K near MagnetWall must enter MAGNET state")
 	Input.action_release(&"magnet")
 	await physics_frame
 

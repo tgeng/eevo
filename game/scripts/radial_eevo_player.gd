@@ -68,6 +68,7 @@ var _dash_cooldown: float = 0.0
 var _air_dash_available: bool = true
 var _dash_dir: Vector3 = Vector3.RIGHT
 var _dash_was_pressed: bool = false
+var _iron_ball_was_pressed: bool = false
 var _tuck_was_pressed: bool = false
 var _chime_was_pressed: bool = false
 var _jelly_pulse_timer: float = 0.0
@@ -458,6 +459,10 @@ func _physics_process(delta: float) -> void:
 	if aim_world.length_squared() > 1.0:
 		aim_world = aim_world.normalized()
 
+	var holding_iron_ball: bool = Input.is_action_pressed(&"iron_ball")
+	var just_iron_ball: bool = Input.is_action_just_pressed(&"iron_ball") or (holding_iron_ball and not _iron_ball_was_pressed)
+	_iron_ball_was_pressed = holding_iron_ball
+
 	var holding_tuck: bool = Input.is_action_pressed(&"bell_tuck")
 	var just_tuck: bool = Input.is_action_just_pressed(&"bell_tuck") or (holding_tuck and not _tuck_was_pressed)
 	_tuck_was_pressed = holding_tuck
@@ -475,7 +480,7 @@ func _physics_process(delta: float) -> void:
 
 	var can_use_energy: bool = has_energy_available()
 
-	# 1. LB / L 一键缩钟黑铁球（D-52：合并弹反、哑钟与变重铁球）
+	# 1. LB / L 纯缩钟 / 弹反 / 哑钟（D-57：不压重变球，在黑铁球滚动时按 LB 亦可开 0.25s 金钟弹反窗！）
 	if just_tuck:
 		var was_chiming: bool = is_chiming
 		stop_chime(true)
@@ -485,10 +490,10 @@ func _physics_process(delta: float) -> void:
 				_parry_ring.visible = true
 				_parry_ring.scale = Vector3.ONE * 1.15
 		elif not was_chiming:
-			state_feedback.emit("力竭中：需完全静止回满 100% 才可缩钟/变铁球", Color(0.95, 0.42, 0.36))
+			state_feedback.emit("力竭中：需完全静止回满 100% 才可缩钟/弹反", Color(0.95, 0.42, 0.36))
 
-	# 2. 土狼时间 & 跳跃缓冲（D-52：按住 LB 禁跳；力竭放行普通跳跃防卡坑）
-	var block_jump: bool = holding_tuck and can_use_energy
+	# 2. 土狼时间 & 跳跃缓冲（D-57：按住 B/F 或 LB/L 禁跳；力竭放行普通跳跃防卡坑）
+	var block_jump: bool = (holding_iron_ball or holding_tuck) and can_use_energy
 	if not is_in_zero_g and is_on_floor():
 		_coyote_timer = coyote_time
 		_air_dash_available = true
@@ -499,15 +504,16 @@ func _physics_process(delta: float) -> void:
 	elif block_jump:
 		_jump_buffer_timer = 0.0
 
-	# 3. RB / Shift 屏幕对齐冲刺（0g 下为 360° 喷气助推！）
+	# 3. RB / Shift 屏幕对齐冲刺（0g 下为 360° 喷气助推！LB+RB 可带弹反窗冲刺！）
 	if just_dash and _dash_cooldown <= 0.0:
 		if not can_use_energy:
 			state_feedback.emit("力竭中：需完全静止回满 100% 才可冲刺/喷气", Color(0.95, 0.42, 0.36))
 		elif (_air_dash_available or is_on_floor() or is_in_zero_g):
 			_start_dash(aim_world, local_right)
 
-	# 4. 物理状态机分支（D-52：有重力时按住 LB / L 直接进入黑铁球重态）
-	var want_iron_ball: bool = (not is_in_zero_g) and can_use_energy and holding_tuck
+	# 4. 物理状态机分支（D-57：B/F 独立重态黑铁球，LB/L 独立轻态缩钟防御）
+	var want_iron_ball: bool = (not is_in_zero_g) and can_use_energy and holding_iron_ball
+	var want_bell_tuck: bool = (not is_in_zero_g) and can_use_energy and holding_tuck and not holding_iron_ball
 	if _dash_timer > 0.0:
 		current_state = MoveState.DASH
 		_dash_timer -= delta
@@ -525,9 +531,24 @@ func _physics_process(delta: float) -> void:
 			_exit_iron_ball()
 		else:
 			_process_iron_ball(delta, move_x, local_up, local_right)
+	elif want_bell_tuck:
+		if current_state == MoveState.IRON_BALL:
+			_exit_iron_ball()
+		if current_state != MoveState.BELL_TUCK:
+			current_state = MoveState.BELL_TUCK
+			_jelly_pulse_timer = 0.0
+			_jump_buffer_timer = 0.0
+			_apply_collider_mode(false)
+			_wobble_time = 0.0
+		if not _spend_energy(tuck_drain * delta) or energy_exhausted:
+			_exit_bell_tuck()
+		else:
+			_process_bell_tuck(delta, local_up, local_right)
 	else:
 		if current_state == MoveState.IRON_BALL:
 			_exit_iron_ball()
+		elif current_state == MoveState.BELL_TUCK:
+			_exit_bell_tuck()
 		_process_gravity_normal(delta, move_x, local_up, local_right, just_jump and not block_jump, holding_jump and not block_jump, released_jump)
 
 	# 5. 执行移动与硬边界约束（D-26）
@@ -708,12 +729,19 @@ func _process_bell_tuck(delta: float, local_up: Vector3, local_right: Vector3) -
 	velocity = local_right * v_right + local_up * v_up
 
 
+func _exit_bell_tuck() -> void:
+	if current_state == MoveState.BELL_TUCK:
+		current_state = MoveState.NORMAL
+	_apply_collider_mode(false)
+	_wobble_time = 0.0
+
+
 func _enter_iron_ball() -> void:
 	current_state = MoveState.IRON_BALL
 	_jelly_pulse_timer = 0.0
 	_jump_buffer_timer = 0.0
 	_apply_collider_mode(true)
-	state_feedback.emit("黑铁球重态！（LB / L 变重 · 头 0.25s 弹反）", Color(0.84, 0.88, 0.94))
+	state_feedback.emit("黑铁球重态！（B / F 变重 · 滚动中按 LB 弹反）", Color(0.84, 0.88, 0.94))
 
 
 func _exit_iron_ball() -> void:
@@ -864,6 +892,11 @@ func reset_player(start_pos: Vector3) -> void:
 	energy_exhausted = false
 	is_regenerating = false
 	_energy_regen_delay = 0.0
+	_parry_window_timer = 0.0
+	_dash_was_pressed = false
+	_iron_ball_was_pressed = false
+	_tuck_was_pressed = false
+	_chime_was_pressed = false
 	current_state = MoveState.NORMAL
 	_apply_collider_mode(false)
 	stop_chime(false)
@@ -878,11 +911,14 @@ func get_state_label_text() -> String:
 		MoveState.JELLY:
 			label_text = "水母上冲"
 		MoveState.BELL_TUCK:
-			label_text = "黑铁球 · 弹反窗" if _parry_window_timer > 0.0 else "黑铁球重态"
+			label_text = "缩钟 · 弹反窗" if _parry_window_timer > 0.0 else "缩钟防御（轻态）"
 		MoveState.IRON_BALL:
 			label_text = "黑铁球 · 弹反窗" if _parry_window_timer > 0.0 else "黑铁球重态"
 		MoveState.DASH:
-			label_text = "0g 喷气推进" if is_in_zero_g else "屏幕对齐冲刺"
+			if _parry_window_timer > 0.0:
+				label_text = "缩钟弹反冲刺"
+			else:
+				label_text = "0g 喷气推进" if is_in_zero_g else "屏幕对齐冲刺"
 		MoveState.ZERO_G_DRIFT:
 			label_text = "0g 自由漂浮" if velocity.length() > 0.2 else "0g 悬停静止"
 		_:
@@ -902,15 +938,21 @@ func get_state_label_text() -> String:
 
 
 func _update_visuals(delta: float) -> void:
-	var is_ball: bool = current_state == MoveState.IRON_BALL
+	# D-55 / D-57：IRON_BALL 与 BELL_TUCK 共用直立钟盖+黑球骨架；弹反窗内球藏钟里，窗后弹出！
+	var show_iron_rig: bool = current_state == MoveState.IRON_BALL or current_state == MoveState.BELL_TUCK
+	var in_parry_tuck: bool = show_iron_rig and _parry_window_timer > 0.0
+	var dash_parry_glow: bool = (current_state == MoveState.DASH) and _parry_window_timer > 0.0
 	if _normal_rig != null:
-		_normal_rig.visible = not is_ball
+		_normal_rig.visible = not show_iron_rig
 	if _iron_ball_root != null:
-		_iron_ball_root.visible = is_ball
+		_iron_ball_root.visible = show_iron_rig
 
-	# 钟罩金缮腰环直接表达能量状态（身体即 UI！）
+	# 钟罩金缮腰环直接显示能量状态（身体即 UI！弹反窗或缩钟弹反冲刺时亮金）
 	if _waist_ring_mat != null:
-		if energy_exhausted:
+		if in_parry_tuck or dash_parry_glow:
+			_waist_ring_mat.emission = Color(1.0, 0.90, 0.28)
+			_waist_ring_mat.emission_energy_multiplier = 3.2
+		elif energy_exhausted:
 			_waist_ring_mat.emission = Color(0.95, 0.30, 0.24)
 			_waist_ring_mat.emission_energy_multiplier = 0.8 + 0.5 * absf(sin(_anim_time * 9.0))
 		elif is_regenerating:
@@ -951,13 +993,12 @@ func _update_visuals(delta: float) -> void:
 			_scarf_wing_l.scale = Vector3.ONE
 			_scarf_wing_r.scale = Vector3.ONE
 
-	# 缩钟压低视觉高度
+	# 缩钟弹反冲刺时轻微压低钟罩
 	if _normal_rig != null:
-		var target_scale_y: float = 0.72 if current_state == MoveState.BELL_TUCK else 1.0
+		var target_scale_y: float = 0.78 if dash_parry_glow else 1.0
 		_normal_rig.scale.y = move_toward(_normal_rig.scale.y, target_scale_y, delta * 9.0)
 
 	# 黑铁球滑稽微晃 + D-55 弹反窗内缩藏进铃铛、窗后掉出滚动
-	var in_parry_tuck: bool = is_ball and _parry_window_timer > 0.0
 	if _iron_wobble_pivot != null:
 		var target_ball_scale: Vector3 = Vector3(0.14, 0.14, 0.14) if in_parry_tuck else Vector3.ONE
 		var target_ball_y: float = 0.22 if in_parry_tuck else 0.0
@@ -966,7 +1007,7 @@ func _update_visuals(delta: float) -> void:
 		_iron_wobble_pivot.visible = (not in_parry_tuck) or _iron_wobble_pivot.scale.x > 0.26
 		if _wobble_time > 0.0:
 			_iron_wobble_pivot.rotation.z = sin(_wobble_time) * 0.16
-		elif is_ball:
+		elif current_state == MoveState.IRON_BALL:
 			var roll_spd: float = velocity.dot(_visual_root.global_transform.basis.x) if _visual_root != null else velocity.x
 			_iron_wobble_pivot.rotation.z -= roll_spd * 1.55 * delta
 	if _iron_bell_cap != null:
@@ -976,9 +1017,6 @@ func _update_visuals(delta: float) -> void:
 		_iron_bell_cap.scale = _iron_bell_cap.scale.lerp(target_cap_scale, minf(1.0, delta * 24.0))
 		var cap_tilt: float = 0.0 if in_parry_tuck else (sin(_wobble_time) * 0.12 if _wobble_time > 0.0 else 0.0)
 		_iron_bell_cap.rotation.z = lerp_angle(_iron_bell_cap.rotation.z, cap_tilt, minf(1.0, delta * 16.0))
-	if in_parry_tuck and _waist_ring_mat != null:
-		_waist_ring_mat.emission = Color(1.0, 0.90, 0.28)
-		_waist_ring_mat.emission_energy_multiplier = 3.2
 
 	# 双腿迈步摆动
 	if _left_leg != null and _right_leg != null:

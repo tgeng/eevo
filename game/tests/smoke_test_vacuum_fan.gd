@@ -17,7 +17,7 @@ func _init() -> void:
 
 
 func _release_all_inputs() -> void:
-	for action in [&"move_left", &"move_right", &"move_up", &"move_down", &"jump_glide", &"bell_tuck", &"dash_jet", &"magnet", &"chime"]:
+	for action in [&"move_left", &"move_right", &"move_up", &"move_down", &"jump_glide", &"iron_ball", &"bell_tuck", &"dash_jet", &"magnet", &"chime"]:
 		if Input.is_action_pressed(action):
 			Input.action_release(action)
 
@@ -103,7 +103,7 @@ func _run_checks() -> void:
 	await physics_frame
 	_assert(bay1_zone.is_air_present(), "KEY_1 again should restore Bay 1 pressurized air")
 
-	# 3. Bay 2 失压通风口：单键黑铁球 (LB / L) 堵口憋压 > 0.5，松开 LB 后强力发射冲天 (velocity.y > 16.0)
+	# 3. Bay 2 失压通风口：独立黑铁球 (B / F) 堵口憋压 > 0.5，松开 B / F 后强力发射冲天 (velocity.y > 16.0)
 	_assert(air_vent.is_depressurized, "AirVent should start depressurized")
 	player.global_position = Vector3(3.0, 1.0, 0.0)
 	player.velocity = Vector3.ZERO
@@ -111,13 +111,21 @@ func _run_checks() -> void:
 	player.energy_exhausted = false
 	for _i in range(4):
 		await physics_frame
+	# 先验证单独按 LB (BELL_TUCK) 不会堵口
 	Input.action_press(&"bell_tuck")
+	for _i in range(6):
+		await physics_frame
+	_assert(player.current_state == EevoPlayer.MoveState.BELL_TUCK and not air_vent.is_plugged, "Light LB BELL_TUCK must NOT plug AirVent")
+	Input.action_release(&"bell_tuck")
+	await physics_frame
+	# 再验证按住 B/F (IRON_BALL) 正常堵口憋压与松手冲天
+	Input.action_press(&"iron_ball")
 	for _i in range(45):
 		await physics_frame
-	_assert(player.current_state == EevoPlayer.MoveState.IRON_BALL, "Single LB should enter IRON_BALL over AirVent")
+	_assert(player.current_state == EevoPlayer.MoveState.IRON_BALL, "Single B/F should enter IRON_BALL over AirVent")
 	_assert(air_vent.is_plugged, "IRON_BALL over AirVent should plug the pipe")
 	_assert(air_vent.pressure > 0.5, "Plugged AirVent pressure should charge > 0.5 (got %.2f)" % air_vent.pressure)
-	Input.action_release(&"bell_tuck")
+	Input.action_release(&"iron_ball")
 	await physics_frame
 	_assert(player.velocity.y > 16.0, "Exiting IRON_BALL on charged AirVent must launch sky-high > 16.0 (got %.2f)" % player.velocity.y)
 	for _i in range(15):

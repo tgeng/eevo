@@ -2,7 +2,7 @@ extends Node3D
 
 ## Track B 原型总控脚本：
 ## 1. Bay 1：增压有空气 ↔ 真空双态大风扇（开伞乘风 vs 真空零升力下坠）
-## 2. Bay 2：失压通风口（LB / L 黑铁球堵口憋压 0%->100%，松手发射冲天）
+## 2. Bay 2：失压通风口（B / F 黑铁球堵口憋压 0%->100%，松手发射冲天）
 ## 3. Bay 3：船体破口漏气、红围巾风向指示箭头、双面防爆气密门（D-05 永不反锁）与 D-26 太空硬边界
 
 @onready var player: EevoPlayer = $EevoPlayer
@@ -250,7 +250,7 @@ func toggle_bay2_vent() -> void:
 		return
 	air_vent.set_depressurized(not air_vent.is_depressurized)
 	if air_vent.is_depressurized:
-		_show_toast("Bay 2 通风口失压喷气！用 LB / L 黑铁球堵口憋压，松手冲天", Color(0.55, 0.92, 0.96))
+		_show_toast("Bay 2 通风口失压喷气！用 B / F 黑铁球堵口憋压，松手冲天", Color(0.55, 0.92, 0.96))
 	else:
 		_show_toast("Bay 2 通风口已密封止流", Color(0.76, 0.84, 0.92))
 	_refresh_beacons()
@@ -564,10 +564,10 @@ func _refresh_hud() -> void:
 		var pct: int = int(roundf(air_vent.pressure * 100.0))
 		vent_bar.value = float(pct)
 		if air_vent.is_plugged:
-			vent_label.text = "通风口：铁球堵口憋压 %d%%（松开 LB 冲天！）" % pct
+			vent_label.text = "通风口：铁球堵口憋压 %d%%（松开 B/F 冲天！）" % pct
 			vent_label.add_theme_color_override("font_color", Color(1.0, 0.62, 0.22))
 		elif air_vent.is_depressurized:
-			vent_label.text = "通风口：失压喷气中（LB / L 铁球可堵）"
+			vent_label.text = "通风口：失压喷气中（B / F 铁球可堵）"
 			vent_label.add_theme_color_override("font_color", Color(0.56, 0.92, 0.96))
 		else:
 			vent_label.text = "通风口：已密封静止"

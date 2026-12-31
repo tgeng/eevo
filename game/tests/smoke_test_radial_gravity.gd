@@ -174,19 +174,25 @@ func _run_checks() -> void:
 	await physics_frame
 	_assert(player.global_position.length() <= RadialGravityField.SHIP_OUTER_RADIUS, "Intact outer boundary must keep player inside ship (len=%.2f)" % player.global_position.length())
 
-	# 7. 验证 D-52：有重力下按住 LB 直接进黑铁球并开弹反窗，松开 LB 恢复常态
+	# 7. 验证 D-57：有重力下 B/F 独立黑铁球（无弹反窗）；LB 独立轻态缩钟（开弹反窗）；滚动中按 LB 弹反窗叠加生效！
 	player.teleport_to(Vector3(0.0, -20.0, 0.0), true)
 	player.normal_energy = 100.0
 	player.energy_exhausted = false
 	for _i in range(4):
 		await physics_frame
+	Input.action_press(&"iron_ball")
+	await physics_frame
+	_assert(player.current_state == RadialEevoPlayer.MoveState.IRON_BALL, "D-57: Single B/F in radial gravity must enter IRON_BALL directly")
+	_assert(player._parry_window_timer <= 0.0, "D-57: Single B/F must NOT open parry window")
 	Input.action_press(&"bell_tuck")
 	await physics_frame
-	_assert(player.current_state == RadialEevoPlayer.MoveState.IRON_BALL, "D-52: Single LB in radial gravity must enter IRON_BALL directly")
-	_assert(player._parry_window_timer > 0.0, "D-52: Single LB in radial gravity must open parry window")
+	_assert(player.current_state == RadialEevoPlayer.MoveState.IRON_BALL and player._parry_window_timer > 0.0, "D-57: Pressing LB while holding B/F in radial gravity must keep IRON_BALL and open parry window")
+	Input.action_release(&"iron_ball")
+	await physics_frame
+	_assert(player.current_state == RadialEevoPlayer.MoveState.BELL_TUCK, "D-57: Releasing B/F while holding LB must transition to BELL_TUCK")
 	Input.action_release(&"bell_tuck")
 	await physics_frame
-	_assert(player.current_state == RadialEevoPlayer.MoveState.NORMAL, "D-52: Releasing LB must return to NORMAL")
+	_assert(player.current_state == RadialEevoPlayer.MoveState.NORMAL, "D-57: Releasing LB must return to NORMAL")
 
 	# 8. 快速验证 C / G / R 测试热键无报错
 	var key_c := InputEventKey.new()
