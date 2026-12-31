@@ -290,7 +290,8 @@ func _run_checks() -> void:
 	_assert(player._parry_window_timer > 0.0, "LB must open 0.25s golden parry window")
 	_assert(player.current_state == EevoPlayer.MoveState.BELL_TUCK, "LB alone must enter light BELL_TUCK (NOT IRON_BALL)")
 	_assert(not player._normal_col.disabled and player._iron_col.disabled, "BELL_TUCK must keep NormalCollider (not heavy ball)")
-	_assert(player._iron_ball_root != null and player._iron_ball_root.visible and player._normal_rig != null and not player._normal_rig.visible, "D-55: BELL_TUCK should show porcelain-bell rig")
+	_assert(player._iron_ball_root != null and not player._iron_ball_root.visible and player._normal_rig != null and player._normal_rig.visible, "D-59: BELL_TUCK must NOT show black iron ball; must keep normal porcelain bell rig")
+	_assert(player._body_mesh != null and not player._body_mesh.visible, "D-59: BELL_TUCK during parry window must hide body inside the bell")
 	Input.action_release(&"bell_tuck")
 	await physics_frame
 	_assert(player.current_state == EevoPlayer.MoveState.NORMAL, "Releasing LB must exit BELL_TUCK to NORMAL")

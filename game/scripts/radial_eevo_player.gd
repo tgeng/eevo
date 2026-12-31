@@ -938,9 +938,10 @@ func get_state_label_text() -> String:
 
 
 func _update_visuals(delta: float) -> void:
-	# D-55 / D-57：IRON_BALL 与 BELL_TUCK 共用直立钟盖+黑球骨架；弹反窗内球藏钟里，窗后弹出！
-	var show_iron_rig: bool = current_state == MoveState.IRON_BALL or current_state == MoveState.BELL_TUCK
-	var in_parry_tuck: bool = show_iron_rig and _parry_window_timer > 0.0
+	# D-55 / D-57 / D-59：仅 IRON_BALL 显示黑铁球；纯 LB 缩钟(BELL_TUCK)绝不变球，改为普通身躯缩进瓷铃铛！
+	var show_iron_rig: bool = current_state == MoveState.IRON_BALL
+	var is_tuck_only: bool = current_state == MoveState.BELL_TUCK
+	var in_parry_tuck: bool = _parry_window_timer > 0.0 and (show_iron_rig or is_tuck_only)
 	var dash_parry_glow: bool = (current_state == MoveState.DASH) and _parry_window_timer > 0.0
 	if _normal_rig != null:
 		_normal_rig.visible = not show_iron_rig
@@ -993,10 +994,17 @@ func _update_visuals(delta: float) -> void:
 			_scarf_wing_l.scale = Vector3.ONE
 			_scarf_wing_r.scale = Vector3.ONE
 
-	# 缩钟弹反冲刺时轻微压低钟罩
+	# 缩钟压低护身 + 弹反窗内隐藏双腿/围巾（绝不变黑铁球！）
 	if _normal_rig != null:
-		var target_scale_y: float = 0.78 if dash_parry_glow else 1.0
+		var target_scale_y: float = 0.72 if is_tuck_only else (0.78 if dash_parry_glow else 1.0)
 		_normal_rig.scale.y = move_toward(_normal_rig.scale.y, target_scale_y, delta * 9.0)
+	var hide_limbs_in_tuck: bool = is_tuck_only and in_parry_tuck
+	if _left_leg != null:
+		_left_leg.visible = not hide_limbs_in_tuck
+	if _right_leg != null:
+		_right_leg.visible = not hide_limbs_in_tuck
+	if _scarf_root != null:
+		_scarf_root.visible = not hide_limbs_in_tuck
 
 	# 黑铁球滑稽微晃 + D-55 弹反窗内缩藏进铃铛、窗后掉出滚动
 	if _iron_wobble_pivot != null:

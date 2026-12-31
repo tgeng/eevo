@@ -2063,9 +2063,10 @@ func get_state_label_text() -> String:
 
 
 func _update_visuals(delta: float) -> void:
-	# D-55 / D-57：IRON_BALL、IRON_JET 与 BELL_TUCK 共用直立钟盖+黑球骨架；弹反窗内球藏钟里，窗后弹出！
-	var show_iron_rig: bool = current_state == MoveState.IRON_BALL or current_state == MoveState.IRON_JET or current_state == MoveState.BELL_TUCK
-	var in_parry_tuck: bool = show_iron_rig and _parry_window_timer > 0.0
+	# D-55 / D-57 / D-59：仅 IRON_BALL / IRON_JET 显示黑铁球；纯 LB 缩钟(BELL_TUCK)绝不变球，改为普通身躯缩藏进瓷铃铛！
+	var show_iron_rig: bool = current_state == MoveState.IRON_BALL or current_state == MoveState.IRON_JET
+	var is_tuck_only: bool = current_state == MoveState.BELL_TUCK
+	var in_parry_tuck: bool = _parry_window_timer > 0.0 and (show_iron_rig or is_tuck_only)
 	var dash_parry_glow: bool = (current_state == MoveState.DASH) and _parry_window_timer > 0.0
 	if _normal_rig != null:
 		_normal_rig.visible = not show_iron_rig
@@ -2141,7 +2142,7 @@ func _update_visuals(delta: float) -> void:
 			var target_rig_rot: float = atan2(-_magnet_normal.x, _magnet_normal.y) if current_state == MoveState.MAGNET else 0.0
 			_normal_rig.rotation.z = lerp_angle(_normal_rig.rotation.z, target_rig_rot, minf(1.0, delta * 14.0))
 
-		# 瓷钟罩变形：开伞向下外展成伞灯、缩钟微压、常态饱满
+		# 瓷钟罩变形：开伞向下外展成伞灯、缩钟压低护身(不变成黑球！)、常态饱满
 		if _bell_head != null:
 			var target_scale := Vector3.ONE
 			var target_y: float = 0.26
@@ -2151,11 +2152,29 @@ func _update_visuals(delta: float) -> void:
 			elif current_state == MoveState.JELLY:
 				target_scale = Vector3(1.36, 0.84, 1.36)
 				target_y = 0.30
-			elif current_state == MoveState.BELL_TUCK or dash_parry_glow:
-				target_scale = Vector3(1.18, 0.78, 1.18)
-				target_y = 0.06
-			_bell_head.scale = _bell_head.scale.lerp(target_scale, minf(1.0, delta * 15.0))
-			_bell_head.position.y = lerpf(_bell_head.position.y, target_y, minf(1.0, delta * 15.0))
+			elif is_tuck_only:
+				if in_parry_tuck:
+					target_scale = Vector3(1.26, 1.12, 1.26)
+					target_y = -0.02
+				else:
+					target_scale = Vector3(1.14, 0.90, 1.14)
+					target_y = 0.08
+			elif dash_parry_glow:
+				target_scale = Vector3(1.22, 0.84, 1.22)
+				target_y = 0.08
+			_bell_head.scale = _bell_head.scale.lerp(target_scale, minf(1.0, delta * 18.0))
+			_bell_head.position.y = lerpf(_bell_head.position.y, target_y, minf(1.0, delta * 18.0))
+
+		# 纯缩钟(BELL_TUCK)弹反窗内把身体与双腿缩藏进瓷铃铛里；窗过后微微露出身子（绝不变黑铁球！）
+		var hide_limbs_in_tuck: bool = is_tuck_only and in_parry_tuck
+		if _body_mesh != null:
+			_body_mesh.visible = not hide_limbs_in_tuck
+		if _left_leg != null:
+			_left_leg.visible = not hide_limbs_in_tuck
+		if _right_leg != null:
+			_right_leg.visible = not hide_limbs_in_tuck
+		if _scarf_root != null:
+			_scarf_root.visible = not hide_limbs_in_tuck
 
 		# 摆锤单眸随重力与横向加速摆动
 		if _pendulum_pivot != null:
