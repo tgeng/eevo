@@ -1,0 +1,26 @@
+# Godot 4+ generated directories and caches
+.godot/
+.mono/
+data_*/
+android/
+export_presets.cfg
+
+# Imported cache binaries live in .godot/imported/
+# Note: in Godot 4, keep *.import text files tracked in Git so import settings & UIDs stay consistent.
+*.translation
+
+# OS & editor files
+.DS_Store
+Thumbs.db
+*.swp
+*.swo
+*~
+.vscode/
+.idea/
+
+# Large working / temporary art source files (optional: move to LFS or cloud storage)
+*.tmp
+*.bak
+# Uncomment if keeping raw high-res working files outside Git:
+# *.blend1
+# *.blend2
