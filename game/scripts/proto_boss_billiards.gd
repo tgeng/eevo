@@ -2,7 +2,7 @@ extends Node3D
 
 ## 06 / F7「镜子飞蛾 Boss · 司镜棱翁」（D-75 去皮重写 · 永久 0.0g 八角星核共振舱）总控脚本
 ## - 28m × 16m 八角星空观测舱（X ∈ [-14, 14], Y ∈ [0, 16]），四周 SOLID(0) 厚 >= 2.0m，零 BRITTLE、零尖刺
-## - 4 面斜切 45° 银铜角镜（双向折返：玩家 D-60 棱弹与 Boss 36° 聚光扫射幕共用同一光学光线追踪函数！）
+## - 4 面斜切 45° 银铜角镜（双向折返：玩家 D-60 棱弹与 Boss 10° 聚光扫射幕共用同一光学光线追踪函数！）
 ## - 5 颗悬浮八面体瓷金共鸣晶核（穿晶升伤 4→9→14→18 HP 并动态延伸下一段预览光线；B+RB 撞碎炸 6 HP 清弹返 50% 蓝！）
 ## - 2 只手动复压手轮阀（共享 22s CD；砸开/激活补满 12s 空气，骤入气流掀翼硬直 Boss 1.1s！）
 ## - 6 根黄铜抓钩锚柱（GrappleAnchor，P2 真空期 RT 飞渡保命！）
@@ -148,9 +148,14 @@ var _aim_arrow: Node3D = null
 var _aim_arrow_mat: StandardMaterial3D = null
 var _aim_dmg_label: Label3D = null
 var _beam_seg_pool: Array[MeshInstance3D] = []
+var _beam_seg_mats: Array[StandardMaterial3D] = []
 var _beam_bounce_dots: Array[MeshInstance3D] = []
-var _beam_core_mat: StandardMaterial3D = null
+var _beam_dot_mats: Array[StandardMaterial3D] = []
 var _beam_sector_mesh: MeshInstance3D = null
+
+const BEAM_MAX_BOUNCES: int = 5
+const BEAM_MAX_LEN: float = 96.0
+const BEAM_LETHAL_BOUNCES: int = 2 # 第 0/1/2 段（直射+前2次反射）有伤害，第 3/4/5 次反射变弱仅作无害光影余波
 var _beam_sector_imm: ImmediateMesh = null
 var _beam_sector_mat: StandardMaterial3D = null
 var _beam_edge_start: MeshInstance3D = null
@@ -350,6 +355,8 @@ func step_atmosphere(delta: float) -> void:
 		vacuum_phase = false
 		if player != null and player.in_vacuum:
 			player.set_in_vacuum(false)
+		if boss != null and boss.in_vacuum:
+			boss.set_in_vacuum(false)
 		return
 
 	atmosphere_timer -= delta
@@ -358,6 +365,8 @@ func step_atmosphere(delta: float) -> void:
 		atmosphere_timer = VACUUM_PHASE_DURATION if vacuum_phase else AIR_PHASE_DURATION
 		if player != null:
 			player.set_in_vacuum(vacuum_phase)
+		if boss != null:
+			boss.set_in_vacuum(vacuum_phase)
 		if vacuum_phase:
 			_show_toast("⚠ 抽气真空 8.0s！A水母失效 → 用 RB喷气 / RT锚柱 / 砸手轮阀！", Color(0.72, 0.78, 1.0))
 			_play_sfx(280.0, 120.0, 0.42, 6.0, 0.34)
@@ -380,6 +389,8 @@ func try_activate_valve(valve_idx: int) -> bool:
 	atmosphere_timer = AIR_PHASE_DURATION
 	if player != null:
 		player.set_in_vacuum(false)
+	if boss != null:
+		boss.set_in_vacuum(false)
 
 	var v_pos: Vector2 = valves[valve_idx]["pos"]
 	var push_dir: Vector2 = Vector2(1.0, 0.0) if v_pos.x < 0.0 else Vector2(-1.0, 0.0)
@@ -476,7 +487,7 @@ func _clamp_player_inside_octagon() -> void:
 	player.global_position = Vector3(p.x, p.y, 0.0)
 
 
-## ── 核心公共光学光线追踪（玩家 D-60 棱弹 & Boss 36° 聚光扫射幕共用！）──
+## ── 核心公共光学光线追踪（玩家 D-60 棱弹 & Boss 10° 聚光扫射幕共用！）──
 func trace_optical_ray(start_pos: Vector2, dir: Vector2, max_bounces: int = 1, max_total_len: float = PRISM_BASE_LEN, extend_through_crystals: bool = true) -> Dictionary:
 	var p: Vector2 = start_pos
 	var d: Vector2 = dir.normalized() if dir.length_squared() > 0.0001 else Vector2.RIGHT
@@ -487,7 +498,7 @@ func trace_optical_ray(start_pos: Vector2, dir: Vector2, max_bounces: int = 1, m
 	var rem_len: float = max_total_len
 	var allowed_bounces: int = max_bounces
 	var bounces_done: int = 0
-	var max_bounces_cap: int = 4
+	var max_bounces_cap: int = maxi(5, max_bounces)
 
 	var seg_safety: int = 0
 	while rem_len > 0.05 and seg_safety < 8:
@@ -1096,7 +1107,7 @@ func _step_heavy_anchors(delta: float) -> void:
 			active_heavy_anchors.remove_at(i)
 
 
-## ── Boss 36° 聚光扫射幕（整片扇区提前闪烁预警 + 限 1 次 45° 银铜角镜折返，防止满屏乱射无处可躲！）──
+## ── Boss 10° 聚光扫射幕（整片扇区提前闪烁预警 + 最多 5 次反射逐次衰减，变弱后无害！）──
 func _on_beam_sweep_updated(active: bool, telegraph: bool, origin: Vector2, dir: Vector2) -> void:
 	if not active and not telegraph:
 		_current_beam_segments.clear()
@@ -1107,39 +1118,63 @@ func _on_beam_sweep_updated(active: bool, telegraph: bool, origin: Vector2, dir:
 	var tele_prog: float = boss.beam_telegraph_progress if boss != null else 0.0
 	_update_beam_sector_visuals(origin, start_ang, end_ang, active, telegraph, tele_prog)
 
-	# 仅允许 1 次折返、总长 30m，避免光束来回反射 3~4 道把整个八角厅切成死角
-	var ray: Dictionary = trace_optical_ray(origin, dir, 1, 30.0, false)
+	# 延长总长至 96m、最多反射 5 次；每次反射变细变淡，第 3 次起变为无害余波光束
+	var ray: Dictionary = trace_optical_ray(origin, dir, BEAM_MAX_BOUNCES, BEAM_MAX_LEN, false)
 	var pts: Array = ray["points"]
 	_current_beam_segments.clear()
 	for i in range(pts.size() - 1):
-		_current_beam_segments.append({"a": pts[i], "b": pts[i + 1], "active": active})
+		var is_lethal: bool = (i <= BEAM_LETHAL_BOUNCES)
+		_current_beam_segments.append({
+			"a": pts[i],
+			"b": pts[i + 1],
+			"active": active,
+			"bounce_idx": i,
+			"lethal": is_lethal,
+		})
 
-	if _beam_core_mat != null:
-		if telegraph:
-			_beam_core_mat.albedo_color = Color(1.0, 0.86, 0.28, 0.55)
-		else:
-			_beam_core_mat.albedo_color = Color(1.0, 0.94, 0.62, 0.95)
+	const SEG_WIDTHS: Array[float] = [1.15, 0.85, 0.58, 0.36, 0.24, 0.16]
+	const SEG_ALPHAS: Array[float] = [0.96, 0.76, 0.54, 0.30, 0.18, 0.10]
 
 	for i in range(_beam_seg_pool.size()):
 		if i < _current_beam_segments.size():
-			var a: Vector2 = _current_beam_segments[i]["a"]
-			var b: Vector2 = _current_beam_segments[i]["b"]
+			var seg_data: Dictionary = _current_beam_segments[i]
+			var a: Vector2 = seg_data["a"]
+			var b: Vector2 = seg_data["b"]
+			var is_lethal: bool = bool(seg_data["lethal"])
 			var diff: Vector2 = b - a
 			var len_seg: float = maxf(0.1, diff.length())
 			var mid: Vector2 = (a + b) * 0.5
 			var seg_mesh: MeshInstance3D = _beam_seg_pool[i]
+			var idx: int = mini(i, SEG_WIDTHS.size() - 1)
+			var w: float = SEG_WIDTHS[idx] * (0.28 if telegraph else 1.0)
+			var alpha: float = SEG_ALPHAS[idx] * (0.55 if telegraph else 1.0)
+			if i < _beam_seg_mats.size():
+				var col: Color
+				if is_lethal:
+					var fade_t: float = float(i) / float(maxi(1, BEAM_LETHAL_BOUNCES))
+					col = Color(1.0, 0.94, 0.62).lerp(Color(1.0, 0.74, 0.28), fade_t)
+				else:
+					col = Color(0.76, 0.92, 0.98)
+				col.a = alpha
+				_beam_seg_mats[i].albedo_color = col
 			seg_mesh.visible = true
-			seg_mesh.position = Vector3(mid.x, mid.y, 0.16)
+			seg_mesh.position = Vector3(mid.x, mid.y, 0.16 - float(i) * 0.004)
 			seg_mesh.rotation.z = atan2(diff.y, diff.x)
-			seg_mesh.scale = Vector3(len_seg, 0.24 if telegraph else 1.10, 1.0)
+			seg_mesh.scale = Vector3(len_seg, w, 1.0)
 		else:
 			_beam_seg_pool[i].visible = false
 
 	var b_pts: Array = ray["bounce_points"]
 	for i in range(_beam_bounce_dots.size()):
 		if i < b_pts.size():
+			var dot_scale: float = maxf(0.32, 1.0 - float(i) * 0.16)
 			_beam_bounce_dots[i].visible = true
 			_beam_bounce_dots[i].position = Vector3((b_pts[i] as Vector2).x, (b_pts[i] as Vector2).y, 0.22)
+			_beam_bounce_dots[i].scale = Vector3.ONE * dot_scale
+			if i < _beam_dot_mats.size():
+				var dcol: Color = Color(1.0, 0.90, 0.48) if (i < BEAM_LETHAL_BOUNCES) else Color(0.74, 0.92, 0.98)
+				dcol.a = maxf(0.18, (0.92 - float(i) * 0.16) * (0.6 if telegraph else 1.0))
+				_beam_dot_mats[i].albedo_color = dcol
 		else:
 			_beam_bounce_dots[i].visible = false
 
@@ -1161,7 +1196,7 @@ func _update_beam_sector_visuals(origin: Vector2, start_ang: float, end_ang: flo
 		var t: float = float(i) / float(SECTOR_STEPS)
 		var ang: float = lerpf(start_ang, end_ang, t)
 		var d := Vector2(cos(ang), sin(ang))
-		var r: Dictionary = trace_optical_ray(origin, d, 0, 30.0, false)
+		var r: Dictionary = trace_optical_ray(origin, d, 0, BEAM_MAX_LEN, false)
 		var r_pts: Array = r["points"]
 		var end_pt: Vector2 = r_pts[r_pts.size() - 1] if r_pts.size() >= 2 else (origin + d * 24.0)
 		rim_pts.append(end_pt)
@@ -1218,7 +1253,7 @@ func _check_beam_player_hit() -> void:
 		return
 	var p_pos := Vector2(player.global_position.x, player.global_position.y)
 	for seg in _current_beam_segments:
-		if not bool(seg["active"]):
+		if not bool(seg["active"]) or not bool(seg.get("lethal", true)):
 			continue
 		var d: float = _point_to_segment_dist(p_pos, seg["a"], seg["b"])
 		if d <= 0.56:
@@ -1624,29 +1659,35 @@ func _build_preview_pool() -> void:
 func _build_beam_pool() -> void:
 	if beam_vfx_root == null:
 		return
-	_beam_core_mat = StandardMaterial3D.new()
-	_beam_core_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	_beam_core_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	_beam_core_mat.albedo_color = Color(1.0, 0.92, 0.52, 0.92)
 	var seg_box := BoxMesh.new()
 	seg_box.size = Vector3(1.0, 0.44, 0.10)
-	for _i in range(6):
+	for _i in range(BEAM_MAX_BOUNCES + 1):
+		var smat := StandardMaterial3D.new()
+		smat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		smat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		smat.albedo_color = Color(1.0, 0.92, 0.52, 0.92)
 		var s := MeshInstance3D.new()
 		s.mesh = seg_box
-		s.set_surface_override_material(0, _beam_core_mat)
+		s.set_surface_override_material(0, smat)
 		s.visible = false
 		beam_vfx_root.add_child(s)
 		_beam_seg_pool.append(s)
+		_beam_seg_mats.append(smat)
 	var dot_m := SphereMesh.new()
 	dot_m.radius = 0.34
 	dot_m.height = 0.68
-	for _i in range(4):
+	for _i in range(BEAM_MAX_BOUNCES):
+		var dmat := StandardMaterial3D.new()
+		dmat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		dmat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		dmat.albedo_color = Color(1.0, 0.92, 0.52, 0.92)
 		var d := MeshInstance3D.new()
 		d.mesh = dot_m
-		d.set_surface_override_material(0, _beam_core_mat)
+		d.set_surface_override_material(0, dmat)
 		d.visible = false
 		beam_vfx_root.add_child(d)
 		_beam_bounce_dots.append(d)
+		_beam_dot_mats.append(dmat)
 
 	# 整片扫射扇区预警填充 + 两条边界线
 	_beam_sector_imm = ImmediateMesh.new()
@@ -1927,6 +1968,8 @@ func _on_boss_defeated() -> void:
 	vacuum_phase = false
 	if player != null:
 		player.set_in_vacuum(false)
+	if boss != null:
+		boss.set_in_vacuum(false)
 	_clear_all_projectiles()
 	_hide_beam_visuals()
 	_current_beam_segments.clear()

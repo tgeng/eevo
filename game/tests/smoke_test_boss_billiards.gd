@@ -100,8 +100,8 @@ func _run_checks() -> void:
 		var reflected_dir: Vector2 = ((pts_tr[2] as Vector2) - (pts_tr[1] as Vector2)).normalized()
 		_assert(reflected_dir.y < -0.95 and absf(reflected_dir.x) < 0.1, "MirrorTR 45-deg bounce must redirect +X ray to -Y (got %s)" % str(reflected_dir))
 
-	# Boss 扫射光束同样调用 trace_optical_ray 折返四角镜，且扇区收紧至 <= 40° + 限 1 次折返 + 提前整片扇区预警 + 慢速扫过！
-	_assert(BossBilliards.BEAM_SWEEP_ARC_DEG <= 40.0, "BEAM_SWEEP_ARC_DEG must be tight (<= 40 deg, got %.1f)" % BossBilliards.BEAM_SWEEP_ARC_DEG)
+	# Boss 扫射光束同样调用 trace_optical_ray 折返四角镜，且扇区约 10° + 最多 5 次反射逐次衰减（弱光无害）+ 提前整片扇区预警 + 慢速扫过！
+	_assert(is_equal_approx(BossBilliards.BEAM_SWEEP_ARC_DEG, 10.0), "BEAM_SWEEP_ARC_DEG must be 10 deg (got %.1f)" % BossBilliards.BEAM_SWEEP_ARC_DEG)
 	_assert(BossBilliards.BEAM_TELEGRAPH_DUR >= 1.2, "BEAM_TELEGRAPH_DUR must give generous warning (>= 1.2s, got %.2f)" % BossBilliards.BEAM_TELEGRAPH_DUR)
 	_assert(BossBilliards.BEAM_SWEEP_ARC_DEG / BossBilliards.BEAM_SWEEP_DUR_P1 <= 16.0, "P1 beam angular speed must be <= 16 deg/s")
 	boss.start_beam_sweep()
@@ -111,8 +111,26 @@ func _run_checks() -> void:
 	_assert(not scene._beam_sector_mesh.visible and not scene._beam_edge_start.visible and not scene._beam_edge_end.visible, "Sector warning visuals must hide when sweep stops")
 	boss._enter_state(BossBilliards.BossState.DORMANT, 0.0)
 	scene.call("_on_beam_sweep_updated", true, false, Vector2(2.0, 13.8), Vector2.RIGHT)
-	_assert(scene._current_beam_segments.size() == 2, "Boss BEAM_SWEEP must cap to 1 mirror bounce (2 segments, got %d)" % scene._current_beam_segments.size())
+	_assert(scene._current_beam_segments.size() >= 4 and scene._current_beam_segments.size() <= 6, "Boss BEAM_SWEEP must bounce up to 5 times (got %d segments)" % scene._current_beam_segments.size())
+	_assert(bool(scene._current_beam_segments[0]["lethal"]), "Direct beam segment must be lethal")
+	if scene._current_beam_segments.size() >= 4:
+		_assert(not bool(scene._current_beam_segments[3]["lethal"]), "Weak reflected beam (bounce >= 3) must be harmless")
 	scene.call("_on_beam_sweep_updated", false, false, Vector2.ZERO, Vector2.RIGHT)
+
+	# 失重漂浮物理：Boss 在空中应使用加速/减速惯性（不再瞬移 lerp 且有空气/真空阻尼区分）
+	boss.set_in_vacuum(false)
+	boss.global_position = Vector3(0.0, 8.0, 0.0)
+	boss._target_hover_pos = Vector3(6.0, 8.0, 0.0)
+	boss.velocity = Vector3.ZERO
+	boss._process_idle_hover(0.1)
+	_assert(boss.velocity.x > 0.1 and boss.velocity.x < BossBilliards.FLOAT_MAX_SPEED, "Boss must accelerate smoothly in zero-g hover (vx=%.2f)" % boss.velocity.x)
+	boss.velocity = Vector3(4.0, 0.0, 0.0)
+	boss.set_in_vacuum(true)
+	boss._apply_zero_g_drift(0.25)
+	_assert(is_equal_approx(boss.velocity.x, 4.0), "Boss in vacuum must keep pure inertia (zero drag, vx=%.2f)" % boss.velocity.x)
+	boss.set_in_vacuum(false)
+	boss._apply_zero_g_drift(0.25)
+	_assert(boss.velocity.x < 3.9, "Boss in air must decelerate under atmospheric drag (vx=%.2f)" % boss.velocity.x)
 
 	# 3. 1.6s 真时停 + 线性缩减箭头 + 穿晶动态延伸预览与 4 / 9 / 14 / 18 HP 实打验证！
 	_assert(int(scene.call("get_prism_damage_for_crystals", 0)) == 4, "0 crystal = 4 HP")

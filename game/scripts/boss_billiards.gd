@@ -13,7 +13,7 @@ extends CharacterBody3D
 ## 2. PRISM_BOLT：金琥珀主星核棱弹（can_swallow=true → 触发 1.6s 真时停 D-60 穿晶折射狙击！4/9/14/18 HP + 2.0s 晕）
 ## 3. SHARD_SPIRAL：缓慢展开的青白螺旋星雨（同样可连弹）
 ## 4. ANCHOR_HEAVY：D-83 红色激光锁定黑曜重锚核（B+LB 反轰 28 m/s → 10 HP + 碎盾 + 2.2s 大晕！）
-## 5. BEAM_SWEEP：36° 聚光扫射幕（整片扇区提前预警 + 慢速扫过 + 限 1 次角镜折返防满屏乱射）
+## 5. BEAM_SWEEP：10° 聚光扫射幕（整片扇区提前预警 + 慢速扫过 + 最多 5 次反射逐次衰减无害）
 ## 6. OVERHEAT_REST：散热停机 1.6s（X/J 砍胸镜 2 HP/刀！）
 
 signal hp_changed(hp_left: int, max_hp_val: int, phase_val: int)
@@ -61,10 +61,16 @@ const PRISM_3PLUS_STUN: float = 2.0
 const AIR_GUST_STAGGER: float = 1.1
 const OVERHEAT_REST_DURATION: float = 1.6
 
-const BEAM_SWEEP_ARC_DEG: float = 36.0
+const BEAM_SWEEP_ARC_DEG: float = 10.0
 const BEAM_TELEGRAPH_DUR: float = 1.35
-const BEAM_SWEEP_DUR_P1: float = 2.80
-const BEAM_SWEEP_DUR_P2: float = 2.30
+const BEAM_SWEEP_DUR_P1: float = 1.60
+const BEAM_SWEEP_DUR_P2: float = 1.35
+
+const FLOAT_ACCEL: float = 6.2
+const FLOAT_MAX_SPEED: float = 6.8
+const AIR_DRAG_DECEL: float = 1.65
+const VACUUM_DRAG_DECEL: float = 0.0
+const STUN_AIR_DRAG_DECEL: float = 2.0
 
 const FLOAT_MIN_X: float = -9.6
 const FLOAT_MAX_X: float = 9.6
@@ -97,6 +103,7 @@ var stun_timer: float = 0.0
 var attack_weight: StringName = &"light"
 var crystal_shield_active: bool = false
 var air_gust_flipped: bool = false
+var in_vacuum: bool = false
 
 var audio_chime: AudioChime = null
 var state: BossState = BossState.IDLE_HOVER
@@ -164,6 +171,10 @@ func set_player_ref(p: Node3D) -> void:
 	_player_ref = p
 
 
+func set_in_vacuum(vac: bool) -> void:
+	in_vacuum = vac
+
+
 func set_mutex_callbacks(has_prism_cb: Callable, has_shards_cb: Callable) -> void:
 	_has_active_prism_bolt_cb = has_prism_cb
 	_has_active_shards_cb = has_shards_cb
@@ -200,8 +211,8 @@ func get_state_label() -> String:
 		BossState.SHARD_SPIRAL_ACTIVE: return "青白螺旋星雨！（LB 连弹 / 撞晶核清弹）"
 		BossState.ANCHOR_TELEGRAPH: return "⚠ 红激光黑曜重锚！（B+LB 反轰10伤 / 喷气脱锁）"
 		BossState.ANCHOR_FIRE: return "黑曜重锚飞来！（按住 B+LB 28m/s 轰回！）"
-		BossState.BEAM_TELEGRAPH: return "⚠ 36° 聚光扇区预警（快离开闪烁区域！）"
-		BossState.BEAM_SWEEP: return "36° 聚光慢速扫射！（RT 锚柱 / 0g 规避）"
+		BossState.BEAM_TELEGRAPH: return "⚠ 10° 聚光扇区预警（快离开闪烁区域！）"
+		BossState.BEAM_SWEEP: return "10° 聚光慢速扫射！（RT 锚柱 / 0g 规避）"
 		BossState.OVERHEAT_REST: return "散热停机 1.6s！（X/J 砍胸镜 2 HP/刀！）"
 		BossState.STUNNED: return "重创失衡！（X/J 砍胸镜 2 HP/刀！）"
 		BossState.AIR_STAGGERED: return "气流掀翼硬直 1.1s！（X/J 2 HP/刀！）"
@@ -259,11 +270,29 @@ func _physics_process(delta: float) -> void:
 	_clamp_to_chamber()
 
 
+func _apply_zero_g_drift(delta: float, air_drag: float = AIR_DRAG_DECEL) -> void:
+	var drag: float = VACUUM_DRAG_DECEL if in_vacuum else air_drag
+	if drag > 0.0:
+		velocity = velocity.move_toward(Vector3.ZERO, drag * delta)
+	global_position += velocity * delta
+
+
 func _process_idle_hover(delta: float) -> void:
 	_face_player()
-	var target := _target_hover_pos + Vector3(0.0, sin(_anim_time * 1.6) * 0.55, 0.0)
-	global_position = global_position.lerp(target, minf(1.0, delta * 2.4))
-	velocity = Vector3.ZERO
+	var target := _target_hover_pos + Vector3(0.0, sin(_anim_time * 1.4) * 0.65, 0.0)
+	var to_target: Vector3 = target - global_position
+	to_target.z = 0.0
+	var dist: float = to_target.length()
+	if dist > 0.45:
+		# 失重翼脉推进加速；越接近目标越早收力滑行，产生自然惯性飘停感
+		var desired_speed: float = minf(FLOAT_MAX_SPEED, dist * 1.35)
+		var desired_vel: Vector3 = (to_target / dist) * desired_speed
+		velocity = velocity.move_toward(desired_vel, FLOAT_ACCEL * delta)
+	else:
+		var drag: float = VACUUM_DRAG_DECEL if in_vacuum else AIR_DRAG_DECEL
+		if drag > 0.0:
+			velocity = velocity.move_toward(Vector3.ZERO, drag * delta)
+	global_position += velocity * delta
 	if _state_timer <= 0.0:
 		var mv: StringName = pick_next_move()
 		execute_move(mv)
@@ -316,8 +345,9 @@ func start_shard_fan() -> void:
 	_show_prompt("青白碎星扇 · LB 连弹!", Color(0.56, 0.96, 1.0))
 
 
-func _process_shard_fan_telegraph(_delta: float) -> void:
+func _process_shard_fan_telegraph(delta: float) -> void:
 	_face_player()
+	_apply_zero_g_drift(delta)
 	if _state_timer <= 0.0:
 		is_telegraphing = false
 		_fire_shard_fan_volley()
@@ -334,10 +364,12 @@ func _fire_shard_fan_volley() -> void:
 		var frac: float = 0.0 if count <= 1 else (float(i) / float(count - 1)) * 2.0 - 1.0
 		dirs.append(base_dir.rotated(deg_to_rad(frac * spread_deg * 0.5)).normalized())
 	var speed: float = 12.8 if phase >= 2 else 11.2
+	velocity -= Vector3(base_dir.x, base_dir.y, 0.0) * 1.4
 	shard_volley_requested.emit(get_hit_center() + Vector3(base_dir.x * 1.15, base_dir.y * 1.15, 0.0), dirs, speed, &"shard_fan")
 
 
-func _process_shard_fan_fire(_delta: float) -> void:
+func _process_shard_fan_fire(delta: float) -> void:
+	_apply_zero_g_drift(delta)
 	if _state_timer <= 0.0:
 		_pick_new_hover_spot()
 		_enter_state(BossState.IDLE_HOVER, 0.95 if phase >= 2 else 1.25)
@@ -355,8 +387,9 @@ func start_prism_bolt() -> void:
 	_show_prompt("★ 主反击！[LB] 接金球 → 穿晶 4/9/14/18 HP!", Color(1.0, 0.86, 0.28))
 
 
-func _process_prism_bolt_telegraph(_delta: float) -> void:
+func _process_prism_bolt_telegraph(delta: float) -> void:
 	_face_player()
+	_apply_zero_g_drift(delta)
 	if _state_timer <= 0.0:
 		is_telegraphing = false
 		_fire_prism_bolt()
@@ -368,10 +401,12 @@ func _fire_prism_bolt() -> void:
 	var dir2: Vector2 = _dir_to_player_2d()
 	var origin: Vector3 = get_hit_center() + Vector3(dir2.x * 1.35, dir2.y * 1.35, 0.0)
 	var speed: float = 11.0 if phase >= 2 else 9.6
+	velocity -= Vector3(dir2.x, dir2.y, 0.0) * 2.4
 	prism_bolt_requested.emit(origin, Vector3(dir2.x, dir2.y, 0.0), speed)
 
 
-func _process_prism_bolt_fire(_delta: float) -> void:
+func _process_prism_bolt_fire(delta: float) -> void:
+	_apply_zero_g_drift(delta)
 	# 主星核棱弹在空期间拉长等待，绝不切碎星扇抢键
 	if _state_timer <= 0.0:
 		_pick_new_hover_spot()
@@ -394,6 +429,7 @@ func start_shard_spiral() -> void:
 
 
 func _process_shard_spiral(delta: float) -> void:
+	_apply_zero_g_drift(delta)
 	_spiral_cd -= delta
 	if _spiral_remaining > 0 and _spiral_cd <= 0.0:
 		_spiral_remaining -= 1
@@ -403,6 +439,7 @@ func _process_shard_spiral(delta: float) -> void:
 		_spiral_angle += 0.42
 		var dirs: Array[Vector2] = [d]
 		var spd: float = 10.6 if phase >= 2 else 9.4
+		velocity -= Vector3(d.x, d.y, 0.0) * 0.45
 		shard_volley_requested.emit(get_hit_center() + Vector3(d.x * 1.15, d.y * 1.15, 0.0), dirs, spd, &"shard_spiral")
 	if _state_timer <= 0.0 and _spiral_remaining <= 0:
 		_pick_new_hover_spot()
@@ -420,7 +457,8 @@ func start_anchor_heavy() -> void:
 	_show_prompt("[B+LB] 轰回黑曜重锚！(10伤+碎盾)", Color(1.0, 0.36, 0.26))
 
 
-func _process_anchor_telegraph(_delta: float) -> void:
+func _process_anchor_telegraph(delta: float) -> void:
+	_apply_zero_g_drift(delta)
 	# D-83 红激光紧盯玩家慢速位移，直到发射瞬间定格！
 	var dir2: Vector2 = _dir_to_player_2d()
 	_anchor_dir = Vector3(dir2.x, dir2.y, 0.0)
@@ -430,11 +468,13 @@ func _process_anchor_telegraph(_delta: float) -> void:
 		is_parryable = false
 		var origin: Vector3 = get_hit_center() + _anchor_dir * 1.35
 		var spd: float = 14.5 if phase >= 2 else 12.8
+		velocity -= _anchor_dir * 3.8
 		anchor_heavy_requested.emit(origin, _anchor_dir, spd)
 		_enter_state(BossState.ANCHOR_FIRE, 0.58)
 
 
-func _process_anchor_fire(_delta: float) -> void:
+func _process_anchor_fire(delta: float) -> void:
+	_apply_zero_g_drift(delta)
 	if _state_timer <= 0.0:
 		_pick_new_hover_spot()
 		_enter_state(BossState.IDLE_HOVER, 1.05 if phase >= 2 else 1.25)
@@ -457,11 +497,12 @@ func start_beam_sweep() -> void:
 	is_telegraphing = true
 	is_parryable = false
 	_enter_state(BossState.BEAM_TELEGRAPH, BEAM_TELEGRAPH_DUR)
-	_show_prompt("⚠ 36° 聚光扇区预警！", Color(1.0, 0.88, 0.34))
+	_show_prompt("⚠ 10° 聚光扇区预警！", Color(1.0, 0.88, 0.34))
 	beam_sweep_updated.emit(false, true, Vector2(global_position.x, global_position.y), beam_current_dir)
 
 
-func _process_beam_telegraph(_delta: float) -> void:
+func _process_beam_telegraph(delta: float) -> void:
+	_apply_zero_g_drift(delta)
 	beam_telegraph_progress = clampf(1.0 - (_state_timer / maxf(0.01, _state_duration)), 0.0, 1.0)
 	beam_sweep_updated.emit(false, true, Vector2(global_position.x, global_position.y), beam_current_dir)
 	if _state_timer <= 0.0:
@@ -473,7 +514,8 @@ func _process_beam_telegraph(_delta: float) -> void:
 		_enter_state(BossState.BEAM_SWEEP, dur)
 
 
-func _process_beam_sweep(_delta: float) -> void:
+func _process_beam_sweep(delta: float) -> void:
+	_apply_zero_g_drift(delta, AIR_DRAG_DECEL * 1.15)
 	var progress: float = clampf(1.0 - (_state_timer / maxf(0.01, _state_duration)), 0.0, 1.0)
 	var ang: float = lerpf(beam_start_angle, beam_end_angle, progress)
 	beam_current_dir = Vector2(cos(ang), sin(ang)).normalized()
@@ -500,7 +542,7 @@ func start_overheat_rest() -> void:
 
 
 func _process_overheat_rest(delta: float) -> void:
-	velocity = velocity.move_toward(Vector3.ZERO, 18.0 * delta)
+	_apply_zero_g_drift(delta, STUN_AIR_DRAG_DECEL)
 	if _state_timer <= 0.0:
 		_pick_new_hover_spot()
 		_enter_state(BossState.IDLE_HOVER, 0.85 if phase >= 2 else 1.15)
@@ -508,8 +550,7 @@ func _process_overheat_rest(delta: float) -> void:
 
 func _process_stunned(delta: float) -> void:
 	stun_timer = maxf(0.0, stun_timer - delta)
-	velocity = velocity.move_toward(Vector3.ZERO, 22.0 * delta)
-	global_position += velocity * delta
+	_apply_zero_g_drift(delta, STUN_AIR_DRAG_DECEL)
 	if stun_timer <= 0.0:
 		air_gust_flipped = false
 		_pick_new_hover_spot()
@@ -517,8 +558,21 @@ func _process_stunned(delta: float) -> void:
 
 
 func _process_phase_transition(delta: float) -> void:
-	global_position = global_position.lerp(_home_pos, minf(1.0, delta * 4.2))
-	velocity = Vector3.ZERO
+	var to_home: Vector3 = _home_pos - global_position
+	to_home.z = 0.0
+	var dist: float = to_home.length()
+	if dist > 0.35:
+		var desired_vel: Vector3 = (to_home / dist) * minf(FLOAT_MAX_SPEED * 1.25, dist * 1.8)
+		velocity = velocity.move_toward(desired_vel, FLOAT_ACCEL * 1.4 * delta)
+	else:
+		_apply_zero_g_drift(delta, AIR_DRAG_DECEL)
+		if _state_timer <= 0.0:
+			if _pending_p2_shield:
+				_pending_p2_shield = false
+				crystal_shield_active = true
+			_enter_state(BossState.IDLE_HOVER, 0.90)
+		return
+	global_position += velocity * delta
 	if _state_timer <= 0.0:
 		if _pending_p2_shield:
 			_pending_p2_shield = false
@@ -714,6 +768,7 @@ func force_retry_reset() -> void:
 	beam_sweeps_performed = 0
 	last_damage_source = &""
 	action_history.clear()
+	in_vacuum = false
 	_stop_beam_sweep()
 	global_position = _home_pos
 	_target_hover_pos = _home_pos
@@ -767,8 +822,18 @@ func _pick_new_hover_spot() -> void:
 
 
 func _clamp_to_chamber() -> void:
-	global_position.x = clampf(global_position.x, FLOAT_MIN_X, FLOAT_MAX_X)
-	global_position.y = clampf(global_position.y, FLOAT_MIN_Y, FLOAT_MAX_Y)
+	if global_position.x < FLOAT_MIN_X:
+		global_position.x = FLOAT_MIN_X
+		velocity.x = absf(velocity.x) * 0.45
+	elif global_position.x > FLOAT_MAX_X:
+		global_position.x = FLOAT_MAX_X
+		velocity.x = -absf(velocity.x) * 0.45
+	if global_position.y < FLOAT_MIN_Y:
+		global_position.y = FLOAT_MIN_Y
+		velocity.y = absf(velocity.y) * 0.45
+	elif global_position.y > FLOAT_MAX_Y:
+		global_position.y = FLOAT_MAX_Y
+		velocity.y = -absf(velocity.y) * 0.45
 	global_position.z = 0.0
 
 
@@ -1048,7 +1113,9 @@ func _update_visuals(delta: float) -> void:
 		elif state == BossState.OVERHEAT_REST:
 			_body_pivot.rotation.z = lerp_angle(_body_pivot.rotation.z, -0.10, minf(1.0, delta * 5.0))
 		else:
-			_body_pivot.rotation.z = lerp_angle(_body_pivot.rotation.z, sin(_anim_time * 1.4) * 0.05, minf(1.0, delta * 6.0))
+			# 失重漂浮时随水平速度微微侧倾，直观呈现惯性与加速感
+			var bank: float = clampf(-velocity.x * 0.045, -0.30, 0.30) + sin(_anim_time * 1.4) * 0.04
+			_body_pivot.rotation.z = lerp_angle(_body_pivot.rotation.z, bank, minf(1.0, delta * 5.0))
 
 	if _laser_sight != null:
 		var show_laser: bool = state == BossState.ANCHOR_TELEGRAPH and not is_defeated
