@@ -138,6 +138,8 @@ var _shake_strength: float = 0.0
 var _shake_duration: float = 0.14
 var _hitstop_active: bool = false
 var _anim_time: float = 0.0
+var chamber_gravity_ratio: float = 0.0 # D-85：默认 0.0g，供外部生态切换接口覆盖
+
 var _sys_font: SystemFont = null
 var _hp_pips: Array[ColorRect] = []
 
@@ -224,7 +226,26 @@ func _ready() -> void:
 
 	_refresh_player_hud()
 	_refresh_boss_hud()
-	_show_toast("06 · 镜子飞蛾！接金棱弹进 1.6s 穿晶狙 · LB 连弹碎星 · B+RB 撞晶返蓝！", Color(0.56, 0.96, 1.0))
+	_show_toast("06 · 镜子飞蛾！★主反击：等金球 [LB] 接球 → 穿晶 4/9/14/18 HP！", Color(1.0, 0.90, 0.34))
+
+
+## D-85 生态兼容接口：支持多周目自由挪舱改变重力倍率（默认 0.0g）
+func set_chamber_gravity(g_ratio: float) -> void:
+	chamber_gravity_ratio = maxf(0.0, g_ratio)
+	if player != null:
+		player.gravity_strength = 34.0 * chamber_gravity_ratio
+		player.gravity_dir = Vector3.DOWN if chamber_gravity_ratio > 0.001 else Vector3.ZERO
+	_refresh_meta_hud()
+
+
+## D-85 生态兼容接口：显式切换真空/常压状态
+func set_vacuum_mode(vac: bool) -> void:
+	vacuum_phase = vac
+	if player != null:
+		player.set_in_vacuum(vac)
+	if boss != null:
+		boss.set_in_vacuum(vac)
+	_refresh_meta_hud()
 
 
 func _exit_tree() -> void:
@@ -475,8 +496,8 @@ func ignore_player_parry_whiff_for_chain() -> void:
 func _clamp_player_inside_octagon() -> void:
 	if player == null or not is_instance_valid(player):
 		return
-	player.gravity_strength = 0.0
-	player.gravity_dir = Vector3.ZERO
+	player.gravity_strength = 34.0 * chamber_gravity_ratio
+	player.gravity_dir = Vector3.DOWN if chamber_gravity_ratio > 0.001 else Vector3.ZERO
 	var p := Vector2(player.global_position.x, player.global_position.y)
 	for pl in _chamber_planes:
 		var n: Vector2 = pl["normal"]
@@ -878,6 +899,36 @@ func _on_prism_bolt_requested(origin: Vector3, dir: Vector3, speed: float) -> vo
 	mat.emission_energy_multiplier = 3.0
 	orb.set_surface_override_material(0, mat)
 	proj.add_child(orb)
+	# ★ 主反击醒目标识：脉动金色光环 + [LB] 浮标，让玩家一眼认出头号反击金球！
+	var catch_ring := MeshInstance3D.new()
+	catch_ring.name = "CatchRing"
+	var crt := TorusMesh.new()
+	crt.inner_radius = 0.62
+	crt.outer_radius = 0.72
+	crt.rings = 28
+	crt.ring_segments = 8
+	catch_ring.mesh = crt
+	catch_ring.rotation.x = PI * 0.5
+	var cr_mat := StandardMaterial3D.new()
+	cr_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	cr_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	cr_mat.albedo_color = Color(1.0, 0.92, 0.34, 0.88)
+	catch_ring.set_surface_override_material(0, cr_mat)
+	proj.add_child(catch_ring)
+	var lb_tag := Label3D.new()
+	lb_tag.name = "LBHint"
+	lb_tag.text = "[LB]"
+	lb_tag.position = Vector3(0.0, 0.88, 0.25)
+	lb_tag.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+	lb_tag.no_depth_test = true
+	lb_tag.font_size = 34
+	lb_tag.pixel_size = 0.011
+	lb_tag.modulate = Color(1.0, 0.94, 0.38)
+	lb_tag.outline_size = 7
+	lb_tag.outline_modulate = Color(0.05, 0.04, 0.08, 0.96)
+	if _sys_font != null:
+		lb_tag.font = _sys_font
+	proj.add_child(lb_tag)
 	add_child(proj)
 	proj.global_position = origin
 	proj.velocity = dir.normalized() * speed
@@ -1153,6 +1204,9 @@ func _on_beam_sweep_updated(active: bool, telegraph: bool, origin: Vector2, dir:
 				if is_lethal:
 					var fade_t: float = float(i) / float(maxi(1, BEAM_LETHAL_BOUNCES))
 					col = Color(1.0, 0.94, 0.62).lerp(Color(1.0, 0.74, 0.28), fade_t)
+					# 有伤害段带细微高频闪烁，与无害淡青余波一眼区分
+					if not telegraph:
+						alpha *= lerpf(0.88, 1.0, 0.5 + 0.5 * sin(Time.get_ticks_msec() * 0.001 * 14.0 * TAU))
 				else:
 					col = Color(0.76, 0.92, 0.98)
 				col.a = alpha
@@ -1284,6 +1338,7 @@ func full_retry_reset() -> void:
 	Engine.time_scale = 1.0
 	vacuum_cycle_enabled = false
 	vacuum_phase = false
+	chamber_gravity_ratio = 0.0
 	atmosphere_timer = AIR_PHASE_DURATION
 	valve_cooldown_timer = 0.0
 	last_prism_damage = 0
@@ -1819,6 +1874,14 @@ func _update_visuals(delta: float) -> void:
 		(v["label"] as Label3D).text = "手轮阀(X/Y)" if ready else "CD %.0fs" % ceilf(valve_cooldown_timer)
 		if ready:
 			(v["wheel"] as Node3D).rotation.z += delta * 0.4
+
+	# 让主反击金球上的 CatchRing 持续脉动旋转，在余光中也非常醒目
+	if active_incoming_prism_orb != null and is_instance_valid(active_incoming_prism_orb):
+		var cr := active_incoming_prism_orb.get_node_or_null("CatchRing") as Node3D
+		if cr != null:
+			var s: float = lerpf(0.90, 1.24, 0.5 + 0.5 * sin(_anim_time * 9.0))
+			cr.scale = Vector3(s, s, 1.0)
+			cr.rotation.z += delta * 2.8
 
 
 func _update_camera_shake(delta: float) -> void:

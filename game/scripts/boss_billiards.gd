@@ -79,13 +79,13 @@ const FLOAT_MAX_Y: float = 13.2
 const HIT_HALF_EXTENTS := Vector2(1.25, 1.25)
 
 const MOVE_CYCLE: Array[StringName] = [
-	&"SHARD_FAN",
 	&"PRISM_BOLT",
+	&"SHARD_FAN",
 	&"BEAM_SWEEP",
 	&"OVERHEAT_REST",
+	&"PRISM_BOLT",
 	&"SHARD_SPIRAL",
 	&"ANCHOR_HEAVY",
-	&"PRISM_BOLT",
 	&"OVERHEAT_REST",
 ]
 
@@ -1071,12 +1071,21 @@ func _update_visuals(delta: float) -> void:
 		var spd: float = 0.50 if not is_defeated else 0.12
 		if state == BossState.BEAM_SWEEP or state == BossState.PRISM_BOLT_TELEGRAPH:
 			spd = 2.6
+		elif state == BossState.STUNNED or state == BossState.AIR_STAGGERED:
+			spd = -5.2
+		elif state == BossState.OVERHEAT_REST:
+			spd = 0.14
 		elif state == BossState.ANCHOR_TELEGRAPH:
 			spd = 3.4
 		_ring_outer.rotation.z += spd * delta
 	if _ring_inner != null:
-		_ring_inner.rotation.z -= (0.76 if not is_defeated else 0.16) * delta
-		_ring_inner.rotation.y += 0.40 * delta
+		var inner_spd: float = 0.76 if not is_defeated else 0.16
+		if state == BossState.STUNNED or state == BossState.AIR_STAGGERED:
+			inner_spd = 4.6
+		elif state == BossState.OVERHEAT_REST:
+			inner_spd = 0.10
+		_ring_inner.rotation.z -= inner_spd * delta
+		_ring_inner.rotation.y += (1.8 if (state == BossState.STUNNED or state == BossState.AIR_STAGGERED) else 0.40) * delta
 
 	if _shield_ring != null:
 		_shield_ring.visible = crystal_shield_active and not is_defeated
@@ -1109,9 +1118,10 @@ func _update_visuals(delta: float) -> void:
 		if is_defeated:
 			_body_pivot.rotation.z = lerp_angle(_body_pivot.rotation.z, deg_to_rad(18.0), minf(1.0, delta * 3.0))
 		elif state == BossState.STUNNED or state == BossState.AIR_STAGGERED:
-			_body_pivot.rotation.z = sin(_anim_time * 18.0) * 0.26
+			_body_pivot.rotation.z = sin(_anim_time * 20.0) * 0.30
 		elif state == BossState.OVERHEAT_REST:
-			_body_pivot.rotation.z = lerp_angle(_body_pivot.rotation.z, -0.10, minf(1.0, delta * 5.0))
+			# 散热停机时明显低头喘息微抖，一眼读出「可贴脸砍胸镜 2 HP！」
+			_body_pivot.rotation.z = lerp_angle(_body_pivot.rotation.z, -0.22 + sin(_anim_time * 9.0) * 0.04, minf(1.0, delta * 5.0))
 		else:
 			# 失重漂浮时随水平速度微微侧倾，直观呈现惯性与加速感
 			var bank: float = clampf(-velocity.x * 0.045, -0.30, 0.30) + sin(_anim_time * 1.4) * 0.04
@@ -1137,9 +1147,13 @@ func _update_visuals(delta: float) -> void:
 		elif state == BossState.BEAM_TELEGRAPH or state == BossState.BEAM_SWEEP:
 			_lens_mat.emission = Color(1.0, 0.92, 0.34)
 			_lens_mat.emission_energy_multiplier = 3.8
+		elif state == BossState.STUNNED or state == BossState.AIR_STAGGERED:
+			var s_pulse: float = 0.5 + 0.5 * sin(_anim_time * 18.0)
+			_lens_mat.emission = Color(1.0, 0.96, 0.68).lerp(Color(0.56, 1.0, 0.78), s_pulse)
+			_lens_mat.emission_energy_multiplier = lerpf(2.8, 4.4, s_pulse)
 		elif is_vulnerable_for_double_slash():
 			_lens_mat.emission = Color(0.48, 1.0, 0.72)
-			_lens_mat.emission_energy_multiplier = 2.6
+			_lens_mat.emission_energy_multiplier = 2.6 + 0.5 * sin(_anim_time * 10.0)
 		else:
 			_lens_mat.emission = Color(1.0, 0.74, 0.22)
 			_lens_mat.emission_energy_multiplier = 2.4

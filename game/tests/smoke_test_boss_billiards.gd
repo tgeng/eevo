@@ -82,6 +82,7 @@ func _run_checks() -> void:
 	_assert(is_zero_approx(player.gravity_strength), "player.gravity_strength MUST be 0.0")
 	_assert(scene.crystals.size() >= 3 and scene.crystals.size() <= 5, "Must have 3-5 resonance crystals (got %d)" % scene.crystals.size())
 	_assert(scene.valves.size() == 2, "Must have 2 manual pressurize handwheel valves")
+	_assert(BossBilliards.MOVE_CYCLE[0] == &"PRISM_BOLT", "MOVE_CYCLE[0] must lead with PRISM_BOLT so player sees the #1 counter immediately")
 	_assert(boss.max_hp == 108 and BossBilliards.PHASE_2_THRESHOLD == 54, "Boss must be 108 HP (54+54)")
 
 	var brittle_found: Array[String] = []
@@ -185,6 +186,8 @@ func _run_checks() -> void:
 	boss._enter_state(BossBilliards.BossState.DORMANT, 0.0)
 	scene.call("_on_prism_bolt_requested", Vector3(6.0, 8.0, 0.0), Vector3.LEFT, 9.0)
 	_assert(bool(scene.call("has_active_prism_bolt")), "Active incoming prism orb must trigger mutex")
+	var p_orb: Node = scene.active_incoming_prism_orb
+	_assert(p_orb != null and p_orb.get_node_or_null("CatchRing") != null and p_orb.get_node_or_null("LBHint") != null, "PrismBoltOrb must display pulsing CatchRing and [LB] hint")
 	boss.start_shard_fan()
 	_assert(boss.state == BossBilliards.BossState.OVERHEAT_REST, "PRISM_BOLT mutex must forbid SHARD_FAN while prism bolt is active")
 	scene.call("_clear_all_projectiles")
@@ -271,6 +274,15 @@ func _run_checks() -> void:
 	_assert(is_equal_approx(scene.valve_cooldown_timer, 22.0), "Valve must start shared 22s cooldown")
 	_assert(boss.state == BossBilliards.BossState.AIR_STAGGERED and boss.air_gust_flipped and boss.stun_timer >= 1.0, "Valve gust must flip Boss wings and stagger 1.1s")
 	_assert(not bool(scene.call("try_activate_valve", 1)), "Valve 1 MUST be blocked by shared 22s CD")
+
+	# D-85 生态接口验证（set_chamber_gravity / set_vacuum_mode）
+	scene.call("set_chamber_gravity", 0.5)
+	_assert(is_equal_approx(player.gravity_strength, 17.0), "set_chamber_gravity(0.5) must set gravity_strength to 17.0")
+	scene.call("set_vacuum_mode", true)
+	_assert(player.in_vacuum and boss.in_vacuum, "set_vacuum_mode(true) must sync both player and boss")
+	scene.call("set_vacuum_mode", false)
+	scene.call("set_chamber_gravity", 0.0)
+	_assert(is_zero_approx(player.gravity_strength) and not player.in_vacuum and not boss.in_vacuum, "Restoring 0.0g pressurized must clear vacuum & gravity")
 
 	# 10. 击败防复活 + R 秒重打恢复 108/108 & time_scale == 1.0！
 	boss.apply_damage_with_phase_lock(80, &"prism_bolt_snipe")
