@@ -314,10 +314,12 @@ func _run_checks() -> void:
 	for p in get_nodes_in_group(&"enemy_projectiles"):
 		p.queue_free()
 
-	# 6. ★ D-60 吞弹真时停 + 反吐 4 HP 直伤 + 0.8s 短晕（绝不进 pinball_vulnerable！）
+	# 6. ★ D-60 吞弹真时停 + 短保护帧（0.08s 仍须连弹 3 次！）+ 默认瞄准 Boss 与 ±18° 辅助瞄准 + 反吐 4 HP 直伤 + 0.8s 短晕（绝不进 pinball_vulnerable！）
 	Engine.time_scale = 1.0
 	_clear_inputs()
-	player.reset_for_playground(Vector3(-8.4, 0.85, 0.0))
+	boss.global_position = Vector3(8.0, 2.0, 0.0)
+	player.reset_for_playground(Vector3(-4.0, 0.85, 0.0))
+	player.facing = -1.0 # 故意背对 Boss，验证无方向键默认自动锁向 Boss！
 	player._parry_window_timer = 0.24
 	player._parry_tier = &"light"
 	var test_proj := EnemyProjectile.new()
@@ -326,6 +328,14 @@ func _run_checks() -> void:
 	var swallow_res: String = player.receive_projectile(test_proj)
 	test_proj.free()
 	_assert(swallow_res == "parried" and player.has_swallowed_projectile and is_equal_approx(Engine.time_scale, 0.0), "D-60 swallow must freeze time_scale == 0.0")
+	_assert(player._invuln_timer <= 0.10, "Parry success i-frames must stay short (<= 0.10s) so 3-shot volleys require 3 parries (got %.2f)" % player._invuln_timer)
+	var auto_aim: Vector3 = player._get_swallow_aim_dir()
+	var expect_dir: Vector3 = (boss.get_hit_center() - player.global_position).normalized()
+	_assert(auto_aim.dot(expect_dir) >= 0.99, "Default swallow aim with no input must target Boss (dot=%.3f)" % auto_aim.dot(expect_dir))
+	var off_aim: Vector3 = player._resolve_swallow_aim_dir(Vector2(expect_dir.x, expect_dir.y).rotated(deg_to_rad(12.0)))
+	_assert(off_aim.dot(expect_dir) >= 0.99, "Manual swallow aim within 18 deg must softly magnetize onto Boss (dot=%.3f)" % off_aim.dot(expect_dir))
+	var far_aim: Vector3 = player._resolve_swallow_aim_dir(Vector2(0.0, 1.0))
+	_assert(far_aim.dot(Vector3.UP) >= 0.99, "Manual swallow aim outside 18 deg must keep exact manual direction")
 	player._tick_swallow_freeze(EevoPlayer.SWALLOW_AIM_DURATION * 0.5)
 	_assert(player.get_swallow_arrow_ratio() >= 0.40 and player.get_swallow_arrow_ratio() <= 0.60, "D-60 arrow must shrink linearly")
 	player._tick_swallow_freeze(EevoPlayer.SWALLOW_AIM_DURATION * 0.6)

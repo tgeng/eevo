@@ -2837,9 +2837,9 @@ func _trigger_light_vs_heavy_guard_break(enemy: Node3D) -> void:
 
 
 func _trigger_parry_success(enemy: Node3D = null, emit_hitstop: bool = true, parry_tier: StringName = &"light") -> void:
-	# 任一弹反成功：绝对零后摇！立刻清空窗口、冷却、后摇（0.0s），赋予短无敌防同波连弹偷血，回满 100% 蓝、解除力竭并 +1 爆槽！
+	# 任一弹反成功：绝对零后摇！立刻清空窗口、冷却、后摇（0.0s），仅给极短 0.08s 防同帧叠伤（三连弹仍须连续弹反 3 次！），回满蓝、解除力竭并 +1 爆槽！
 	_consume_parry_success()
-	_invuln_timer = maxf(_invuln_timer, 0.35)
+	_invuln_timer = maxf(_invuln_timer, 0.08)
 	_air_dash_available = true
 	gain_overcharge(1)
 	_refill_normal_energy(max_normal_energy)
@@ -2969,7 +2969,12 @@ func _tick_swallow_freeze(raw_dt: float) -> void:
 		return
 	var aim_2d: Vector2 = get_dash_aim_vector()
 	if aim_2d.length_squared() > 0.0225:
-		_swallow_last_aim_dir = aim_2d.normalized()
+		var assisted: Vector3 = _resolve_swallow_aim_dir(aim_2d)
+		_swallow_last_aim_dir = Vector2(assisted.x, assisted.y).normalized()
+	else:
+		# 未推方向键时默认持续锁向附近高价值目标（Boss / 标注机关）
+		var auto_dir: Vector3 = _resolve_swallow_aim_dir(Vector2.ZERO)
+		_swallow_last_aim_dir = Vector2(auto_dir.x, auto_dir.y).normalized()
 
 	var holding_tuck: bool = Input.is_action_pressed(&"bell_tuck")
 	if holding_tuck:
@@ -3044,9 +3049,67 @@ func _clear_swallow_state() -> void:
 func _get_swallow_aim_dir() -> Vector3:
 	var aim_2d: Vector2 = get_dash_aim_vector()
 	if aim_2d.length_squared() > 0.0225:
-		return Vector3(aim_2d.x, aim_2d.y, 0.0).normalized()
+		return _resolve_swallow_aim_dir(aim_2d)
 	if has_swallowed_projectile and _swallow_last_aim_dir.length_squared() > 0.0225:
 		return Vector3(_swallow_last_aim_dir.x, _swallow_last_aim_dir.y, 0.0).normalized()
+	return _resolve_swallow_aim_dir(Vector2.ZERO)
+
+
+## 通用吞弹高价值目标默认瞄准 & 软瞄准辅助（cos 18° ≈ 0.951；无方向键自动锁高价值目标，有方向键轻度磁吸！）
+func _resolve_swallow_aim_dir(manual_dir: Vector2) -> Vector3:
+	var has_manual: bool = manual_dir.length_squared() > 0.0225
+	var m_norm: Vector2 = manual_dir.normalized() if has_manual else Vector2.ZERO
+	var p_origin := Vector2(global_position.x, global_position.y)
+	var best_dir := Vector2.ZERO
+	var best_score: float = -1.0
+	var max_dist: float = 34.0
+	var assist_cos: float = 0.951 # ±18° 轻度磁吸辅助
+
+	var candidates: Array[Dictionary] = []
+	for grp in [&"swallow_targets", &"high_value_targets"]:
+		for node in get_tree().get_nodes_in_group(grp):
+			if node is Node3D and is_instance_valid(node) and not node.is_queued_for_deletion():
+				candidates.append({"node": node as Node3D, "priority": 2.0})
+	for node in get_tree().get_nodes_in_group(&"enemies"):
+		if not (node is Node3D) or not is_instance_valid(node) or node.is_queued_for_deletion():
+			continue
+		if _enemy_is_defeated(node):
+			continue
+		var enemy := node as Node3D
+		var is_boss: bool = enemy.is_in_group(&"bosses")
+		if not is_boss and "max_hp" in enemy:
+			var mh: Variant = enemy.get("max_hp")
+			if mh != null and int(mh) >= 10:
+				is_boss = true
+		candidates.append({"node": enemy, "priority": 3.0 if is_boss else 1.5})
+
+	for entry in candidates:
+		var target := entry["node"] as Node3D
+		var target_c: Vector3 = _enemy_hit_center(target)
+		var delta_2d := Vector2(target_c.x - p_origin.x, target_c.y - p_origin.y)
+		var dist: float = delta_2d.length()
+		if dist < 0.05 or dist > max_dist:
+			continue
+		var dir: Vector2 = delta_2d / dist
+		var priority: float = float(entry["priority"])
+		if has_manual:
+			var align: float = m_norm.dot(dir)
+			if align < assist_cos:
+				continue
+			var score: float = align * 10.0 + priority - dist * 0.02
+			if score > best_score:
+				best_score = score
+				best_dir = dir
+		else:
+			var score: float = priority * 10.0 - dist * 0.15
+			if score > best_score:
+				best_score = score
+				best_dir = dir
+
+	if best_dir.length_squared() > 0.01:
+		return Vector3(best_dir.x, best_dir.y, 0.0).normalized()
+	if has_manual:
+		return Vector3(m_norm.x, m_norm.y, 0.0).normalized()
 	return Vector3(facing if absf(facing) > 0.05 else 1.0, 0.0, 0.0)
 
 
