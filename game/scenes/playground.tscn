@@ -1,4 +1,4 @@
-[gd_scene load_steps=110 format=3]
+[gd_scene load_steps=115 format=3]
 
 [ext_resource type="Script" path="res://scripts/playground.gd" id="1_pg"]
 [ext_resource type="Script" path="res://scripts/audio_chime.gd" id="2_audio"]
@@ -467,6 +467,30 @@ size = Vector3(7.0, 0.65, 2.6)
 [sub_resource type="BoxMesh" id="Mesh_magnet_ceil_rail"]
 size = Vector3(6.8, 0.08, 2.66)
 
+[sub_resource type="StandardMaterial3D" id="Mat_hazard_bounce"]
+albedo_color = Color(0.76, 0.14, 0.22, 1)
+roughness = 0.34
+emission_enabled = true
+emission = Color(0.92, 0.18, 0.26, 1)
+emission_energy_multiplier = 0.65
+
+[sub_resource type="StandardMaterial3D" id="Mat_hazard_gold"]
+albedo_color = Color(1.0, 0.84, 0.26, 1)
+metallic = 0.72
+roughness = 0.25
+emission_enabled = true
+emission = Color(1.0, 0.82, 0.22, 1)
+emission_energy_multiplier = 0.85
+
+[sub_resource type="BoxShape3D" id="Shape_hazard_wall"]
+size = Vector3(0.75, 4.2, 2.6)
+
+[sub_resource type="BoxMesh" id="Mesh_hazard_wall"]
+size = Vector3(0.75, 4.2, 2.6)
+
+[sub_resource type="BoxMesh" id="Mesh_hazard_stripe"]
+size = Vector3(0.82, 0.24, 2.68)
+
 [node name="Playground" type="Node3D"]
 script = ExtResource("1_pg")
 
@@ -901,6 +925,75 @@ surface_material_override/0 = SubResource("Mat_magnet_body")
 position = Vector3(0.0, -0.31, 0.0)
 mesh = SubResource("Mesh_magnet_ceil_rail")
 surface_material_override/0 = SubResource("Mat_magnet_rail")
+
+[node name="HazardBounceWall" type="StaticBody3D" parent="Geometry"]
+position = Vector3(22.8, 7.6, 0.0)
+script = ExtResource("4_wall")
+surface_kind = 5
+bounce_speed_min = 16.5
+bounce_speed_max = 27.0
+block_size = Vector3(0.75, 4.2, 2.6)
+
+[node name="CollisionShape3D" type="CollisionShape3D" parent="Geometry/HazardBounceWall"]
+shape = SubResource("Shape_hazard_wall")
+
+[node name="VisualRoot" type="Node3D" parent="Geometry/HazardBounceWall"]
+
+[node name="Body" type="MeshInstance3D" parent="Geometry/HazardBounceWall/VisualRoot"]
+mesh = SubResource("Mesh_hazard_wall")
+surface_material_override/0 = SubResource("Mat_hazard_bounce")
+
+[node name="GoldStripeTop" type="MeshInstance3D" parent="Geometry/HazardBounceWall/VisualRoot"]
+position = Vector3(0.0, 1.55, 0.0)
+mesh = SubResource("Mesh_hazard_stripe")
+surface_material_override/0 = SubResource("Mat_hazard_gold")
+
+[node name="GoldStripeBot" type="MeshInstance3D" parent="Geometry/HazardBounceWall/VisualRoot"]
+position = Vector3(0.0, -1.55, 0.0)
+mesh = SubResource("Mesh_hazard_stripe")
+surface_material_override/0 = SubResource("Mat_hazard_gold")
+
+[node name="SpikeL1" type="MeshInstance3D" parent="Geometry/HazardBounceWall/VisualRoot"]
+position = Vector3(-0.62, 1.0, 0.0)
+rotation = Vector3(0.0, 0.0, 1.5708)
+scale = Vector3(0.72, 0.68, 0.72)
+mesh = SubResource("Mesh_cone")
+surface_material_override/0 = SubResource("Mat_hazard_gold")
+
+[node name="SpikeL2" type="MeshInstance3D" parent="Geometry/HazardBounceWall/VisualRoot"]
+position = Vector3(-0.62, 0.0, 0.0)
+rotation = Vector3(0.0, 0.0, 1.5708)
+scale = Vector3(0.72, 0.68, 0.72)
+mesh = SubResource("Mesh_cone")
+surface_material_override/0 = SubResource("Mat_hazard_gold")
+
+[node name="SpikeL3" type="MeshInstance3D" parent="Geometry/HazardBounceWall/VisualRoot"]
+position = Vector3(-0.62, -1.0, 0.0)
+rotation = Vector3(0.0, 0.0, 1.5708)
+scale = Vector3(0.72, 0.68, 0.72)
+mesh = SubResource("Mesh_cone")
+surface_material_override/0 = SubResource("Mat_hazard_gold")
+
+[node name="SpikeR1" type="MeshInstance3D" parent="Geometry/HazardBounceWall/VisualRoot"]
+position = Vector3(0.62, 1.0, 0.0)
+rotation = Vector3(0.0, 0.0, -1.5708)
+scale = Vector3(0.72, 0.68, 0.72)
+mesh = SubResource("Mesh_cone")
+surface_material_override/0 = SubResource("Mat_hazard_gold")
+
+[node name="SpikeR2" type="MeshInstance3D" parent="Geometry/HazardBounceWall/VisualRoot"]
+position = Vector3(0.62, 0.0, 0.0)
+rotation = Vector3(0.0, 0.0, -1.5708)
+scale = Vector3(0.72, 0.68, 0.72)
+mesh = SubResource("Mesh_cone")
+surface_material_override/0 = SubResource("Mat_hazard_gold")
+
+[node name="SpikeR3" type="MeshInstance3D" parent="Geometry/HazardBounceWall/VisualRoot"]
+position = Vector3(0.62, -1.0, 0.0)
+rotation = Vector3(0.0, 0.0, -1.5708)
+scale = Vector3(0.72, 0.68, 0.72)
+mesh = SubResource("Mesh_cone")
+surface_material_override/0 = SubResource("Mat_hazard_gold")
 
 [node name="LeftBoundary" type="StaticBody3D" parent="Geometry"]
 position = Vector3(-26.0, 8.0, 0.0)
@@ -1424,7 +1517,7 @@ position = Vector3(-16.2, 3.3, 0.0)
 pixel_size = 0.012
 modulate = Color(0.95, 0.86, 0.62, 1)
 text = "出生 · 暖金存档钟
-（碰或按 RT/U 回血 & 刷新怪/墙）"
+（碰或按 Y/K 回血 & 刷新怪/墙）"
 font_size = 34
 outline_size = 8
 
@@ -1433,7 +1526,7 @@ position = Vector3(-22.2, 8.6, 0.0)
 pixel_size = 0.012
 modulate = Color(0.65, 0.90, 0.95, 1)
 text = "钟声移动台
-RT/U 敲钟移动 → LB 掐停定住"
+Y/K 敲钟移动 → LB 掐停定住"
 font_size = 32
 outline_size = 8
 
@@ -1459,7 +1552,7 @@ outline_size = 8
 position = Vector3(-3.8, 6.35, 0.0)
 pixel_size = 0.012
 modulate = Color(0.32, 0.92, 0.90, 1)
-text = "导磁合金轨｜按住 Y/K 吸墙与天花板倒走
+text = "导磁合金轨｜按住 RT/U 吸墙与天花板倒走
 静止 0 耗蓝 · 移动耗蓝 · 吸住禁跳"
 font_size = 30
 outline_size = 8
@@ -1469,7 +1562,7 @@ position = Vector3(2.8, 3.5, 0.0)
 pixel_size = 0.012
 modulate = Color(1.0, 0.82, 0.44, 1)
 text = "铜锤练习偶
-LB/L 缩钟弹反震晕 +1 爆槽 ｜ B/F 黑铁球重撞 +1 爆槽 ｜ 踩头/RB 冲撞"
+X/J 三向鞭击(下劈弹跳) ｜ LB/L 弹反震晕 +1 爆槽 ｜ LT/Q 大招(N切) ｜ B/F 重撞"
 font_size = 30
 outline_size = 8
 
@@ -1486,16 +1579,25 @@ outline_size = 8
 position = Vector3(20.6, 4.6, 0.0)
 pixel_size = 0.012
 modulate = Color(0.92, 0.94, 0.96, 1)
-text = "斜坡 B/F 滚铁球（或 B+RB 喷气 · 滚动中按 LB 弹反）
+text = "斜坡 B/F 滚铁球（或 B+RB 喷气 · 橙墙卡 LB 超速+24蓝）
 乳白脆墙碎穿 → 深炭铁墙「咣」停住"
 font_size = 30
+outline_size = 8
+
+[node name="SignHazardBounce" type="Label3D" parent="WorldSigns"]
+position = Vector3(22.2, 10.6, 0.0)
+pixel_size = 0.012
+modulate = Color(1.0, 0.36, 0.34, 1)
+text = "绯红金棘刺弹反墙（任何形态必按 LB 弹反！）
+成功：满蓝 + 1 爆槽 + 超速连弹 ｜ 失手：断势扣 1 血"
+font_size = 28
 outline_size = 8
 
 [node name="SignTower" type="Label3D" parent="WorldSigns"]
 position = Vector3(28.0, 17.6, 0.0)
 pixel_size = 0.012
 modulate = Color(1.0, 0.60, 0.24, 1)
-text = "橙墙弹球塔（铁球 100% 弹性反弹！）
+text = "橙墙弹球塔（铁球 100% 弹性反弹 · 卡 LB 1.2x +24蓝！）
 推 ←→ 微调 ±12° ｜ 普通态不乱弹"
 font_size = 32
 outline_size = 8
@@ -1504,8 +1606,8 @@ outline_size = 8
 position = Vector3(12.6, 7.0, 0.0)
 pixel_size = 0.012
 modulate = Color(1.0, 0.84, 0.42, 1)
-text = "黄铜把手｜按住 X/J 甩红围巾拉向把手（耗蓝）
-也可系住小怪当肉盾、甩飞或接 B/F 重砸"
+text = "黄铜把手｜按住 RT/U 智能拉环飞近（耗蓝 · 贴导磁墙则吸附）
+A/Space 弹射脱钩 ｜ 攻击已独立为 X/J 三向鞭击"
 font_size = 30
 outline_size = 8
 
@@ -1656,10 +1758,10 @@ theme_override_constants/separation = 3
 layout_mode = 2
 theme_override_colors/font_color = Color(0.86, 0.91, 0.96, 1)
 theme_override_font_sizes/font_size = 14
-text = "A/Space 跳/开伞/水母 ｜ B/F 黑铁球 ｜ X/J 红围巾 ｜ Y/K 磁吸 ｜ RT/U 敲钟(免费) ｜ LB/L 缩钟/弹反/哑钟 ｜ RB/Shift 冲刺/喷气 ｜ LB+RB 缩钟弹反冲刺 ｜ B+RB 铁球喷气"
+text = "A/Space 跳/开伞/水母 ｜ B/F 黑铁球 ｜ X/J 三向鞭击 ｜ Y/K 敲钟(免费) ｜ RT/U 拉环/磁吸 ｜ LT/Q 大招 ｜ LB/L 缩钟/弹反吞弹/哑钟 ｜ RB/Shift 冲刺/喷气"
 
 [node name="Line2" type="Label" parent="HUD/BottomLeft/HintPanel/VBox"]
 layout_mode = 2
 theme_override_colors/font_color = Color(0.64, 0.78, 0.86, 1)
 theme_override_font_sizes/font_size = 13
-text = "测试热键：Tab 切换爆槽上限(1~5) ｜ R 重置位置、脆墙、小怪与移动台 ｜ Esc 连按两次退出"
+text = "测试热键：N 切大招(4选1) ｜ V 切短冲/持续喷气 ｜ Tab 切爆槽上限(1~5) ｜ R 重置位置、脆墙、小怪与移动台 ｜ Esc 连按两次退出"

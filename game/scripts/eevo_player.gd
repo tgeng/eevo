@@ -2,13 +2,14 @@ class_name EevoPlayer
 extends CharacterBody3D
 
 ## eevo 核心角色控制器（锁 XY 平面 z=0 · 自定义重力 · 极简纯几何可变形态）
-## 已完整对齐 D-06 / D-17 / D-18 / D-20 / D-30 / D-31 / D-35 / D-36 / D-38 / D-39 / D-41 / D-51 / D-54 / D-55 / D-56 / D-57 / D-60：
-## - A / Space：纯净跳跃（变高跳 + 0.12s 土狼/缓冲）、下落按住开伞漂浮、空中再按水母上冲（0.12~0.35s 节奏窗口 +20% 升力 & 耗能减半！）、抓钩弹射
-## - B / F：独立重态黑铁球（纯变重不挡命！禁走跳、平地微晃、斜坡滚动、三态撞墙、堵通风口；高速撞敌 2 伤；持怪时按 B/F 重砸 2 HP + 1 爆槽！）
-## - X / J：朱砂红围巾抓钩（D-41 / D-51）——抓黄铜把手耗蓝直拉飞近（A/Space 弹射），或系住小怪当肉盾挡光弹 / 松手甩飞 / 接 B/F 重砸！
-## - Y / K：脚踝磁力环吸附导磁/铁墙表面（贴墙攀爬、内角过渡到天花板倒走；静止 0 耗蓝、移动耗蓝、吸住禁跳！）
-## - RT / U：免费敲钟（0 耗蓝），发出扩散金色声波环与程序化合成小铜钟音！
-## - LB / L：纯缩钟 / 弹反吞弹选向发射 / 哑钟（不压重变铁球！按瞬间免费掐停 RT 钟声；有能量时开 0.25s 金钟弹反窗；精准弹反光弹会吞入钟内进入慢镜 360° 瞄准反吐，D-60！）
+## 已完整对齐 D-06 / D-17 / D-18 / D-20 / D-30 / D-31 / D-35 / D-36 / D-38 / D-39 / D-41 / D-51 / D-54 / D-55 / D-56 / D-57 / D-60 / D-62 / D-63：
+## - A / Space：纯净跳跃（变高跳 + 0.12s 土狼/缓冲）、下落按住开伞漂浮、空中再按水母上冲（0.12~0.35s 节奏窗口 +20% 升力 & 耗能减半！）、拉环弹射
+## - B / F：独立重态黑铁球（纯变重不挡命！禁走跳、平地微晃、斜坡滚动、三态撞墙、堵通风口；高速撞敌 2 伤）
+## - X / J：专用朱砂红围巾三向鞭击（0 耗蓝，力竭可用！上/下劈/水平；空中下劈命中敌人或尖刺可 pogo 弹起并刷新二段冲刺）
+## - RT / U：智能情景二合一（拉环 / 磁吸）——瞄准或在抓钩范围内拉黄铜把手（28/s 耗蓝直拉飞近）；贴近铁墙/导磁面时脚踝磁力环吸附攀爬倒走
+## - Y / K：免费敲钟（0 耗蓝），发出扩散金色声波环与程序化合成小铜钟音！
+## - LT / Q：爆槽大招（每次耗 1 格 100.0 爆槽，按 N 切换 4 种：洪钟震波 / 裂空鸣炮 / 金钟回春 / 千钧流星！）
+## - LB / L：纯缩钟 / 弹反吞弹选向发射 / 哑钟（按瞬间免费掐停 Y/K 钟声；有能量时开 0.25s 金钟弹反窗；橙墙卡点 1.2x 超速+24蓝，棘刺弹反墙必按！）
 ## - RB / Shift：前期短距水平冲刺；后期（默认开启，V 键可切对比）全向冲刺 + 按住持续喷气；LB+RB = 缩钟弹反冲刺；B+RB = 黑铁球全向持续喷气重撞（D-39）！
 
 signal stats_changed
@@ -24,6 +25,10 @@ const MAX_NORMAL_ENERGY: float = 100.0
 const SWALLOW_AIM_DURATION: float = 0.85
 const SWALLOW_SLOW_TIME_SCALE: float = 0.25
 const SWALLOW_SPIT_SPEED: float = 17.5
+const ATTACK_COOLDOWN: float = 0.28
+const ATTACK_POGO_SPEED: float = 12.8
+const ULTIMATE_COST: float = 100.0
+const ULTIMATE_NAMES: Array[String] = ["洪钟震波", "裂空鸣炮", "金钟回春", "千钧流星"]
 
 # 移动与跳跃参数（参考 Ori：起步急刹干脆，空中灵活不发飘）
 @export var gravity_dir: Vector3 = Vector3(0.0, -1.0, 0.0)
@@ -59,7 +64,7 @@ const SWALLOW_SPIT_SPEED: float = 17.5
 @export var magnet_move_speed: float = 5.4
 @export var magnet_move_drain: float = 16.0
 @export var magnet_detect_distance: float = 0.92
-# D-41 / D-51：朱砂红围巾抓钩（黄铜把手耗蓝直拉飞近 + 敌人系住/肉盾/甩飞/铁球重撞）
+# D-41 / D-51 / D-62：朱砂红围巾拉环（RT/U 与磁吸二合一，黄铜把手耗蓝直拉飞近）
 @export var grapple_range: float = 8.8
 @export var grapple_pull_speed: float = 21.0
 @export var grapple_pull_accel: float = 95.0
@@ -67,8 +72,9 @@ const SWALLOW_SPIT_SPEED: float = 17.5
 @export var grapple_arrive_distance: float = 1.25
 @export var grapple_arrive_pop_up: float = 10.5
 @export var swing_jump_up: float = 13.8
-@export var grab_hold_distance: float = 1.55
-@export var grab_throw_speed: float = 17.5
+# D-62：装备可切换的 4 种爆槽大招（每次耗 1 格 100.0 爆槽）
+enum UltimateType { SHOCKWAVE, CANNON, HEAL, METEOR }
+@export var equipped_ultimate: UltimateType = UltimateType.SHOCKWAVE
 
 # D-36：可变普通能量上限 & 百分比静止回能参数（默认 5.0 秒从 0% 回满至 100%，即 20% / 秒）
 @export var max_normal_energy: float = MAX_NORMAL_ENERGY
@@ -130,17 +136,22 @@ var _iron_impact_cd: float = 0.0 # D-39：持续铁球喷气顶铁墙时防每�
 var _magnet_normal: Vector3 = Vector3.UP
 var _magnet_surface: WallSurface = null
 var _magnet_is_moving: bool = false
-var _magnet_was_pressed: bool = false
 var _magnet_jump_warn_cd: float = 0.0
 var _magnet_ankle_arc_l: MeshInstance3D = null
 var _magnet_ankle_arc_r: MeshInstance3D = null
-var _grapple_was_pressed: bool = false
-var _grapple_lock_until_release: bool = false
+var _tether_was_pressed: bool = false
+var _tether_lock_until_release: bool = false
 var _swing_anchor: GrappleAnchor = null
-var _grabbed_enemy: TestEnemy = null
-var _target_enemy: TestEnemy = null
 var _scarf_tether: MeshInstance3D = null
-var _enemy_target_reticle: MeshInstance3D = null
+# D-62：X/J 三向鞭击与 LT/Q 爆槽大招状态
+var _attack_was_pressed: bool = false
+var _attack_cooldown: float = 0.0
+var _ultimate_was_pressed: bool = false
+var _meteor_active: bool = false
+var _meteor_hop_timer: float = 0.0
+var _meteor_safety_timer: float = 0.0
+var _meteor_hit_solid: bool = false
+var _meteor_dir: Vector3 = Vector3.DOWN
 # D-60：吞弹慢镜 360° 瞄准反吐状态
 var has_swallowed_projectile: bool = false
 var _swallow_aim_timer: float = 0.0
@@ -342,7 +353,7 @@ func _setup_magnet_ankle_arcs() -> void:
 		_right_leg.add_child(_magnet_ankle_arc_r)
 
 
-## 动态创建朱砂红围巾绳索与敌人锁定准星（top_level 世界空间绘制，零 .tscn 改动）
+## 动态创建朱砂红围巾拉环绳索（top_level 世界空间绘制，零 .tscn 改动）
 func _setup_scarf_tether() -> void:
 	if _scarf_tether == null:
 		_scarf_tether = MeshInstance3D.new()
@@ -360,27 +371,6 @@ func _setup_scarf_tether() -> void:
 		_scarf_tether.set_surface_override_material(0, mat)
 		_scarf_tether.visible = false
 		add_child(_scarf_tether)
-
-	if _enemy_target_reticle == null:
-		_enemy_target_reticle = MeshInstance3D.new()
-		_enemy_target_reticle.name = "EnemyTargetReticle"
-		_enemy_target_reticle.top_level = true
-		var torus := TorusMesh.new()
-		torus.inner_radius = 0.62
-		torus.outer_radius = 0.70
-		torus.rings = 24
-		torus.ring_segments = 10
-		_enemy_target_reticle.mesh = torus
-		_enemy_target_reticle.rotation = Vector3(PI * 0.5, 0.0, 0.0)
-		var rmat := StandardMaterial3D.new()
-		rmat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-		rmat.albedo_color = Color(1.0, 0.66, 0.28, 0.90)
-		rmat.emission_enabled = true
-		rmat.emission = Color(1.0, 0.54, 0.22)
-		rmat.emission_energy_multiplier = 2.4
-		_enemy_target_reticle.set_surface_override_material(0, rmat)
-		_enemy_target_reticle.visible = false
-		add_child(_enemy_target_reticle)
 
 
 ## D-60：动态创建吞弹 360° 瞄准发光金青箭头（零 .tscn 改动）
@@ -472,17 +462,20 @@ func _physics_process(delta: float) -> void:
 	var just_jump: bool = (not _jump_was_pressed) and (holding_jump or Input.is_action_just_pressed(&"jump_glide"))
 	_jump_was_pressed = holding_jump
 	var released_jump: bool = Input.is_action_just_released(&"jump_glide")
-	var holding_magnet: bool = Input.is_action_pressed(&"magnet")
-	var just_magnet: bool = Input.is_action_just_pressed(&"magnet") or (holding_magnet and not _magnet_was_pressed)
-	_magnet_was_pressed = holding_magnet
-	var holding_grapple: bool = Input.is_action_pressed(&"grapple")
-	var just_grapple: bool = Input.is_action_just_pressed(&"grapple") or (holding_grapple and not _grapple_was_pressed)
-	_grapple_was_pressed = holding_grapple
+	var holding_tether_magnet: bool = Input.is_action_pressed(&"tether_magnet")
+	var just_tether_magnet: bool = (not _tether_was_pressed) and (holding_tether_magnet or Input.is_action_just_pressed(&"tether_magnet"))
+	_tether_was_pressed = holding_tether_magnet
+	var holding_attack: bool = Input.is_action_pressed(&"attack")
+	var just_attack: bool = (not _attack_was_pressed) and (holding_attack or Input.is_action_just_pressed(&"attack"))
+	_attack_was_pressed = holding_attack
+	var holding_ultimate: bool = Input.is_action_pressed(&"ultimate")
+	var just_ultimate: bool = (not _ultimate_was_pressed) and (holding_ultimate or Input.is_action_just_pressed(&"ultimate"))
+	_ultimate_was_pressed = holding_ultimate
 
 	if not holding_dash:
 		_jet_lock_until_release = false
-	if not holding_grapple:
-		_grapple_lock_until_release = false
+	if not holding_tether_magnet:
+		_tether_lock_until_release = false
 
 	# D-60：吞弹慢镜瞄准计时（使用还原后的真实 dt，避免低 time_scale 下卡死）
 	var suppress_chime: bool = false
@@ -505,29 +498,34 @@ func _physics_process(delta: float) -> void:
 	if not suppress_chime:
 		_handle_chime_input(just_chime)
 
-	# 清理已失活或击败的系住敌人
-	if _grabbed_enemy != null and (not is_instance_valid(_grabbed_enemy) or _grabbed_enemy.is_defeated):
-		_grabbed_enemy = null
-
 	if absf(move_x) > 0.1 and current_state != MoveState.IRON_BALL and current_state != MoveState.BELL_TUCK and current_state != MoveState.MAGNET:
 		facing = 1.0 if move_x > 0.0 else -1.0
 
-	# 每帧扫描最近的黄铜把手与可抓取小怪并刷新锁定准星
-	var best_target: Node3D = _find_best_grapple_target(aim_input)
+	# D-62：X / J 专用朱砂红围巾三向鞭击（0 耗蓝，力竭亦可随时挥鞭 & 空中下劈弹跳！）
+	if just_attack and _attack_cooldown <= 0.0:
+		_perform_whip_attack(aim_input)
 
-	# 1.5 红围巾抓钩触发（D-51：黄铜把手耗蓝直拉飞近，力竭禁用；小怪仍可免费系住）
-	if just_grapple and not _grapple_lock_until_release and current_state != MoveState.SWING and _grabbed_enemy == null:
-		if best_target is GrappleAnchor:
-			if _has_any_energy():
-				_begin_swing(best_target as GrappleAnchor)
-			else:
-				state_feedback.emit("能量耗尽中，需完全静止回满才可抓钩拉扯", Color(0.95, 0.42, 0.36))
-		elif best_target is TestEnemy and current_state != MoveState.IRON_BALL and current_state != MoveState.IRON_JET:
-			_begin_enemy_grab(best_target as TestEnemy)
+	# D-62：LT / Q 爆槽大招（每次耗 1 格 100.0 爆槽，按 N 切换 4 种！）
+	if just_ultimate:
+		trigger_ultimate(aim_input)
 
-	# 记录土狼时间 & 跳跃缓冲（D-57：按住 B/F 铁球、LB/L 缩钟、磁吸或荡秋千时禁跳；力竭时放行普通跳跃以防卡坑）
+	# 每帧刷新黄铜把手锁定准星（与 RT/U 智能二合一判定保持 100% 一致）
+	var tether_choice: Dictionary = _resolve_tether_magnet_choice(aim_input)
+	_refresh_anchor_reticles(tether_choice.get("anchor") as GrappleAnchor)
+
+	# 1.5 D-62：RT / U 智能二合一（优先瞄准/空中的黄铜把手拉扯，否则贴墙吸附导磁/铁墙）
 	var can_use_energy: bool = _has_any_energy()
-	var allow_tuck_block_jump: bool = ((holding_iron_ball or holding_tuck) and can_use_energy) or (current_state == MoveState.MAGNET and holding_magnet and can_use_energy) or current_state == MoveState.SWING
+	if just_tether_magnet and not _tether_lock_until_release and current_state != MoveState.SWING and current_state != MoveState.MAGNET:
+		if not can_use_energy:
+			if not tether_choice.is_empty():
+				state_feedback.emit("能量耗尽中，需完全静止回满才可拉环或磁吸", Color(0.95, 0.42, 0.36))
+		elif tether_choice.get("mode", "") == "anchor":
+			_begin_swing(tether_choice.get("anchor") as GrappleAnchor)
+		elif tether_choice.get("mode", "") == "magnet":
+			_enter_magnet(tether_choice.get("hit") as Dictionary)
+
+	# 记录土狼时间 & 跳跃缓冲（D-57：按住 B/F 铁球、LB/L 缩钟、磁吸或拉环时禁跳；力竭时放行普通跳跃以防卡坑）
+	var allow_tuck_block_jump: bool = ((holding_iron_ball or holding_tuck) and can_use_energy) or (current_state == MoveState.MAGNET and holding_tether_magnet and can_use_energy) or current_state == MoveState.SWING
 	if is_on_floor():
 		_coyote_timer = coyote_time
 		_air_dash_available = true
@@ -539,18 +537,7 @@ func _physics_process(delta: float) -> void:
 	var want_iron_ball: bool = can_use_energy and holding_iron_ball
 	var want_bell_tuck: bool = can_use_energy and holding_tuck and not holding_iron_ball
 
-	# 持怪期间：若未进入铁球/喷气重撞，松开 X/J 则按方向甩飞
-	if _grabbed_enemy != null and not holding_grapple and not want_iron_ball:
-		_release_grabbed_enemy(aim_input)
-
-	# 持怪期间按下 B/F：直接触发铁球重砸（2 HP + 1 爆槽，解除系住）
-	if _grabbed_enemy != null and just_iron_ball and can_use_energy:
-		_smash_grabbed_enemy_if_any()
-
-	if just_magnet and not can_use_energy:
-		state_feedback.emit("能量耗尽中，需完全静止回满才可磁吸", Color(0.95, 0.42, 0.36))
-
-	# 1. 按下 LB / L（D-57 纯缩钟弹反 + 哑钟）：永远免费掐停 RT 钟声；即使已按住 B 变黑铁球滚动时也可开 0.25s 金钟弹反窗！
+	# 1. 按下 LB / L（D-57 纯缩钟弹反 + 哑钟）：永远免费掐停 Y/K 钟声；即使已按住 B 变黑铁球滚动时也可开 0.25s 金钟弹反窗！
 	if just_tuck:
 		var was_chiming: bool = is_chiming
 		stop_chime(true)
@@ -581,7 +568,9 @@ func _physics_process(delta: float) -> void:
 			state_feedback.emit("能量耗尽中，需完全静止回满才可冲刺", Color(0.95, 0.42, 0.36))
 
 	# 3. 执行当前状态机与物理运动
-	if _continuous_jet_active and jet_mode_unlocked:
+	if _meteor_active:
+		_process_meteor_slam(delta)
+	elif _continuous_jet_active and jet_mode_unlocked:
 		var is_iron_jet: bool = holding_iron_ball
 		_continuous_jet_is_iron = is_iron_jet
 		var drain_rate: float = iron_jet_continuous_drain if is_iron_jet else jet_continuous_drain
@@ -649,8 +638,8 @@ func _physics_process(delta: float) -> void:
 		else:
 			_process_bell_tuck(delta)
 	elif current_state == MoveState.SWING:
-		_process_swing(delta, holding_grapple, just_jump)
-	elif _should_process_magnet(holding_magnet):
+		_process_swing(delta, holding_tether_magnet, just_jump)
+	elif _should_process_magnet(holding_tether_magnet, aim_input):
 		_process_magnet(delta, move_x, aim_input, just_jump)
 	else:
 		if current_state == MoveState.IRON_BALL:
@@ -659,11 +648,14 @@ func _physics_process(delta: float) -> void:
 			_exit_bell_tuck()
 		_process_normal_air_ground(delta, move_x, just_jump and not allow_tuck_block_jump, holding_jump and not allow_tuck_block_jump, released_jump)
 
-	# 4. 移动与碰撞（高速铁球/喷气启用多子步防穿墙 + 撞前速度判定三态墙！）
+	# 4. 移动与碰撞（高速铁球/喷气启用多子步防穿墙 + 撞前速度判定三态/棘刺墙！）
 	_perform_move_and_collide(delta, move_x)
 
-	# 4.2. 若红围巾正系住小怪，平滑牵引到身前（肉盾挡光弹 / 随时甩飞或接 B/F 重砸）
-	_update_grabbed_enemy(delta)
+	# 4.2. 千钧流星大招落地 / 撞实墙时引爆 5.5m 震波
+	if _meteor_active and _meteor_hop_timer <= 0.0:
+		var landed_slam: bool = _meteor_hit_solid or (gravity_strength > 0.001 and is_on_floor())
+		if landed_slam or _meteor_safety_timer <= 0.0:
+			_detonate_meteor_impact(want_iron_ball)
 
 	# 4.5. 静止慢回能（D-35：在状态机与碰撞落地/速度更新后判定，避免 1 帧闪烁；含 0g 空中悬停静止）
 	_handle_energy_regen(delta, move_x, aim_input)
@@ -706,6 +698,9 @@ func _tick_timers(delta: float) -> void:
 	_bounce_dir_lock_timer = maxf(0.0, _bounce_dir_lock_timer - delta)
 	_iron_impact_cd = maxf(0.0, _iron_impact_cd - delta)
 	_magnet_jump_warn_cd = maxf(0.0, _magnet_jump_warn_cd - delta)
+	_attack_cooldown = maxf(0.0, _attack_cooldown - delta)
+	if _meteor_active:
+		_meteor_safety_timer = maxf(0.0, _meteor_safety_timer - delta)
 	if _bounce_same_wall_cd <= 0.0:
 		_last_bounce_wall = null
 	if is_chiming:
@@ -768,7 +763,7 @@ func apply_regen_duration_multiplier(factor: float) -> void:
 
 func _handle_chime_input(just_chime: bool) -> void:
 	if just_chime:
-		# RT / U 敲钟彻底免费 0 耗蓝！
+		# Y / K 敲钟彻底免费 0 耗蓝！
 		is_chiming = true
 		_chime_timer = 2.6
 		_chime_ring_progress = 0.0
@@ -891,10 +886,11 @@ func _exit_bell_tuck() -> void:
 
 
 func _enter_iron_ball() -> void:
-	# 保留进入前的全部水平动能，并清空跳跃缓冲与水母/滑翔/磁吸/摆荡残留！
+	# 保留进入前的全部水平动能，并清空跳跃缓冲与水母/滑翔/磁吸/拉环残留！
+	if current_state == MoveState.MAGNET or current_state == MoveState.SWING:
+		_tether_lock_until_release = true
 	_exit_magnet()
 	_exit_swing()
-	_smash_grabbed_enemy_if_any()
 	current_state = MoveState.IRON_BALL
 	_was_gliding = false
 	_jelly_pulse_timer = 0.0
@@ -909,15 +905,16 @@ func _exit_iron_ball() -> void:
 	_wobble_time = 0.0
 
 
-## 判断本帧是否进入或维持磁吸状态；松开 B/F 或没能量时立即干净退出
-func _should_process_magnet(holding_magnet: bool) -> bool:
+## 判断本帧是否进入或维持磁吸状态；松开 RT/U 或没能量时立即干净退出
+func _should_process_magnet(holding_tether: bool, aim_input: Vector2 = Vector2.ZERO) -> bool:
 	if current_state == MoveState.MAGNET:
-		if not holding_magnet or not _has_any_energy():
+		if not holding_tether or not _has_any_energy():
 			_exit_magnet()
 			return false
 		return true
-	if holding_magnet and _has_any_energy():
-		var hit: Dictionary = _find_magnetic_surface(global_position)
+	if holding_tether and not _tether_lock_until_release and _has_any_energy():
+		var pref_normal: Vector3 = -Vector3(aim_input.x, aim_input.y, 0.0) if aim_input.length_squared() > 0.04 else Vector3.ZERO
+		var hit: Dictionary = _find_magnetic_surface(global_position, pref_normal)
 		if not hit.is_empty():
 			_enter_magnet(hit)
 			return true
@@ -1018,7 +1015,7 @@ func _process_magnet(delta: float, move_x: float, aim_input: Vector2, just_jump:
 		_jump_buffer_timer = 0.0
 		if _magnet_jump_warn_cd <= 0.0:
 			_magnet_jump_warn_cd = 1.0
-			state_feedback.emit("磁吸时不能跳！松开 Y/K 下落再跳", Color(0.98, 0.78, 0.32))
+			state_feedback.emit("磁吸时不能跳！松开 RT/U 下落再跳", Color(0.98, 0.78, 0.32))
 
 	var input_vec := Vector3(move_x, aim_input.y, 0.0)
 	var ray_origin := Vector3(global_position.x, global_position.y, 0.0)
@@ -1148,34 +1145,41 @@ func _is_iron_jet_active() -> bool:
 	return _jet_timer > 0.0 or (_continuous_jet_active and _continuous_jet_is_iron)
 
 
-## 扫描 XY 平面抓钩范围内最近的黄铜把手与未击败小怪，并同步刷新准星
-func _find_best_grapple_target(aim_input: Vector2) -> Node3D:
-	var best_node: Node3D = null
-	var best_score: float = INF
-	var best_anchor: GrappleAnchor = null
-	var best_enemy: TestEnemy = null
+## D-62：RT / U 智能二合一目标解析（瞄准或空中无贴墙时选黄铜把手，贴导磁/铁墙时优先吸附墙面）
+func _resolve_tether_magnet_choice(aim_input: Vector2) -> Dictionary:
+	if current_state == MoveState.SWING and _swing_anchor != null and is_instance_valid(_swing_anchor):
+		return {"mode": "anchor", "anchor": _swing_anchor}
 
-	var pref_dir: Vector2 = aim_input.normalized() if aim_input.length_squared() > 0.04 else Vector2(facing, 0.35).normalized()
+	var has_aim: bool = aim_input.length_squared() > 0.04
+	var aim_norm: Vector2 = aim_input.normalized() if has_aim else Vector2(facing, 0.35).normalized()
+
+	# 1. 有方向输入时：优先找与摇杆/方向键同向的黄铜把手 (align > 0.25)
+	if has_aim:
+		var aimed_anchor: GrappleAnchor = _find_best_grapple_anchor(aim_norm, 0.25)
+		if aimed_anchor != null:
+			return {"mode": "anchor", "anchor": aimed_anchor}
+		var aimed_mag: Dictionary = _find_magnetic_surface(global_position, -Vector3(aim_norm.x, aim_norm.y, 0.0))
+		if not aimed_mag.is_empty():
+			return {"mode": "magnet", "hit": aimed_mag}
+		return {}
+
+	# 2. 无方向输入（中性按键）时：若脚边/身边正贴着导磁墙则就近磁吸，否则抓取范围内的黄铜把手（偏好面朝+斜上）
+	var neutral_mag: Dictionary = _find_magnetic_surface(global_position)
+	if not neutral_mag.is_empty():
+		return {"mode": "magnet", "hit": neutral_mag}
+	var neutral_anchor: GrappleAnchor = _find_best_grapple_anchor(aim_norm, -1.0)
+	if neutral_anchor != null:
+		return {"mode": "anchor", "anchor": neutral_anchor}
+	return {}
+
+
+## 扫描 XY 平面抓钩范围内最契合方向的黄铜把手
+func _find_best_grapple_anchor(pref_dir: Vector2, min_align: float = -1.0) -> GrappleAnchor:
+	var best_anchor: GrappleAnchor = null
+	var best_score: float = INF
 	var player_pos := Vector2(global_position.x, global_position.y)
 
-	var anchors := get_tree().get_nodes_in_group(&"grapple_anchors")
-	if current_state == MoveState.SWING and _swing_anchor != null and is_instance_valid(_swing_anchor):
-		for node in anchors:
-			var a := node as GrappleAnchor
-			if a != null:
-				a.set_targeted(a == _swing_anchor)
-		_target_enemy = null
-		return _swing_anchor
-
-	if _grabbed_enemy != null and is_instance_valid(_grabbed_enemy) and not _grabbed_enemy.is_defeated:
-		for node in anchors:
-			var a := node as GrappleAnchor
-			if a != null:
-				a.set_targeted(false)
-		_target_enemy = null
-		return _grabbed_enemy
-
-	for node in anchors:
+	for node in get_tree().get_nodes_in_group(&"grapple_anchors"):
 		var anchor := node as GrappleAnchor
 		if anchor == null or not is_instance_valid(anchor):
 			continue
@@ -1184,40 +1188,24 @@ func _find_best_grapple_target(aim_input: Vector2) -> Node3D:
 		if dist > grapple_range or dist < 0.05:
 			continue
 		var align: float = (offset / dist).dot(pref_dir)
+		if align < min_align:
+			continue
 		var score: float = dist - align * 3.8
 		if score < best_score:
 			best_score = score
-			best_node = anchor
 			best_anchor = anchor
-			best_enemy = null
+	return best_anchor
 
-	for node in get_tree().get_nodes_in_group(&"enemies"):
-		var enemy := node as TestEnemy
-		if enemy == null or not is_instance_valid(enemy) or enemy.is_defeated or enemy.is_grabbed:
-			continue
-		var offset := Vector2(enemy.global_position.x, enemy.global_position.y) - player_pos
-		var dist: float = offset.length()
-		if dist > grapple_range or dist < 0.05:
-			continue
-		var align: float = (offset / dist).dot(pref_dir)
-		var score: float = dist - align * 3.8
-		if score < best_score:
-			best_score = score
-			best_node = enemy
-			best_anchor = null
-			best_enemy = enemy
 
-	for node in anchors:
+func _refresh_anchor_reticles(targeted: GrappleAnchor) -> void:
+	for node in get_tree().get_nodes_in_group(&"grapple_anchors"):
 		var anchor := node as GrappleAnchor
 		if anchor != null:
-			anchor.set_targeted(anchor == best_anchor)
-	_target_enemy = best_enemy
-	return best_node
+			anchor.set_targeted(anchor == targeted)
 
 
 func _begin_swing(anchor: GrappleAnchor) -> void:
 	_exit_magnet()
-	_drop_grabbed_enemy_silently()
 	_continuous_jet_active = false
 	_continuous_jet_is_iron = false
 	_dash_timer = 0.0
@@ -1233,7 +1221,7 @@ func _begin_swing(anchor: GrappleAnchor) -> void:
 	if absf(to_anchor.x) > 0.05:
 		facing = 1.0 if to_anchor.x > 0.0 else -1.0
 	current_state = MoveState.SWING
-	state_feedback.emit("红围巾拉扯飞近！（耗蓝 · A/Space 弹射 · 松手脱钩）", Color(0.95, 0.72, 0.34))
+	state_feedback.emit("红围巾拉环飞近！（耗蓝 · A/Space 弹射 · 松手脱钩）", Color(0.95, 0.72, 0.34))
 
 
 func _exit_swing() -> void:
@@ -1242,7 +1230,7 @@ func _exit_swing() -> void:
 		current_state = MoveState.NORMAL
 
 
-func _process_swing(delta: float, holding_grapple: bool, just_jump: bool) -> void:
+func _process_swing(delta: float, holding_tether: bool, just_jump: bool) -> void:
 	if _swing_anchor == null or not is_instance_valid(_swing_anchor):
 		_exit_swing()
 		return
@@ -1254,13 +1242,13 @@ func _process_swing(delta: float, holding_grapple: bool, just_jump: bool) -> voi
 		_air_dash_available = true
 		_coyote_timer = 0.0
 		_jump_buffer_timer = 0.0
-		_grapple_lock_until_release = true
+		_tether_lock_until_release = true
 		_exit_swing()
 		state_feedback.emit("红围巾弹射！", Color(0.98, 0.80, 0.38))
 		return
 
-	# 2. 松开 X / J：保留顺滑前冲脱钩！
-	if not holding_grapple:
+	# 2. 松开 RT / U：保留顺滑前冲脱钩！
+	if not holding_tether:
 		velocity *= 0.92
 		var rel_spd: float = velocity.length()
 		if rel_spd > 24.0:
@@ -1272,7 +1260,7 @@ func _process_swing(delta: float, holding_grapple: bool, just_jump: bool) -> voi
 	# 3. 持续拉扯消耗能量（先扣普通蓝条，不够再扣爆槽；力竭或耗尽时干净脱钩）
 	if not _spend_energy(grapple_pull_drain * delta) or not _has_any_energy():
 		velocity *= 0.65
-		_grapple_lock_until_release = true
+		_tether_lock_until_release = true
 		_exit_swing()
 		if not energy_exhausted:
 			state_feedback.emit("能量不足，红围巾脱钩", Color(0.65, 0.85, 0.90))
@@ -1292,7 +1280,7 @@ func _process_swing(delta: float, holding_grapple: bool, just_jump: bool) -> voi
 		_air_dash_available = true
 		_coyote_timer = 0.0
 		_jump_buffer_timer = 0.0
-		_grapple_lock_until_release = true
+		_tether_lock_until_release = true
 		_exit_swing()
 		state_feedback.emit("红围巾拉扯到位弹起！", Color(0.98, 0.80, 0.38))
 		return
@@ -1304,108 +1292,390 @@ func _process_swing(delta: float, holding_grapple: bool, just_jump: bool) -> voi
 	velocity = velocity.move_toward(target_vel, grapple_pull_accel * delta)
 
 
-func _begin_enemy_grab(enemy: TestEnemy) -> void:
-	_exit_swing()
-	_grabbed_enemy = enemy
-	enemy.begin_grab()
-	state_feedback.emit("围巾系住小怪！（挡光弹 / 松手甩飞 / B·F 重砸）", Color(0.95, 0.62, 0.34))
+## D-62：X / J 专用三向朱砂红围巾鞭击（0 耗蓝，力竭可用；空中下劈命中敌人或尖刺可弹起并刷新冲刺）
+func _perform_whip_attack(aim_input: Vector2) -> void:
+	_attack_cooldown = ATTACK_COOLDOWN
+	var slash_dir: Vector3 = Vector3(facing if absf(facing) > 0.05 else 1.0, 0.0, 0.0)
+	if Input.is_action_pressed(&"move_up") or aim_input.y > 0.5:
+		slash_dir = Vector3.UP
+	elif (Input.is_action_pressed(&"move_down") or aim_input.y < -0.5) and not is_on_floor():
+		slash_dir = Vector3.DOWN
 
+	_spawn_whip_slash_vfx(slash_dir)
+	if audio_chime != null:
+		audio_chime.play_whip_slash()
 
-func _update_grabbed_enemy(delta: float) -> void:
-	if _grabbed_enemy == null or not is_instance_valid(_grabbed_enemy) or _grabbed_enemy.is_defeated:
-		_grabbed_enemy = null
-		return
-	var hold_pos := global_position + Vector3(facing * grab_hold_distance, 0.25, 0.0)
-	hold_pos.z = 0.0
-	_grabbed_enemy.global_position = _grabbed_enemy.global_position.lerp(hold_pos, minf(1.0, delta * 14.0))
-	_grabbed_enemy.global_position.z = 0.0
-	_grabbed_enemy.velocity = Vector3.ZERO
-
-
-func _release_grabbed_enemy(aim_input: Vector2) -> void:
-	if _grabbed_enemy == null or not is_instance_valid(_grabbed_enemy):
-		_grabbed_enemy = null
-		return
-	var enemy: TestEnemy = _grabbed_enemy
-	_grabbed_enemy = null
-	var launch_vel: Vector3
-	if aim_input.length_squared() > 0.04:
-		var throw_dir := Vector3(aim_input.x, aim_input.y, 0.0).normalized()
-		if absf(throw_dir.y) < 0.15:
-			throw_dir = Vector3(throw_dir.x, 0.22, 0.0).normalized()
-		launch_vel = throw_dir * grab_throw_speed
-		state_feedback.emit("红围巾甩飞练习偶！", Color(1.0, 0.68, 0.28))
+	# 宽容的攻击判定框（水平约 2.4m × 1.6m，垂直方向略放宽横向容错让下劈手感更爽）
+	var box_center: Vector3
+	var half_extents: Vector2
+	if absf(slash_dir.y) > 0.5:
+		box_center = global_position + Vector3(0.0, slash_dir.y * 1.20, 0.0)
+		half_extents = Vector2(0.95, 1.20)
 	else:
-		launch_vel = Vector3(facing * 9.5, 4.5, 0.0)
-		state_feedback.emit("松手抛出练习偶", Color(0.88, 0.78, 0.62))
-	enemy.release_grab(launch_vel)
+		box_center = global_position + Vector3(slash_dir.x * 1.25, 0.05, 0.0)
+		half_extents = Vector2(1.20, 0.80)
+
+	var pogo_triggered: bool = false
+	var hit_any_enemy: bool = false
+
+	for node in get_tree().get_nodes_in_group(&"enemies"):
+		var enemy := node as TestEnemy
+		if enemy == null or not is_instance_valid(enemy) or enemy.is_defeated:
+			continue
+		var dx: float = absf(enemy.global_position.x - box_center.x)
+		var dy: float = absf(enemy.global_position.y - box_center.y)
+		if dx <= half_extents.x + 0.46 and dy <= half_extents.y + 0.72:
+			var knock_vec: Vector3 = slash_dir
+			if absf(slash_dir.y) > 0.5:
+				knock_vec = Vector3(signf(enemy.global_position.x - global_position.x) * 0.45, slash_dir.y * 0.2, 0.0)
+			if enemy.take_damage(1, knock_vec, false, false):
+				hit_any_enemy = true
+				hitstop_requested.emit(0.025)
+				camera_shake_requested.emit(0.12, 0.09)
+				if slash_dir.y < -0.5 and global_position.y > enemy.global_position.y - 0.5:
+					pogo_triggered = true
+
+	# 空中下劈命中尖刺亦可 pogo 弹起（经典空洞骑士下劈手感！）
+	if slash_dir.y < -0.5 and not is_on_floor() and not pogo_triggered:
+		for node in get_tree().get_nodes_in_group(&"spike_hazards"):
+			var spike := node as Area3D
+			if spike == null or not is_instance_valid(spike):
+				continue
+			var s_half := Vector2(1.95, 0.58)
+			var col_node := spike.get_node_or_null("CollisionShape3D") as CollisionShape3D
+			if col_node != null and col_node.shape is BoxShape3D:
+				var bs := col_node.shape as BoxShape3D
+				s_half = Vector2(bs.size.x * 0.5, bs.size.y * 0.5)
+			if absf(spike.global_position.x - box_center.x) <= half_extents.x + s_half.x and absf(spike.global_position.y - box_center.y) <= half_extents.y + s_half.y:
+				pogo_triggered = true
+				if audio_chime != null:
+					audio_chime.play_iron_clang()
+				_flash_expanding_ring(spike.global_position + Vector3(0.0, 0.45, 0.2), Color(1.0, 0.88, 0.34), 1.4, 0.18)
+				state_feedback.emit("下劈弹刺！", Color(1.0, 0.88, 0.34))
+				break
+
+	if pogo_triggered:
+		velocity.y = ATTACK_POGO_SPEED
+		_air_dash_available = true
+		_coyote_timer = 0.0
+		floor_snap_length = 0.0
+		if hit_any_enemy:
+			state_feedback.emit("下劈弹跳！（刷新空中冲刺）", Color(1.0, 0.72, 0.28))
+	elif hit_any_enemy:
+		state_feedback.emit("围巾鞭击命中！（1 伤 · 0 耗蓝）", Color(0.96, 0.48, 0.30))
 
 
-func _drop_grabbed_enemy_silently() -> void:
-	if _grabbed_enemy != null and is_instance_valid(_grabbed_enemy) and not _grabbed_enemy.is_defeated:
-		_grabbed_enemy.release_grab(Vector3.ZERO)
-	_grabbed_enemy = null
-
-
-func _smash_grabbed_enemy_if_any() -> void:
-	if _grabbed_enemy == null or not is_instance_valid(_grabbed_enemy) or _grabbed_enemy.is_defeated:
-		_grabbed_enemy = null
+## 生成 crisp 的朱砂红金边弧形鞭击光弧（0.16s 扫过淡出）
+func _spawn_whip_slash_vfx(slash_dir: Vector3) -> void:
+	var parent_node: Node = get_parent()
+	if parent_node == null:
 		return
-	var enemy: TestEnemy = _grabbed_enemy
-	_grabbed_enemy = null
-	_grapple_lock_until_release = true
-	var smash_dir := Vector3(facing, 0.35, 0.0)
-	enemy.release_grab(smash_dir.normalized() * 14.5)
-	if enemy.take_damage(2, smash_dir, true, true):
-		_on_heavy_enemy_impact(enemy)
-		state_feedback.emit("铁球重砸！系住小怪直接震飞（2伤 · +1 爆槽）", Color(1.0, 0.80, 0.24))
+	var pivot := Node3D.new()
+	pivot.name = "WhipSlashArc"
+	pivot.top_level = true
+	parent_node.add_child(pivot)
+	pivot.global_position = Vector3(global_position.x, global_position.y + 0.05, 0.35)
+	pivot.rotation = Vector3(0.0, 0.0, atan2(slash_dir.y, slash_dir.x))
+
+	var mat_red := StandardMaterial3D.new()
+	mat_red.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	mat_red.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	mat_red.albedo_color = Color(0.96, 0.30, 0.20, 0.92)
+
+	var mat_gold := StandardMaterial3D.new()
+	mat_gold.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	mat_gold.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	mat_gold.albedo_color = Color(1.0, 0.88, 0.34, 0.96)
+
+	var seg_count: int = 7
+	var radius: float = 1.68
+	var seg_box := BoxMesh.new()
+	seg_box.size = Vector3(0.24, 0.48, 0.06)
+	var edge_box := BoxMesh.new()
+	edge_box.size = Vector3(0.10, 0.50, 0.08)
+
+	for i in range(seg_count):
+		var t: float = float(i) / float(seg_count - 1)
+		var ang: float = lerpf(-0.92, 0.92, t)
+		var width_scale: float = sin(t * PI) * 0.85 + 0.25
+		var seg := MeshInstance3D.new()
+		seg.mesh = seg_box
+		seg.set_surface_override_material(0, mat_red)
+		seg.position = Vector3(cos(ang) * radius, sin(ang) * radius, 0.0)
+		seg.rotation = Vector3(0.0, 0.0, ang)
+		seg.scale = Vector3(width_scale, 1.0, 1.0)
+		pivot.add_child(seg)
+
+		var edge := MeshInstance3D.new()
+		edge.mesh = edge_box
+		edge.set_surface_override_material(0, mat_gold)
+		edge.position = Vector3(cos(ang) * (radius + 0.14), sin(ang) * (radius + 0.14), 0.02)
+		edge.rotation = Vector3(0.0, 0.0, ang)
+		edge.scale = Vector3(width_scale, 1.0, 1.0)
+		pivot.add_child(edge)
+
+	var tw := create_tween()
+	tw.set_parallel(true)
+	tw.tween_property(pivot, "scale", Vector3(1.22, 1.12, 1.0), 0.16).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+	tw.tween_property(mat_red, "albedo_color:a", 0.0, 0.16)
+	tw.tween_property(mat_gold, "albedo_color:a", 0.0, 0.16)
+	tw.chain().tween_callback(pivot.queue_free)
+
+
+## D-62：获取当前装备大招的中文名
+func get_ultimate_name() -> String:
+	var idx: int = clampi(int(equipped_ultimate), 0, ULTIMATE_NAMES.size() - 1)
+	return ULTIMATE_NAMES[idx]
+
+
+## D-62：按 N 键循环切换 4 种爆槽大招
+func cycle_ultimate() -> void:
+	var next_idx: int = (int(equipped_ultimate) + 1) % ULTIMATE_NAMES.size()
+	equipped_ultimate = next_idx as UltimateType
+	state_feedback.emit("大招已切换为：%s（LT/Q 耗 1 格爆槽）" % get_ultimate_name(), Color(1.0, 0.86, 0.34))
+	stats_changed.emit()
+
+
+## D-62：LT / Q 释放当前装备的爆槽大招（每次耗 1 格 100.0 爆槽）
+func trigger_ultimate(aim_input: Vector2 = Vector2.ZERO) -> bool:
+	if current_state == MoveState.RESPAWN:
+		return false
+	if overcharge_energy < ULTIMATE_COST - 0.001:
+		state_feedback.emit("需要至少 1 格爆槽才能施放大招（弹反或重撞可攒！）", Color(0.95, 0.42, 0.36))
+		return false
+
+	overcharge_energy = maxf(0.0, overcharge_energy - ULTIMATE_COST)
+	stats_changed.emit()
+
+	match equipped_ultimate:
+		UltimateType.SHOCKWAVE:
+			_cast_ultimate_shockwave()
+		UltimateType.CANNON:
+			_cast_ultimate_cannon(aim_input)
+		UltimateType.HEAL:
+			_cast_ultimate_heal()
+		UltimateType.METEOR:
+			_cast_ultimate_meteor(aim_input)
+	return true
+
+
+func _cast_ultimate_shockwave() -> void:
+	_apply_radial_blast(global_position, 6.2, 3, 2.5, Color(1.0, 0.88, 0.28))
+	if audio_chime != null:
+		audio_chime.play_ultimate_blast()
+		audio_chime.play_parry_ding()
+	hitstop_requested.emit(0.06)
+	camera_shake_requested.emit(0.45, 0.28)
+	state_feedback.emit("洪钟震波！3 伤 + 震晕 2.5s · 碎脆墙清弹幕！", Color(1.0, 0.88, 0.28))
+
+
+func _cast_ultimate_cannon(aim_input: Vector2) -> void:
+	var dir_3d: Vector3 = resolve_dash_direction(aim_input)
+	if absf(dir_3d.x) > 0.1:
+		facing = 1.0 if dir_3d.x > 0.0 else -1.0
+	var parent_node: Node = get_parent()
+	if parent_node != null:
+		var proj := EnemyProjectile.new()
+		proj.name = "PlayerCannonProjectile"
+		proj.owner_enemy = null
+
+		var shape_node := CollisionShape3D.new()
+		var sph := SphereShape3D.new()
+		sph.radius = 0.36
+		shape_node.shape = sph
+		proj.add_child(shape_node)
+
+		var orb := MeshInstance3D.new()
+		orb.name = "OrbMesh"
+		var mesh := SphereMesh.new()
+		mesh.radius = 0.36
+		mesh.height = 0.72
+		orb.mesh = mesh
+		var mat := StandardMaterial3D.new()
+		mat.albedo_color = Color(1.0, 0.96, 0.56)
+		mat.emission_enabled = true
+		mat.emission = Color(0.40, 0.98, 0.92)
+		mat.emission_energy_multiplier = 4.0
+		orb.set_surface_override_material(0, mat)
+		proj.add_child(orb)
+
+		parent_node.add_child(proj)
+		proj.global_position = Vector3(global_position.x, global_position.y, 0.0) + dir_3d * 0.95
+		proj.setup_player_reflected(dir_3d, 24.0, 3, true, 1.8)
+
+	_flash_expanding_ring(global_position + Vector3(0.0, 0.0, 0.2), Color(0.46, 0.98, 0.92), 2.8, 0.26)
+	if audio_chime != null:
+		audio_chime.play_ultimate_blast()
+		audio_chime.play_parry_ding()
+	camera_shake_requested.emit(0.32, 0.20)
+	state_feedback.emit("裂空鸣炮！穿透金青重炮轰击！", Color(0.46, 0.98, 0.92))
+
+
+func _cast_ultimate_heal() -> void:
+	hp = mini(MAX_HP, hp + 2)
+	_flash_expanding_ring(global_position + Vector3(0.0, 0.0, 0.2), Color(0.38, 0.96, 0.62), 3.4, 0.42)
+	if audio_chime != null:
+		audio_chime.play_save_bell()
+	stats_changed.emit()
+	state_feedback.emit("金钟回春！恢复 +2 HP（当前 %d / %d）" % [hp, MAX_HP], Color(0.44, 0.98, 0.66))
+
+
+func _cast_ultimate_meteor(aim_input: Vector2) -> void:
+	if current_state == MoveState.MAGNET or current_state == MoveState.SWING:
+		_tether_lock_until_release = true
+	_exit_magnet()
+	_exit_swing()
+	_continuous_jet_active = false
+	_continuous_jet_is_iron = false
+	_dash_timer = 0.0
+	_jet_timer = 0.0
+	_was_gliding = false
+	_jelly_pulse_timer = 0.0
+	_jump_buffer_timer = 0.0
+	_meteor_active = true
+	_meteor_hit_solid = false
+	_meteor_safety_timer = 1.5
+	_apply_collider_mode(true)
+	current_state = MoveState.IRON_BALL
+	floor_snap_length = 0.0
+	if gravity_strength <= 0.001:
+		_meteor_dir = resolve_dash_direction(aim_input)
+		_meteor_hop_timer = 0.0
+		velocity = _meteor_dir * 28.0
+	else:
+		_meteor_dir = Vector3.DOWN
+		_meteor_hop_timer = 0.10
+		velocity = Vector3(0.0, 9.5, 0.0)
+	if audio_chime != null:
+		audio_chime.play_ultimate_blast()
+	state_feedback.emit("千钧流星！蓄势陨落！", Color(1.0, 0.68, 0.22))
+
+
+func _process_meteor_slam(delta: float) -> void:
+	_apply_collider_mode(true)
+	current_state = MoveState.IRON_BALL
+	floor_snap_length = 0.0
+	if _meteor_hop_timer > 0.0:
+		_meteor_hop_timer -= delta
+		velocity.x *= 0.85
+		velocity.y = maxf(2.0, velocity.y - 36.0 * delta)
+		if _meteor_hop_timer <= 0.0:
+			velocity = _meteor_dir * 28.0
+	else:
+		velocity = _meteor_dir * 28.0
+
+
+func _detonate_meteor_impact(holding_iron_ball: bool) -> void:
+	_meteor_active = false
+	_meteor_hop_timer = 0.0
+	_meteor_hit_solid = false
+	_apply_radial_blast(global_position, 5.5, 3, 2.0, Color(1.0, 0.70, 0.22))
+	if audio_chime != null:
+		audio_chime.play_iron_clang()
+		audio_chime.play_ultimate_blast()
+	hitstop_requested.emit(0.07)
+	camera_shake_requested.emit(0.50, 0.30)
+	velocity = Vector3.ZERO
+	if holding_iron_ball and _has_any_energy():
+		_apply_collider_mode(true)
+		current_state = MoveState.IRON_BALL
+	else:
+		_apply_collider_mode(false)
+		current_state = MoveState.NORMAL
+	state_feedback.emit("千钧流星轰地！5.5m 震波重创 & 碎墙！", Color(1.0, 0.72, 0.22))
+
+
+## 大招通用范围冲击：震伤/震晕敌人、震碎脆墙、清除敌方光弹并扩散光环
+func _apply_radial_blast(center: Vector3, radius: float, damage: int, stun_sec: float, ring_color: Color) -> void:
+	_flash_expanding_ring(center + Vector3(0.0, 0.0, 0.25), ring_color, radius, 0.38)
+	for node in get_tree().get_nodes_in_group(&"enemies"):
+		var enemy := node as TestEnemy
+		if enemy == null or not is_instance_valid(enemy) or enemy.is_defeated:
+			continue
+		var diff: Vector3 = enemy.global_position - center
+		diff.z = 0.0
+		if diff.length() <= radius:
+			var push_dir: Vector3 = diff.normalized() if diff.length_squared() > 0.01 else Vector3.RIGHT
+			enemy.take_damage(damage, push_dir, true, true)
+			enemy.apply_stun(stun_sec, push_dir)
+	for node in get_tree().get_nodes_in_group(&"brittle_walls"):
+		var wall := node as WallSurface
+		if wall == null or not is_instance_valid(wall) or wall.is_broken:
+			continue
+		var diff: Vector3 = wall.global_position - center
+		diff.z = 0.0
+		if diff.length() <= radius:
+			var blast_dir: Vector3 = diff.normalized() if diff.length_squared() > 0.01 else Vector3.RIGHT
+			wall.shatter(blast_dir)
+	for node in get_tree().get_nodes_in_group(&"enemy_projectiles"):
+		var proj := node as EnemyProjectile
+		if proj == null or not is_instance_valid(proj) or proj.is_player_reflected:
+			continue
+		var diff: Vector3 = proj.global_position - center
+		diff.z = 0.0
+		if diff.length() <= radius:
+			proj.queue_free()
+
+
+func _flash_expanding_ring(world_pos: Vector3, color: Color, target_radius: float, duration: float) -> void:
+	var parent_node: Node = get_parent()
+	if parent_node == null:
+		return
+	var ring := MeshInstance3D.new()
+	ring.top_level = true
+	var torus := TorusMesh.new()
+	torus.inner_radius = 0.86
+	torus.outer_radius = 1.0
+	torus.rings = 40
+	torus.ring_segments = 10
+	ring.mesh = torus
+	ring.rotation = Vector3(PI * 0.5, 0.0, 0.0)
+	var mat := StandardMaterial3D.new()
+	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	mat.albedo_color = Color(color.r, color.g, color.b, 0.92)
+	ring.set_surface_override_material(0, mat)
+	parent_node.add_child(ring)
+	ring.global_position = world_pos
+	ring.scale = Vector3(0.4, 0.4, 0.4)
+
+	var tw := create_tween()
+	tw.set_parallel(true)
+	tw.tween_property(ring, "scale", Vector3(target_radius, target_radius, target_radius), duration).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+	tw.tween_property(mat, "albedo_color:a", 0.0, duration)
+	tw.chain().tween_callback(ring.queue_free)
 
 
 func _update_scarf_tether() -> void:
-	if _scarf_tether != null:
-		var has_end: bool = false
-		var end_pos := Vector3.ZERO
-		if current_state == MoveState.SWING and _swing_anchor != null and is_instance_valid(_swing_anchor):
-			end_pos = _swing_anchor.global_position
-			has_end = true
-		elif _grabbed_enemy != null and is_instance_valid(_grabbed_enemy) and not _grabbed_enemy.is_defeated:
-			end_pos = _grabbed_enemy.global_position + Vector3(0.0, 0.15, 0.0)
-			has_end = true
-		if not has_end or current_state == MoveState.RESPAWN:
-			_scarf_tether.visible = false
-		else:
-			var start_pos := global_position + Vector3(0.0, 0.04, 0.0)
-			var delta_xy := Vector3(end_pos.x - start_pos.x, end_pos.y - start_pos.y, 0.0)
-			var dist: float = delta_xy.length()
-			if dist < 0.05:
-				_scarf_tether.visible = false
-			else:
-				_scarf_tether.visible = true
-				_scarf_tether.global_position = Vector3((start_pos.x + end_pos.x) * 0.5, (start_pos.y + end_pos.y) * 0.5, 0.10)
-				_scarf_tether.rotation = Vector3(0.0, 0.0, atan2(delta_xy.y, delta_xy.x))
-				_scarf_tether.scale = Vector3(dist, 1.0, 1.0)
-
-	if _enemy_target_reticle != null:
-		var show_enemy_reticle: bool = (
-			_target_enemy != null
-			and is_instance_valid(_target_enemy)
-			and not _target_enemy.is_defeated
-			and current_state != MoveState.SWING
-			and current_state != MoveState.RESPAWN
-			and _grabbed_enemy == null
-		)
-		_enemy_target_reticle.visible = show_enemy_reticle
-		if show_enemy_reticle:
-			var pulse: float = 1.0 + 0.10 * sin(_anim_time * 9.0)
-			_enemy_target_reticle.global_position = Vector3(_target_enemy.global_position.x, _target_enemy.global_position.y + 0.15, 0.35)
-			_enemy_target_reticle.scale = Vector3(pulse, pulse, 1.0)
+	if _scarf_tether == null:
+		return
+	var has_end: bool = (
+		current_state == MoveState.SWING
+		and _swing_anchor != null
+		and is_instance_valid(_swing_anchor)
+		and current_state != MoveState.RESPAWN
+	)
+	if not has_end:
+		_scarf_tether.visible = false
+		return
+	var end_pos: Vector3 = _swing_anchor.global_position
+	var start_pos := global_position + Vector3(0.0, 0.04, 0.0)
+	var delta_xy := Vector3(end_pos.x - start_pos.x, end_pos.y - start_pos.y, 0.0)
+	var dist: float = delta_xy.length()
+	if dist < 0.05:
+		_scarf_tether.visible = false
+	else:
+		_scarf_tether.visible = true
+		_scarf_tether.global_position = Vector3((start_pos.x + end_pos.x) * 0.5, (start_pos.y + end_pos.y) * 0.5, 0.10)
+		_scarf_tether.rotation = Vector3(0.0, 0.0, atan2(delta_xy.y, delta_xy.x))
+		_scarf_tether.scale = Vector3(dist, 1.0, 1.0)
 
 
 func _start_continuous_jet(aim_input: Vector2, is_iron: bool) -> void:
+	if current_state == MoveState.MAGNET or current_state == MoveState.SWING:
+		_tether_lock_until_release = true
 	_exit_magnet()
 	_exit_swing()
-	if is_iron:
-		_smash_grabbed_enemy_if_any()
 	_jet_dir = resolve_dash_direction(aim_input)
 	if absf(_jet_dir.x) > 0.15:
 		facing = 1.0 if _jet_dir.x > 0.0 else -1.0
@@ -1454,6 +1724,8 @@ func _stop_continuous_jet(exhausted: bool, holding_iron_ball: bool, holding_tuck
 func _start_dash(move_x: float) -> void:
 	if not _spend_energy(dash_cost):
 		return
+	if current_state == MoveState.MAGNET or current_state == MoveState.SWING:
+		_tether_lock_until_release = true
 	_exit_magnet()
 	_exit_swing()
 	var dir_x: float = signf(move_x) if absf(move_x) > 0.1 else facing
@@ -1473,9 +1745,10 @@ func _start_dash(move_x: float) -> void:
 func _start_iron_jet(move_x: float, holding_down: bool) -> void:
 	if not _spend_energy(jet_cost):
 		return
+	if current_state == MoveState.MAGNET or current_state == MoveState.SWING:
+		_tether_lock_until_release = true
 	_exit_magnet()
 	_exit_swing()
-	_smash_grabbed_enemy_if_any()
 	var dir_x: float = signf(move_x) if absf(move_x) > 0.1 else facing
 	facing = dir_x
 	_jet_timer = jet_duration
@@ -1515,8 +1788,7 @@ func _perform_move_and_collide(delta: float, move_x: float) -> void:
 		move_and_slide()
 		global_position.z = 0.0
 		velocity.z = 0.0
-		if is_ball_or_jet:
-			_handle_wall_collisions(pre_vel, move_x)
+		_handle_wall_collisions(pre_vel, move_x)
 	else:
 		# 多子步 move_and_collide 精确检测每一小步的撞墙法线和撞前速度
 		var step_dt: float = full_delta / float(substeps)
@@ -1548,15 +1820,17 @@ func _handle_wall_collisions(pre_vel: Vector3, move_x: float) -> void:
 			return
 
 
-## 返回 true 表示已触发三态特殊响应（碎墙/停铁/弹橙），应停止继续覆盖 velocity
+## 返回 true 表示已触发特殊墙面响应（碎墙/停铁/弹橙/棘刺弹反），应停止继续覆盖 velocity
 func _resolve_single_collision(collider_obj: Object, raw_normal: Vector3, contact_pos: Vector3, pre_vel: Vector3, move_x: float) -> bool:
 	var n := Vector3(raw_normal.x, raw_normal.y, 0.0)
 	if n.length_squared() < 0.0001:
 		return false
 	n = n.normalized()
 
-	# 直接高速撞到练习偶：2 HP + 震飞 + +1 爆槽！
-	if collider_obj is TestEnemy:
+	var is_ball_or_jet: bool = current_state == MoveState.IRON_BALL or current_state == MoveState.IRON_JET
+
+	# 直接高速撞到练习偶（仅黑铁球/喷气态）：2 HP + 震飞 + +1 爆槽！
+	if is_ball_or_jet and collider_obj is TestEnemy:
 		var enemy := collider_obj as TestEnemy
 		if not enemy.is_defeated and (pre_vel.length() >= 6.8 or _is_iron_jet_active()):
 			if enemy.take_damage(2, pre_vel, true, false):
@@ -1568,6 +1842,69 @@ func _resolve_single_collision(collider_obj: Object, raw_normal: Vector3, contac
 	var wall := collider_obj as WallSurface
 	var impact_normal_speed: float = -pre_vel.dot(n)
 	var total_speed: float = pre_vel.length()
+
+	# D-63：绯红金棘刺弹反墙（任何形态撞上都触发！必须卡瞬间按 LB 弹反，否则中断弹射并受罚！）
+	if wall.surface_kind == WallSurface.SurfaceKind.HAZARD_BOUNCE:
+		if _last_bounce_wall == wall and _bounce_same_wall_cd > 0.0:
+			return false
+		if impact_normal_speed >= 0.6 or total_speed >= 1.2:
+			_bounce_unsnap_timer = 0.16
+			global_position += n * 0.08
+			if _parry_window_timer > 0.0:
+				_parry_window_timer = 0.0
+				var reflected: Vector3 = pre_vel.bounce(n)
+				if reflected.length_squared() < 1.0 or reflected.dot(n) < 0.2 * reflected.length():
+					reflected = n
+				var base_clamped: float = clampf(total_speed, wall.bounce_speed_min, wall.bounce_speed_max)
+				var launch_speed: float = maxf(base_clamped * 1.25, 19.5)
+				velocity = reflected.normalized() * launch_speed
+				_air_dash_available = true
+				normal_energy = max_normal_energy
+				energy_exhausted = false
+				gain_overcharge(1)
+				if _continuous_jet_active and _has_any_energy():
+					_jet_dir = reflected.normalized()
+					_bounce_dir_lock_timer = 0.16
+				_last_bounce_wall = wall
+				_bounce_same_wall_cd = 0.08
+				wall.trigger_hazard_bounce(contact_pos, n, true)
+				_flash_parry_ring(true)
+				if audio_chime != null:
+					audio_chime.play_parry_ding()
+				hitstop_requested.emit(0.06)
+				camera_shake_requested.emit(0.28, 0.16)
+				state_feedback.emit("叮！棘刺弹反成功 · 满蓝+超速连弹", Color(1.0, 0.90, 0.28))
+				stats_changed.emit()
+				return true
+			# 未卡住 LB 弹反窗：弹势中断，缩钟硬扛耗 45% 能量，否则掉 1 HP！
+			_jet_timer = 0.0
+			_continuous_jet_active = false
+			_continuous_jet_is_iron = false
+			_jet_lock_until_release = true
+			_restore_state_after_jet_wall_stop()
+			_last_bounce_wall = wall
+			_bounce_same_wall_cd = 0.16
+			wall.trigger_hazard_bounce(contact_pos, n, false)
+			if current_state == MoveState.BELL_TUCK and _has_any_energy():
+				_spend_energy(max_normal_energy * iron_block_drain_ratio)
+				if audio_chime != null:
+					audio_chime.play_iron_clang()
+				camera_shake_requested.emit(0.20, 0.14)
+				if energy_exhausted:
+					_exit_bell_tuck()
+			else:
+				take_damage(1, n)
+			velocity = n * 6.5 + Vector3(0.0, 4.0, 0.0)
+			state_feedback.emit("棘刺弹反墙！须在撞击瞬间按 LB 弹反！", Color(1.0, 0.34, 0.30))
+			return true
+		return false
+
+	# 以下三态响应仅黑铁球/喷气态生效；千钧流星坠击落地时标记实墙引爆！
+	if _meteor_active and _meteor_hop_timer <= 0.0 and wall.surface_kind != WallSurface.SurfaceKind.BRITTLE:
+		_meteor_hit_solid = true
+
+	if not is_ball_or_jet:
+		return false
 
 	# 1. 乳白脆墙：高速撞碎穿过去 + 回普通蓝 + 短顿帧！
 	if wall.surface_kind == WallSurface.SurfaceKind.BRITTLE and not wall.is_broken:
@@ -1637,6 +1974,12 @@ func _resolve_single_collision(collider_obj: Object, raw_normal: Vector3, contac
 				if reflected.dot(n) < 0.22 * reflected.length():
 					reflected = pre_vel.bounce(n)
 			var clamped_speed: float = clampf(reflected.length(), wall.bounce_speed_min, wall.bounce_speed_max)
+			var is_perfect_bounce: bool = _parry_window_timer > 0.0
+			if is_perfect_bounce:
+				_parry_window_timer = 0.0
+				clamped_speed = minf(clamped_speed * 1.20, wall.bounce_speed_max * 1.25)
+				_refill_normal_energy(24.0)
+				_flash_parry_ring(true)
 			velocity = reflected.normalized() * clamped_speed
 			global_position += n * 0.08
 			_bounce_unsnap_timer = 0.16
@@ -1657,10 +2000,16 @@ func _resolve_single_collision(collider_obj: Object, raw_normal: Vector3, contac
 			_bounce_same_wall_cd = 0.08
 			wall.trigger_bounce(contact_pos, n)
 			if audio_chime != null:
-				audio_chime.play_bounce_boing()
-			hitstop_requested.emit(0.03)
-			camera_shake_requested.emit(0.18, 0.12)
-			state_feedback.emit("橙墙 100% 弹性反弹！（可推左右 ±12° 微调）", Color(1.0, 0.56, 0.18))
+				if is_perfect_bounce:
+					audio_chime.play_parry_ding()
+				else:
+					audio_chime.play_bounce_boing()
+			hitstop_requested.emit(0.045 if is_perfect_bounce else 0.03)
+			camera_shake_requested.emit(0.24 if is_perfect_bounce else 0.18, 0.14 if is_perfect_bounce else 0.12)
+			if is_perfect_bounce:
+				state_feedback.emit("卡点弹反！超速连弹 +24 蓝", Color(1.0, 0.88, 0.28))
+			else:
+				state_feedback.emit("橙墙 100% 弹性反弹！（撞击瞬间按 LB 可超速 +24 蓝）", Color(1.0, 0.56, 0.18))
 			return true
 		return false
 
@@ -1684,7 +2033,7 @@ func _check_enemy_overlap() -> void:
 	var enemies := get_tree().get_nodes_in_group(&"enemies")
 	for node in enemies:
 		var enemy := node as TestEnemy
-		if enemy == null or enemy.is_defeated or enemy.is_grabbed or enemy == _grabbed_enemy or enemy.is_flung:
+		if enemy == null or enemy.is_defeated or enemy.is_flung:
 			continue
 		var diff: Vector3 = global_position - enemy.global_position
 		diff.z = 0.0
@@ -1801,7 +2150,7 @@ func _begin_projectile_swallow() -> void:
 		var aim_dir: Vector3 = _get_swallow_aim_dir()
 		_swallow_aim_arrow.rotation = Vector3(0.0, 0.0, atan2(aim_dir.y, aim_dir.x))
 		_swallow_aim_arrow.visible = true
-	state_feedback.emit("铛！吞弹入钟！拨方向瞄准，松 LB / 按 RT·RB 发射！", Color(0.54, 0.98, 0.92))
+	state_feedback.emit("铛！吞弹入钟！拨方向瞄准，松 LB / 按 Y·RB 发射！", Color(0.54, 0.98, 0.92))
 
 
 func _clear_swallow_state() -> void:
@@ -1877,19 +2226,6 @@ func receive_projectile(proj: EnemyProjectile) -> String:
 		_trigger_parry_success(null, false)
 		_begin_projectile_swallow()
 		return "parried"
-	# 红围巾系住小怪时可当肉盾挡光弹（不破 LB 精准弹反优先级，D-17）
-	if _grabbed_enemy != null and is_instance_valid(_grabbed_enemy) and not _grabbed_enemy.is_defeated:
-		var shield_enemy: TestEnemy = _grabbed_enemy
-		var absorbed: bool = shield_enemy.take_damage(1, proj.velocity, false, false)
-		if shield_enemy.is_defeated:
-			_grabbed_enemy = null
-			_grapple_lock_until_release = true
-		if absorbed or shield_enemy.is_defeated:
-			if audio_chime != null:
-				audio_chime.play_iron_clang()
-			camera_shake_requested.emit(0.14, 0.10)
-			state_feedback.emit("围巾肉盾挡下光弹！", Color(0.95, 0.68, 0.34))
-		return "blocked"
 	# Priority 2: 仅轻态缩钟防御（BELL_TUCK，弹反窗过期后）硬扛耗 45% 能量保命，空能量则扣 1 HP（D-54 / D-57 / D-60）
 	# Priority 3: 纯黑铁球（IRON_BALL 无 LB 弹反窗）不再挡弹，直接落入下方扣 1 HP 受伤返回 "hit"！
 	if current_state == MoveState.BELL_TUCK:
@@ -1942,7 +2278,9 @@ func _start_respawn(msg: String) -> void:
 	_clear_swallow_state()
 	_exit_magnet()
 	_exit_swing()
-	_drop_grabbed_enemy_silently()
+	_meteor_active = false
+	_meteor_hop_timer = 0.0
+	_meteor_hit_solid = false
 	current_state = MoveState.RESPAWN
 	_respawn_timer = 0.35
 	velocity = Vector3.ZERO
@@ -2065,18 +2403,19 @@ func reset_for_playground(start_pos: Vector3) -> void:
 	_parry_window_timer = 0.0
 	_invuln_timer = 0.0
 	_air_dash_available = true
-	_magnet_was_pressed = false
+	_tether_was_pressed = false
+	_tether_lock_until_release = false
+	_attack_was_pressed = false
+	_attack_cooldown = 0.0
+	_ultimate_was_pressed = false
+	_meteor_active = false
+	_meteor_hop_timer = 0.0
+	_meteor_hit_solid = false
 	_magnet_jump_warn_cd = 0.0
 	_exit_magnet()
-	_grapple_was_pressed = false
-	_grapple_lock_until_release = false
-	_target_enemy = null
 	_exit_swing()
-	_drop_grabbed_enemy_silently()
 	if _scarf_tether != null:
 		_scarf_tether.visible = false
-	if _enemy_target_reticle != null:
-		_enemy_target_reticle.visible = false
 	if _normal_rig != null:
 		_normal_rig.rotation.z = 0.0
 	stop_chime(false)
@@ -2217,10 +2556,8 @@ func get_state_label_text() -> String:
 				base_text = "常态 · 奔跑"
 			else:
 				base_text = "常态 · 待机"
-	if _grabbed_enemy != null and is_instance_valid(_grabbed_enemy) and not _grabbed_enemy.is_defeated:
-		base_text += " · 围巾系住小怪（松手甩飞 / B·F 重砸）"
 	if has_swallowed_projectile:
-		base_text += " · 吞弹瞄准中（松 LB / 按 RT·RB 反吐）"
+		base_text += " · 吞弹瞄准中（松 LB / 按 Y·RB 反吐）"
 	if energy_exhausted:
 		base_text += " (力竭·静止回满)"
 	if is_regenerating:

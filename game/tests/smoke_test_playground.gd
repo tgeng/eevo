@@ -236,16 +236,18 @@ func _run_checks() -> void:
 	_assert(player.jet_mode_unlocked, "Pressing V again should switch back to continuous jet mode")
 	_assert(jet_label != null and jet_label.text.contains("后期"), "HUD should update back to continuous jet mode")
 
-	# 12. 测试 D-57：零冲突七键布局（B/F 独立黑铁球 · LB/L 纯缩钟/弹反/哑钟 · Y/K 磁吸 · RT/U 免费敲钟 · A/Space 纯净跳跃）
-	# 12a. 确认场景提示牌与 HUD 已同步为 D-57 键位
+	# 12. 测试 D-62/D-63：八键零冲突布局（B/F 黑铁球 · X/J 三向鞭击 · Y/K 敲钟 · RT/U 拉环/磁吸 · LT/Q 大招 · LB/L 缩钟/弹反/哑钟 · A/Space 纯净跳跃）
+	# 12a. 确认场景提示牌与 HUD 已同步为 D-62/D-63 键位
 	var sign_enemy := root_scene.get_node_or_null("WorldSigns/SignEnemy") as Label3D
 	var sign_walls := root_scene.get_node_or_null("WorldSigns/SignWalls") as Label3D
 	var sign_grapple := root_scene.get_node_or_null("WorldSigns/SignGrapple") as Label3D
+	var sign_hazard := root_scene.get_node_or_null("WorldSigns/SignHazardBounce") as Label3D
 	var hint_line1 := root_scene.get_node_or_null("HUD/BottomLeft/HintPanel/VBox/Line1") as Label
-	_assert(sign_enemy != null and sign_enemy.text.contains("LB/L") and sign_enemy.text.contains("B/F"), "SignEnemy should show D-57 LB/L and B/F")
-	_assert(sign_walls != null and sign_walls.text.contains("B/F") and sign_walls.text.contains("B+RB") and sign_walls.text.contains("LB"), "SignWalls should show D-57 B/F, B+RB, and LB")
-	_assert(sign_grapple != null and sign_grapple.text.contains("B/F"), "SignGrapple should show D-57 B/F smash")
-	_assert(hint_line1 != null and hint_line1.text.contains("B/F 黑铁球") and hint_line1.text.contains("Y/K 磁吸") and hint_line1.text.contains("RT/U 敲钟") and hint_line1.text.contains("LB+RB 缩钟弹反冲刺") and hint_line1.text.contains("B+RB 铁球喷气"), "HUD Hint Line1 should show complete D-57 layout")
+	_assert(sign_enemy != null and sign_enemy.text.contains("X/J") and sign_enemy.text.contains("LB/L") and sign_enemy.text.contains("LT/Q"), "SignEnemy should show D-62 X/J, LB/L, LT/Q")
+	_assert(sign_walls != null and sign_walls.text.contains("B/F") and sign_walls.text.contains("B+RB") and sign_walls.text.contains("LB"), "SignWalls should show D-63 B/F, B+RB, and LB")
+	_assert(sign_grapple != null and sign_grapple.text.contains("RT/U") and sign_grapple.text.contains("X/J"), "SignGrapple should show D-62 RT/U combo and X/J attack")
+	_assert(sign_hazard != null and sign_hazard.text.contains("LB"), "SignHazardBounce should explain forced LB parry")
+	_assert(hint_line1 != null and hint_line1.text.contains("X/J 三向鞭击") and hint_line1.text.contains("Y/K 敲钟") and hint_line1.text.contains("RT/U 拉环/磁吸") and hint_line1.text.contains("LT/Q 大招"), "HUD Hint Line1 should show complete D-62 layout")
 
 	# 12b. 验证 B/F 独立黑铁球无弹反窗；LB/L 单独进入轻态 BELL_TUCK 开 0.25s 弹反窗并免费静音 RT/U 钟声
 	player.global_position = Vector3(-18.5, 0.7, 0.0)
@@ -764,7 +766,7 @@ func _run_checks() -> void:
 
 	player.state_feedback.disconnect(d52_on_feedback)
 
-	# 16. 测试 D-38 / D-57：Y / K (magnet) 脚踝磁力环吸附、爬墙内角过渡、天花板倒走、静止 0 耗蓝与吸住禁跳
+	# 16. 测试 D-38 / D-62：RT / U (tether_magnet) 脚踝磁力环吸附、爬墙内角过渡、天花板倒走、静止 0 耗蓝与吸住禁跳
 	var magnet_wall := root_scene.get_node_or_null("Geometry/MagnetWall") as WallSurface
 	var magnet_ceil := root_scene.get_node_or_null("Geometry/MagnetCeiling") as WallSurface
 
@@ -773,13 +775,13 @@ func _run_checks() -> void:
 	_assert(magnet_wall != null and magnet_wall.surface_kind == WallSurface.SurfaceKind.MAGNETIC and magnet_wall.is_magnetic and magnet_wall.is_in_group(&"magnetic_surfaces"), "16a: MagnetWall must be MAGNETIC and in magnetic_surfaces group")
 	_assert(magnet_ceil != null and magnet_ceil.surface_kind == WallSurface.SurfaceKind.MAGNETIC and magnet_ceil.is_magnetic and magnet_ceil.is_in_group(&"magnetic_surfaces"), "16a: MagnetCeiling must be MAGNETIC and in magnetic_surfaces group")
 
-	# 16b. 贴近 MagnetWall 右侧面 (x ~ -6.2, y = 3.5) 按住 magnet -> 进入 MAGNET 且法线朝右 (+X)
+	# 16b. 贴近 MagnetWall 右侧面 (x ~ -6.2, y = 3.5) 按住 tether_magnet -> 进入 MAGNET 且法线朝右 (+X)
 	player.reset_for_playground(Vector3(-6.2, 3.5, 0.0))
 	player.normal_energy = 100.0
 	player.overcharge_energy = 0.0
-	Input.action_press(&"magnet")
+	Input.action_press(&"tether_magnet")
 	await physics_frame
-	_assert(player.current_state == EevoPlayer.MoveState.MAGNET and player._magnet_normal.x > 0.8, "16b: Holding magnet next to MagnetWall right face should enter MAGNET with +X normal")
+	_assert(player.current_state == EevoPlayer.MoveState.MAGNET and player._magnet_normal.x > 0.8, "16b: Holding tether_magnet next to MagnetWall right face should enter MAGNET with +X normal")
 	_assert(player._magnet_ankle_arc_l != null and player._magnet_ankle_arc_l.visible and player._magnet_ankle_arc_r != null and player._magnet_ankle_arc_r.visible, "16b: Ankle magnet rings should become visible in MAGNET")
 
 	# 16c. 磁吸完全静止 10 帧 -> normal_energy 纹丝不动 (0 耗蓝) 且位置无漂移
@@ -823,27 +825,40 @@ func _run_checks() -> void:
 	_assert(player.global_position.x > ceil_x0 + 0.4, "16f: Holding move_right on MagnetCeiling must walk upside-down to the right")
 	_assert(player.normal_energy < energy_before_ceil_walk, "16f: Walking upside-down on MagnetCeiling must drain normal_energy")
 
-	# 16g. 松开 magnet -> 干净退出回 NORMAL，_normal_rig.rotation.z 平滑回正到 0
+	# 16g. 松开 tether_magnet -> 干净退出回 NORMAL，_normal_rig.rotation.z 平滑回正到 0
 	var rot_upside_down: float = absf(wrapf(player._normal_rig.rotation.z, -PI, PI))
-	Input.action_release(&"magnet")
+	Input.action_release(&"tether_magnet")
 	await physics_frame
-	_assert(player.current_state == EevoPlayer.MoveState.NORMAL, "16g: Releasing magnet must exit cleanly to NORMAL")
+	_assert(player.current_state == EevoPlayer.MoveState.NORMAL, "16g: Releasing tether_magnet must exit cleanly to NORMAL")
 	_assert(player._magnet_ankle_arc_l != null and not player._magnet_ankle_arc_l.visible, "16g: Ankle magnet rings must hide after exiting MAGNET")
 	for _f in range(15):
 		await physics_frame
 	var rot_recovered: float = absf(wrapf(player._normal_rig.rotation.z, -PI, PI))
-	_assert(rot_recovered < rot_upside_down and rot_recovered < 0.25, "16g: _normal_rig.rotation.z should rotate back toward 0 after releasing magnet")
+	_assert(rot_recovered < rot_upside_down and rot_recovered < 0.25, "16g: _normal_rig.rotation.z should rotate back toward 0 after releasing tether_magnet")
 
-	# 16h. 能量耗尽状态下贴墙按 magnet -> 必须被 D-35 拦截，保持 NORMAL
+	# 16h. 能量耗尽状态下贴墙按 tether_magnet -> 必须被 D-35 拦截，保持 NORMAL
 	player.reset_for_playground(Vector3(-6.2, 3.5, 0.0))
 	player.normal_energy = 0.0
 	player.overcharge_energy = 0.0
 	player.energy_exhausted = true
-	Input.action_press(&"magnet")
+	Input.action_press(&"tether_magnet")
 	await physics_frame
 	await physics_frame
 	_assert(player.current_state == EevoPlayer.MoveState.NORMAL, "16h: Exhausted player must be blocked from entering MAGNET (D-35)")
-	Input.action_release(&"magnet")
+	Input.action_release(&"tether_magnet")
+	await physics_frame
+
+	# 16i. 贴近 MagnetWall 右侧但主动向右瞄准 AnchorPit (-1.2, 3.8) -> 智能二合一优先拉向把手！
+	player.reset_for_playground(Vector3(-6.2, 3.5, 0.0))
+	player.normal_energy = 100.0
+	player.overcharge_energy = 0.0
+	player.energy_exhausted = false
+	Input.action_press(&"move_right")
+	Input.action_press(&"tether_magnet")
+	await physics_frame
+	_assert(player.current_state == EevoPlayer.MoveState.SWING, "16i: Aiming toward AnchorPit with RT/U must prefer grapple pull over adjacent MagnetWall")
+	Input.action_release(&"tether_magnet")
+	Input.action_release(&"move_right")
 	await physics_frame
 
 	# 恢复状态
@@ -944,7 +959,7 @@ func _run_checks() -> void:
 	player.energy_exhausted = false
 	player.stats_changed.emit()
 
-	# 18. 测试 D-41 / D-51：朱砂红围巾抓钩（X / J）——黄铜把手直拉飞近(耗蓝) + 敌人系住/肉盾/铁球重撞/甩飞
+	# 18. 测试 D-41 / D-51 / D-62：RT / U (tether_magnet) 黄铜把手直拉飞近(耗蓝 · 力竭禁用 · 到位弹起)
 	Engine.time_scale = 1.0
 	enemy.reset_enemy()
 
@@ -958,20 +973,20 @@ func _run_checks() -> void:
 	var anchor_ramp := root_scene.get_node_or_null("Interactables/GrappleAnchors/AnchorRamp") as GrappleAnchor
 	_assert(anchor_ramp != null, "18a: AnchorRamp should exist")
 
-	# 18b. 在 AnchorRamp 附近按住 grapple 进入 SWING，红围巾绳索可见且高亮锁定
+	# 18b. 在 AnchorRamp 附近按住 tether_magnet 进入 SWING，红围巾绳索可见且高亮锁定
 	player.reset_for_playground(Vector3(10.0, 4.0, 0.0))
 	player.facing = 1.0
 	player.normal_energy = 100.0
 	player.overcharge_energy = 0.0
 	player.energy_exhausted = false
 	await physics_frame
-	Input.action_press(&"grapple")
+	Input.action_press(&"tether_magnet")
 	await physics_frame
-	_assert(player.current_state == EevoPlayer.MoveState.SWING, "18b: Holding grapple near AnchorRamp should enter SWING")
+	_assert(player.current_state == EevoPlayer.MoveState.SWING, "18b: Holding tether_magnet near AnchorRamp should enter SWING")
 	_assert(player._scarf_tether != null and player._scarf_tether.visible, "18b: _scarf_tether must be visible while pulling")
 	_assert(anchor_ramp != null and anchor_ramp.is_targeted(), "18b: AnchorRamp reticle must highlight while targeted/pulled")
 
-	# 18c. 持续按住 grapple 拉向把手：距离严格缩短且普通蓝量严格消耗
+	# 18c. 持续按住 tether_magnet 拉向把手：距离严格缩短且普通蓝量严格消耗
 	var dist_before: float = Vector2(player.global_position.x - anchor_ramp.global_position.x, player.global_position.y - anchor_ramp.global_position.y).length()
 	var energy_before: float = player.normal_energy
 	for _f in range(5):
@@ -987,7 +1002,7 @@ func _run_checks() -> void:
 	_assert(player.current_state != EevoPlayer.MoveState.SWING, "18d: Pressing jump while pulling must exit SWING")
 	_assert(player.velocity.y > 8.0, "18d: Pull jump-cancel must launch player upward (got %.2f)" % player.velocity.y)
 	Input.action_release(&"jump_glide")
-	Input.action_release(&"grapple")
+	Input.action_release(&"tether_magnet")
 	await physics_frame
 
 	# 18b2. 验证 D-35：力竭状态下抓黄铜把手被锁定在 NORMAL
@@ -997,10 +1012,10 @@ func _run_checks() -> void:
 	player.overcharge_energy = 0.0
 	player.energy_exhausted = true
 	await physics_frame
-	Input.action_press(&"grapple")
+	Input.action_press(&"tether_magnet")
 	await physics_frame
 	_assert(player.current_state == EevoPlayer.MoveState.NORMAL, "18b2: Exhausted player must stay in NORMAL (D-35 blocks anchor grapple pull)")
-	Input.action_release(&"grapple")
+	Input.action_release(&"tether_magnet")
 	await physics_frame
 
 	# 18b3. 持续拉扯飞至 grapple_arrive_distance 内自动脱钩，干脆上抛并刷新二段空中冲刺
@@ -1011,7 +1026,7 @@ func _run_checks() -> void:
 	player.energy_exhausted = false
 	player._air_dash_available = false
 	await physics_frame
-	Input.action_press(&"grapple")
+	Input.action_press(&"tether_magnet")
 	await physics_frame
 	_assert(player.current_state == EevoPlayer.MoveState.SWING, "18b3: Setup pull toward AnchorRamp")
 	for _f in range(30):
@@ -1021,67 +1036,7 @@ func _run_checks() -> void:
 	_assert(player.current_state != EevoPlayer.MoveState.SWING, "18b3: Reaching grapple_arrive_distance must auto-detach from SWING")
 	_assert(player.velocity.y > 8.0, "18b3: Arrival slingshot must pop player upward (got %.2f)" % player.velocity.y)
 	_assert(player._air_dash_available, "18b3: Arrival slingshot must refresh _air_dash_available")
-	Input.action_release(&"grapple")
-	await physics_frame
-
-	# 18e. 靠近 TestEnemy 按住 grapple 系住小怪
-	Engine.time_scale = 1.0
-	enemy.reset_enemy()
-	player.reset_for_playground(Vector3(1.6, 0.9, 0.0))
-	player.facing = 1.0
-	player.normal_energy = 100.0
-	player.overcharge_energy = 0.0
-	player.energy_exhausted = false
-	await physics_frame
-	Input.action_press(&"grapple")
-	await physics_frame
-	await physics_frame
-	_assert(player._grabbed_enemy == enemy and enemy.is_grabbed, "18e: Holding grapple near TestEnemy must tether enemy")
-	_assert(player._scarf_tether != null and player._scarf_tether.visible, "18e: _scarf_tether must be visible while holding tethered enemy")
-
-	# 18f. 持怪时被光弹命中 -> 肉盾挡伤（返回 "blocked"，主角满血，小怪扣 1 HP）
-	player._parry_window_timer = 0.0
-	player.hp = EevoPlayer.MAX_HP
-	var enemy_hp_before_shield: int = enemy.hp
-	var shield_proj := EnemyProjectile.new()
-	shield_proj.velocity = Vector3(-6.4, 0.0, 0.0)
-	var shield_res: String = player.receive_projectile(shield_proj)
-	shield_proj.free()
-	_assert(shield_res == "blocked", "18f: Tethered enemy should block incoming projectile")
-	_assert(player.hp == EevoPlayer.MAX_HP, "18f: Player must take 0 damage when tethered enemy blocks shot")
-	_assert(enemy.hp == enemy_hp_before_shield - 1, "18f: Tethered enemy must absorb 1 HP damage from blocked shot")
-
-	# 18g. 持怪时单按 B/F -> 黑铁球重砸 2 HP、+1 爆槽并解除系住
-	var enemy_hp_before_smash: int = enemy.hp
-	player.overcharge_energy = 0.0
-	Input.action_press(&"iron_ball")
-	await physics_frame
-	_assert(enemy.hp == maxi(0, enemy_hp_before_smash - 2), "18g: B/F iron-ball smash while grabbing must deal 2 HP heavy damage")
-	_assert(player.overcharge_energy >= 99.0, "18g: B/F iron-ball smash must grant +1 overcharge slot")
-	_assert(player._grabbed_enemy == null, "18g: B/F iron-ball smash must release tethered enemy")
-	Engine.time_scale = 1.0
-	Input.action_release(&"iron_ball")
-	Input.action_release(&"grapple")
-	await physics_frame
-	await physics_frame
-
-	# 18h. 重置小怪并重新系住，推右方向键后松开 grapple -> 小怪被向右甩飞
-	enemy.reset_enemy()
-	player.reset_for_playground(Vector3(1.6, 0.9, 0.0))
-	player.facing = 1.0
-	player.normal_energy = 100.0
-	player.overcharge_energy = 0.0
-	await physics_frame
-	Input.action_press(&"grapple")
-	await physics_frame
-	await physics_frame
-	_assert(player._grabbed_enemy == enemy and enemy.is_grabbed, "18h: Setup re-grab enemy before throw")
-	Input.action_press(&"move_right")
-	Input.action_release(&"grapple")
-	await physics_frame
-	_assert(player._grabbed_enemy == null, "18h: Releasing grapple must clear _grabbed_enemy")
-	_assert(enemy.is_flung and enemy.velocity.x > 8.0, "18h: Releasing grapple while holding right must fling enemy rightward (got vx=%.2f)" % enemy.velocity.x)
-	Input.action_release(&"move_right")
+	Input.action_release(&"tether_magnet")
 	await physics_frame
 
 	# 19. 测试 D-54：精准弹反回满普通蓝 + 爆槽备用电池机制 + 未卡准弹反窗硬扛大额耗蓝
@@ -1263,6 +1218,197 @@ func _run_checks() -> void:
 	player._check_enemy_overlap()
 	_assert(player.hp == EevoPlayer.MAX_HP - 1, "20d: Slow IRON_BALL without LB overlapping enemy must take 1 HP damage (no longer shields)")
 
+	# 21. 测试 D-62：X/J 专用三向红围巾鞭击（0 耗蓝，力竭可用，空中下劈弹怪/弹刺！）
+	Engine.time_scale = 1.0
+	enemy.reset_enemy()
+	player.reset_for_playground(enemy.global_position + Vector3(-1.4, 0.0, 0.0))
+	player.facing = 1.0
+	player.normal_energy = 0.0
+	player.energy_exhausted = true
+	player._energy_regen_delay = 10.0
+	await physics_frame
+	var hp_pre_whip: int = enemy.hp
+	Input.action_press(&"attack")
+	await physics_frame
+	Input.action_release(&"attack")
+	await physics_frame
+	_assert(enemy.hp == hp_pre_whip - 1, "21a: X/J horizontal whip must deal 1 HP even when exhausted (before=%d, after=%d)" % [hp_pre_whip, enemy.hp])
+	_assert(is_zero_approx(player.normal_energy), "21a: X/J whip must cost 0 energy (got %.4f)" % player.normal_energy)
+
+	# 21b. 空中下劈命中敌人触发 pogo 弹跳并刷新空中冲刺
+	Engine.time_scale = 1.0
+	enemy.reset_enemy()
+	player.reset_for_playground(enemy.global_position + Vector3(0.0, 2.0, 0.0))
+	player.velocity = Vector3(0.0, -2.0, 0.0)
+	player._air_dash_available = false
+	player.energy_exhausted = false
+	player.normal_energy = 100.0
+	await physics_frame
+	var hp_pre_pogo: int = enemy.hp
+	Input.action_press(&"move_down")
+	Input.action_press(&"attack")
+	await physics_frame
+	Input.action_release(&"attack")
+	Input.action_release(&"move_down")
+	await physics_frame
+	_assert(enemy.hp == hp_pre_pogo - 1, "21b: Downward air whip must deal 1 HP to enemy below (before=%d, after=%d)" % [hp_pre_pogo, enemy.hp])
+	_assert(player.velocity.y > 10.0, "21b: Downward air whip on enemy must pogo bounce (got vy=%.2f)" % player.velocity.y)
+	_assert(player._air_dash_available, "21b: Downward pogo must refresh _air_dash_available")
+
+	# 21c. 空中下劈命中尖刺坑也能 pogo 弹起
+	Engine.time_scale = 1.0
+	player.reset_for_playground(spikes.global_position + Vector3(0.0, 1.5, 0.0))
+	player.velocity = Vector3(0.0, -2.0, 0.0)
+	player._air_dash_available = false
+	await physics_frame
+	Input.action_press(&"move_down")
+	Input.action_press(&"attack")
+	await physics_frame
+	Input.action_release(&"attack")
+	Input.action_release(&"move_down")
+	await physics_frame
+	_assert(player.velocity.y > 10.0 and player._air_dash_available, "21c: Downward air whip on SpikePit must pogo bounce and refresh air dash (got vy=%.2f)" % player.velocity.y)
+
+	# 22. 测试 D-62：LT/Q 爆槽大招（4 选 1，N 键切换，不足 1 格爆槽干净拒绝）
+	Engine.time_scale = 1.0
+	var ult_label := root_scene.get_node_or_null("HUD/TopLeft/Panel/VBox/UltimateLabel") as Label
+	_assert(ult_label != null and ult_label.text.contains("洪钟震波"), "22a: HUD UltimateLabel should show default 洪钟震波")
+	player.reset_for_playground(enemy.global_position + Vector3(-1.5, 0.0, 0.0))
+	player.overcharge_energy = 50.0
+	enemy.reset_enemy()
+	var ult_fail: bool = player.trigger_ultimate(Vector2.RIGHT)
+	_assert(not ult_fail and is_equal_approx(player.overcharge_energy, 50.0) and enemy.hp == enemy.max_hp, "22a: Ultimate with < 100 overcharge must fail cleanly")
+
+	# 22b. SHOCKWAVE：扣 100 爆槽，范围内敌人 3 伤 + 2.5s 晕，脆墙碎裂，敌方光弹清除
+	player.reset_for_playground(brittle.global_position + Vector3(-2.0, -0.5, 0.0))
+	enemy.reset_enemy()
+	enemy.global_position = player.global_position + Vector3(2.2, 0.0, 0.0)
+	brittle.reset_surface()
+	var hostile_proj := EnemyProjectile.new()
+	hostile_proj.velocity = Vector3(-5.0, 0.0, 0.0)
+	root_scene.add_child(hostile_proj)
+	hostile_proj.global_position = player.global_position + Vector3(1.5, 0.2, 0.0)
+	player.overcharge_energy = 100.0
+	player.equipped_ultimate = EevoPlayer.UltimateType.SHOCKWAVE
+	await physics_frame
+	Input.action_press(&"ultimate")
+	await physics_frame
+	Input.action_release(&"ultimate")
+	_assert(is_zero_approx(player.overcharge_energy), "22b: SHOCKWAVE must deduct 100.0 overcharge")
+	_assert(enemy.is_defeated or enemy.hp == maxi(0, enemy.max_hp - 3), "22b: SHOCKWAVE must deal 3 HP to nearby enemy")
+	_assert(brittle.is_broken, "22b: SHOCKWAVE must shatter nearby BrittleWall")
+	await physics_frame
+	_assert(not is_instance_valid(hostile_proj), "22b: SHOCKWAVE must destroy nearby hostile EnemyProjectile")
+
+	# 22c. N 键循环切换 -> CANNON：发射穿透金青重炮 (is_player_reflected, piercing, damage=3, scale=1.8)
+	var key_n := InputEventKey.new()
+	key_n.physical_keycode = KEY_N
+	key_n.pressed = true
+	root_scene._unhandled_input(key_n)
+	_assert(player.equipped_ultimate == EevoPlayer.UltimateType.CANNON and ult_label.text.contains("裂空鸣炮"), "22c: Pressing N must switch ultimate to CANNON")
+	for old_p in get_nodes_in_group(&"enemy_projectiles"):
+		old_p.queue_free()
+	player.reset_for_playground(Vector3(-18.5, 0.7, 0.0))
+	player.overcharge_energy = 100.0
+	Input.action_press(&"move_right")
+	Input.action_press(&"ultimate")
+	await physics_frame
+	Input.action_release(&"ultimate")
+	Input.action_release(&"move_right")
+	await physics_frame
+	_assert(is_zero_approx(player.overcharge_energy), "22c: CANNON must deduct 100.0 overcharge")
+	var cannon_proj: EnemyProjectile = null
+	for p_node in get_nodes_in_group(&"enemy_projectiles"):
+		var ep := p_node as EnemyProjectile
+		if ep != null and ep.is_player_reflected and ep.piercing:
+			cannon_proj = ep
+			break
+	_assert(cannon_proj != null and cannon_proj.damage == 3 and cannon_proj.scale.x > 1.7 and cannon_proj.velocity.x > 20.0, "22c: CANNON must spawn piercing 3-dmg scale-1.8 high-speed shot")
+
+	# 22d. N 键切换 -> HEAL：+2 HP（不超过 MAX_HP）
+	root_scene._unhandled_input(key_n)
+	_assert(player.equipped_ultimate == EevoPlayer.UltimateType.HEAL and ult_label.text.contains("金钟回春"), "22d: Pressing N must switch ultimate to HEAL")
+	player.hp = 2
+	player.overcharge_energy = 100.0
+	Input.action_press(&"ultimate")
+	await physics_frame
+	Input.action_release(&"ultimate")
+	await physics_frame
+	_assert(player.hp == 4 and is_zero_approx(player.overcharge_energy), "22d: HEAL must restore +2 HP and spend 100.0 overcharge")
+
+	# 22e. N 键切换 -> METEOR：小跳后下砸，落地引爆 5.5m 震波重创敌人与脆墙
+	root_scene._unhandled_input(key_n)
+	_assert(player.equipped_ultimate == EevoPlayer.UltimateType.METEOR and ult_label.text.contains("千钧流星"), "22e: Pressing N must switch ultimate to METEOR")
+	brittle.reset_surface()
+	enemy.reset_enemy()
+	player.reset_for_playground(brittle.global_position + Vector3(-2.0, 2.0, 0.0))
+	enemy.global_position = Vector3(brittle.global_position.x - 1.2, 0.9, 0.0)
+	player.overcharge_energy = 100.0
+	Input.action_press(&"ultimate")
+	await physics_frame
+	Input.action_release(&"ultimate")
+	_assert(player._meteor_active and is_zero_approx(player.overcharge_energy), "22e: METEOR must activate slam and spend 100.0 overcharge")
+	for _f in range(45):
+		await physics_frame
+		if not player._meteor_active:
+			break
+	_assert(not player._meteor_active, "22e: METEOR must finish slam upon landing")
+	_assert(enemy.is_defeated or enemy.hp == maxi(0, enemy.max_hp - 3), "22e: METEOR impact must deal 3 HP to nearby enemy")
+	_assert(brittle.is_broken, "22e: METEOR impact must shatter nearby BrittleWall")
+
+	# 再按 N 切回默认 SHOCKWAVE
+	root_scene._unhandled_input(key_n)
+	_assert(player.equipped_ultimate == EevoPlayer.UltimateType.SHOCKWAVE, "22e: Pressing N again must wrap back to SHOCKWAVE")
+
+	# 23. 测试 D-63：橙墙卡 LB 超速连弹 + 强制弹反绯红棘刺墙 HAZARD_BOUNCE
+	var hazard_wall := root_scene.get_node_or_null("Geometry/HazardBounceWall") as WallSurface
+	_assert(hazard_wall != null and hazard_wall.surface_kind == WallSurface.SurfaceKind.HAZARD_BOUNCE and hazard_wall.is_in_group(&"hazard_bounce_walls"), "23a: HazardBounceWall must exist with HAZARD_BOUNCE kind and group")
+
+	# 23b. ORANGE_BOUNCE 主动卡 LB 弹反窗 -> 1.20x 超速 + 24 蓝！
+	player.reset_for_playground(Vector3(26.5, 4.4, 0.0))
+	player.current_state = EevoPlayer.MoveState.IRON_BALL
+	player.normal_energy = 40.0
+	player._parry_window_timer = 0.25
+	player._last_bounce_wall = null
+	var perf_orange_ok: bool = player._resolve_single_collision(orange, Vector3(0.98, 0.17, 0.0), orange.global_position, Vector3(-16.5, 0.0, 0.0), 0.0)
+	_assert(perf_orange_ok and player.velocity.length() > 19.2, "23b: Active LB on ORANGE_BOUNCE must boost speed 1.2x (got %.2f)" % player.velocity.length())
+	_assert(is_equal_approx(player.normal_energy, 64.0), "23b: Active LB on ORANGE_BOUNCE must refill +24.0 normal_energy (got %.2f)" % player.normal_energy)
+
+	# 23c. HAZARD_BOUNCE 在普通形态下卡 LB 弹反成功 -> 满蓝 + 1 爆槽 + 高速弹出！
+	player.reset_for_playground(hazard_wall.global_position + Vector3(-1.4, 0.0, 0.0))
+	player.current_state = EevoPlayer.MoveState.NORMAL
+	player.normal_energy = 20.0
+	player.overcharge_energy = 0.0
+	player._parry_window_timer = 0.25
+	player._air_dash_available = false
+	player._last_bounce_wall = null
+	var hz_parry_ok: bool = player._resolve_single_collision(hazard_wall, Vector3(-1.0, 0.0, 0.0), hazard_wall.global_position, Vector3(12.0, 0.0, 0.0), 0.0)
+	_assert(hz_parry_ok and player.velocity.length() >= 19.4, "23c: HAZARD_BOUNCE parry must launch player fast >=19.5 (got %.2f)" % player.velocity.length())
+	_assert(is_equal_approx(player.normal_energy, 100.0) and is_equal_approx(player.overcharge_energy, 100.0), "23c: HAZARD_BOUNCE parry must refill 100% energy and grant +1 overcharge")
+	_assert(player._air_dash_available, "23c: HAZARD_BOUNCE parry must refresh _air_dash_available")
+
+	# 23d. HAZARD_BOUNCE 失手（无 LB 弹反窗，普通形态）-> 中断弹势并扣 1 HP！
+	player.reset_for_playground(hazard_wall.global_position + Vector3(-1.4, 0.0, 0.0))
+	player.current_state = EevoPlayer.MoveState.NORMAL
+	player.hp = EevoPlayer.MAX_HP
+	player._invuln_timer = 0.0
+	player._parry_window_timer = 0.0
+	player._last_bounce_wall = null
+	var hz_miss_ok: bool = player._resolve_single_collision(hazard_wall, Vector3(-1.0, 0.0, 0.0), hazard_wall.global_position, Vector3(12.0, 0.0, 0.0), 0.0)
+	_assert(hz_miss_ok and player.hp == EevoPlayer.MAX_HP - 1, "23d: Missing LB parry on HAZARD_BOUNCE must deal 1 HP damage")
+	_assert(player.velocity.x < -5.0 and player.velocity.y >= 3.5, "23d: Missing LB parry on HAZARD_BOUNCE must bounce back softly (got %s)" % str(player.velocity))
+
+	# 23e. HAZARD_BOUNCE 失手但处于 BELL_TUCK（有能量）-> D-54 硬扛耗 45% 能量，0 HP 扣血！
+	player.reset_for_playground(hazard_wall.global_position + Vector3(-1.4, 0.0, 0.0))
+	player.current_state = EevoPlayer.MoveState.BELL_TUCK
+	player.hp = EevoPlayer.MAX_HP
+	player.normal_energy = 100.0
+	player._invuln_timer = 0.0
+	player._parry_window_timer = 0.0
+	player._last_bounce_wall = null
+	var hz_tuck_ok: bool = player._resolve_single_collision(hazard_wall, Vector3(-1.0, 0.0, 0.0), hazard_wall.global_position, Vector3(12.0, 0.0, 0.0), 0.0)
+	_assert(hz_tuck_ok and player.hp == EevoPlayer.MAX_HP and is_equal_approx(player.normal_energy, 55.0), "23e: Missing parry on HAZARD_BOUNCE in BELL_TUCK must drain 45% energy and save HP")
+
 	# 清理并恢复测试状态
 	brittle.reset_surface()
 	enemy.reset_enemy()
@@ -1273,7 +1419,7 @@ func _run_checks() -> void:
 	player.hp = EevoPlayer.MAX_HP
 	player.stats_changed.emit()
 
-	# 21. 恢复 Engine.time_scale 防止 hitstop 异步定时器残留
+	# 24. 恢复 Engine.time_scale 防止 hitstop 异步定时器残留
 	Engine.time_scale = 1.0
 	await create_timer(0.15, true, false, true).timeout
 	root_scene.queue_free()

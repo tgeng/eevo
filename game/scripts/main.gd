@@ -3,7 +3,7 @@ extends Node3D
 ## eevo 极简启动验证场景脚本
 ## 用途：确认 Godot 4.8 工程、3D XY 平面相机、深色暖光环境与 D-31 双端键位均正常工作。
 
-# 按照 D-57 锁定的全部输入动作列表（名称必须与 project.godot 中 [input] 完全一致）
+# 按照 D-62 锁定的全部输入动作列表（名称必须与 project.godot 中 [input] 完全一致）
 const ACTION_DESCRIPTIONS: Array[Dictionary] = [
 	{"name": &"move_left", "label": "向左移动", "keys": "左摇杆左 / 十字左 / A / ←"},
 	{"name": &"move_right", "label": "向右移动", "keys": "左摇杆右 / 十字右 / D / →"},
@@ -11,10 +11,11 @@ const ACTION_DESCRIPTIONS: Array[Dictionary] = [
 	{"name": &"move_down", "label": "向下移动", "keys": "左摇杆下 / 十字下 / S / ↓"},
 	{"name": &"jump_glide", "label": "跳 / 开伞 / 水母", "keys": "手柄 A / Space"},
 	{"name": &"iron_ball", "label": "黑铁球（独立重态 · 滚斜坡 · 三态撞墙 · 堵通风口）", "keys": "手柄 B / F"},
-	{"name": &"grapple", "label": "红围巾抓钩 / 抓怪", "keys": "手柄 X / J"},
-	{"name": &"magnet", "label": "磁吸（按住吸附导磁/铁墙倒走）", "keys": "手柄 Y / K"},
-	{"name": &"chime", "label": "敲钟（免费 0 耗蓝）", "keys": "手柄 RT / U"},
-	{"name": &"bell_tuck", "label": "缩钟 / 弹反 / 哑钟（铁球态中也可按 LB 弹反！）", "keys": "手柄 LB / L"},
+	{"name": &"attack", "label": "红围巾三向鞭击（0 耗蓝 · 空中下劈弹跳）", "keys": "手柄 X / J"},
+	{"name": &"chime", "label": "敲钟（免费 0 耗蓝）", "keys": "手柄 Y / K"},
+	{"name": &"tether_magnet", "label": "拉环 / 磁吸智能二合一（黄铜把手直拉 · 导磁/铁墙倒走）", "keys": "手柄 RT / U"},
+	{"name": &"ultimate", "label": "爆槽大招（耗 1 格爆槽，N 键切 4 种）", "keys": "手柄 LT / Q"},
+	{"name": &"bell_tuck", "label": "缩钟 / 弹反 / 哑钟（铁球态与棘刺墙必按 LB 弹反！）", "keys": "手柄 LB / L"},
 	{"name": &"dash_jet", "label": "冲刺 / 喷气（LB+RB=缩钟弹反冲刺 · B+RB=铁球喷气）", "keys": "手柄 RB / Shift"},
 	{"name": &"pause", "label": "暂停 / 退出（连按两次退出）", "keys": "手柄 Start / Esc"},
 ]

@@ -3,8 +3,7 @@ extends CharacterBody3D
 
 ## 铜锤练习偶（中庭测试小怪）
 ## - 来回巡逻，周期性举锤闪金光预告并吐出慢速可弹反光弹
-## - 可被：LB 弹反震晕 2.0s（+1 爆槽）、黑铁球/喷气撞击（+1 爆槽）、RB 冲刺近身撞、跳踩伤害
-## - 可被红围巾（X/J）系住当肉盾挡光弹、甩飞撞墙/掉刺（D-41）或接 B/F 重砸
+## - 可被：X/J 红围巾三向鞭击（1 伤 + 下劈弹跳）、LB 弹反震晕 2.0s（+1 爆槽）、黑铁球/喷气撞击（+1 爆槽）、RB 冲刺近身撞、跳踩、LT/Q 大招伤害
 ## - 打倒后在存档钟或按 R 可重新刷新（D-30）
 
 signal defeated(enemy: TestEnemy)
@@ -368,7 +367,7 @@ func reset_enemy() -> void:
 	global_position = _home_pos
 	velocity = Vector3.ZERO
 	if _collider != null:
-		_collider.disabled = false
+		_collider.set_deferred("disabled", false)
 	if _visual_root != null:
 		_visual_root.visible = true
 		_visual_root.rotation = Vector3.ZERO

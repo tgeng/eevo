@@ -194,7 +194,24 @@ func _run_checks() -> void:
 	await physics_frame
 	_assert(player.current_state == RadialEevoPlayer.MoveState.NORMAL, "D-57: Releasing LB must return to NORMAL")
 
-	# 8. 快速验证 C / G / R 测试热键无报错
+	# 8. 验证 D-62：X/J 三向鞭击与 Y/K 敲钟力竭下均 0 耗能可用，LB 免费静音
+	player.normal_energy = 0.0
+	player.energy_exhausted = true
+	Input.action_press(&"attack")
+	await physics_frame
+	_assert(player._attack_cooldown > 0.0 and is_zero_approx(player.normal_energy), "D-62: X/J whip attack must fire for 0 energy even when exhausted")
+	Input.action_release(&"attack")
+	Input.action_press(&"chime")
+	await physics_frame
+	_assert(player.is_chiming and is_zero_approx(player.normal_energy), "D-62: Y/K chime must work for 0 energy even when exhausted")
+	Input.action_release(&"chime")
+	Input.action_press(&"bell_tuck")
+	await physics_frame
+	_assert(not player.is_chiming, "D-62: LB must mute Y/K chime for free")
+	Input.action_release(&"bell_tuck")
+	await physics_frame
+
+	# 9. 快速验证 C / G / R 测试热键无报错
 	var key_c := InputEventKey.new()
 	key_c.physical_keycode = KEY_C
 	key_c.pressed = true

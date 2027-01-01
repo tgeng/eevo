@@ -71,6 +71,8 @@ var _dash_was_pressed: bool = false
 var _iron_ball_was_pressed: bool = false
 var _tuck_was_pressed: bool = false
 var _chime_was_pressed: bool = false
+var _attack_was_pressed: bool = false
+var _attack_cooldown: float = 0.0
 var _jelly_pulse_timer: float = 0.0
 var _chime_timer: float = 0.0
 var _chime_ring_progress: float = 0.0
@@ -475,8 +477,16 @@ func _physics_process(delta: float) -> void:
 	var holding_jump: bool = Input.is_action_pressed(&"jump_glide")
 	var released_jump: bool = Input.is_action_just_released(&"jump_glide")
 
+	var holding_attack: bool = Input.is_action_pressed(&"attack")
+	var just_attack: bool = (not _attack_was_pressed) and (holding_attack or Input.is_action_just_pressed(&"attack"))
+	_attack_was_pressed = holding_attack
+
 	if absf(move_x) > 0.1 and current_state != MoveState.IRON_BALL and current_state != MoveState.BELL_TUCK:
 		facing = 1.0 if move_x > 0.0 else -1.0
+
+	# D-62：X / J 三向朱砂红围巾鞭击（0 耗能，力竭可用！）
+	if just_attack and _attack_cooldown <= 0.0:
+		_perform_whip_visual(raw_aim, screen_right, screen_up)
 
 	var can_use_energy: bool = has_energy_available()
 
@@ -592,6 +602,7 @@ func _tick_timers(delta: float) -> void:
 	_parry_window_timer = maxf(0.0, _parry_window_timer - delta)
 	_dash_cooldown = maxf(0.0, _dash_cooldown - delta)
 	_jelly_pulse_timer = maxf(0.0, _jelly_pulse_timer - delta)
+	_attack_cooldown = maxf(0.0, _attack_cooldown - delta)
 	if is_chiming:
 		_chime_timer -= delta
 		_chime_ring_progress += delta
@@ -798,7 +809,64 @@ func _handle_chime_input() -> void:
 		is_chiming = true
 		_chime_timer = 2.4
 		_chime_ring_progress = 0.0
-		state_feedback.emit("敲钟共鸣（0 耗能 · LB 可立刻掐停）", Color(1.0, 0.84, 0.34))
+		state_feedback.emit("敲钟共鸣（Y/K · 0 耗能 · LB 可立刻掐停）", Color(1.0, 0.84, 0.34))
+
+
+## D-62：径向重力原型中的 X / J 三向红围巾鞭击视觉反馈（0 耗能，力竭可用）
+func _perform_whip_visual(raw_aim: Vector2, screen_right: Vector3, screen_up: Vector3) -> void:
+	_attack_cooldown = 0.28
+	var slash_dir: Vector3 = screen_right * (facing if absf(facing) > 0.05 else 1.0)
+	var mode_tag: String = "平抽"
+	if Input.is_action_pressed(&"move_up") or raw_aim.y > 0.5:
+		slash_dir = screen_up
+		mode_tag = "上挑"
+	elif (Input.is_action_pressed(&"move_down") or raw_aim.y < -0.5) and not is_in_zero_g and not is_on_floor():
+		slash_dir = -screen_up
+		mode_tag = "下劈"
+	var parent_node: Node = get_parent()
+	if parent_node != null:
+		var pivot := Node3D.new()
+		pivot.top_level = true
+		parent_node.add_child(pivot)
+		pivot.global_position = Vector3(global_position.x, global_position.y, 0.35)
+		pivot.rotation = Vector3(0.0, 0.0, atan2(slash_dir.y, slash_dir.x))
+		var mat_red := StandardMaterial3D.new()
+		mat_red.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		mat_red.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		mat_red.albedo_color = Color(0.96, 0.30, 0.20, 0.92)
+		var mat_gold := StandardMaterial3D.new()
+		mat_gold.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		mat_gold.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		mat_gold.albedo_color = Color(1.0, 0.88, 0.34, 0.96)
+		var seg_box := BoxMesh.new()
+		seg_box.size = Vector3(0.22, 0.44, 0.06)
+		var edge_box := BoxMesh.new()
+		edge_box.size = Vector3(0.09, 0.46, 0.08)
+		for i in range(7):
+			var t: float = float(i) / 6.0
+			var ang: float = lerpf(-0.92, 0.92, t)
+			var w: float = sin(t * PI) * 0.85 + 0.25
+			var seg := MeshInstance3D.new()
+			seg.mesh = seg_box
+			seg.set_surface_override_material(0, mat_red)
+			seg.position = Vector3(cos(ang) * 1.55, sin(ang) * 1.55, 0.0)
+			seg.rotation = Vector3(0.0, 0.0, ang)
+			seg.scale = Vector3(w, 1.0, 1.0)
+			pivot.add_child(seg)
+			var edge := MeshInstance3D.new()
+			edge.mesh = edge_box
+			edge.set_surface_override_material(0, mat_gold)
+			edge.position = Vector3(cos(ang) * 1.68, sin(ang) * 1.68, 0.02)
+			edge.rotation = Vector3(0.0, 0.0, ang)
+			edge.scale = Vector3(w, 1.0, 1.0)
+			pivot.add_child(edge)
+		var tw := create_tween()
+		tw.set_parallel(true)
+		tw.tween_property(pivot, "scale", Vector3(1.22, 1.12, 1.0), 0.16).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+		tw.tween_property(mat_red, "albedo_color:a", 0.0, 0.16)
+		tw.tween_property(mat_gold, "albedo_color:a", 0.0, 0.16)
+		tw.chain().tween_callback(pivot.queue_free)
+	state_feedback.emit("红围巾鞭击·%s（X/J · 0 耗能）" % mode_tag, Color(0.96, 0.48, 0.30))
 
 
 func stop_chime(by_mute: bool) -> void:
@@ -897,6 +965,8 @@ func reset_player(start_pos: Vector3) -> void:
 	_iron_ball_was_pressed = false
 	_tuck_was_pressed = false
 	_chime_was_pressed = false
+	_attack_was_pressed = false
+	_attack_cooldown = 0.0
 	current_state = MoveState.NORMAL
 	_apply_collider_mode(false)
 	stop_chime(false)

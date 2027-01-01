@@ -17,7 +17,7 @@ func _init() -> void:
 
 
 func _release_all_inputs() -> void:
-	for action in [&"move_left", &"move_right", &"move_up", &"move_down", &"jump_glide", &"iron_ball", &"bell_tuck", &"dash_jet", &"magnet", &"chime"]:
+	for action in [&"move_left", &"move_right", &"move_up", &"move_down", &"jump_glide", &"iron_ball", &"bell_tuck", &"dash_jet", &"tether_magnet", &"attack", &"ultimate", &"chime"]:
 		if Input.is_action_pressed(action):
 			Input.action_release(action)
 

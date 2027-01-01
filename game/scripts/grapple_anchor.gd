@@ -4,7 +4,7 @@ extends Node3D
 ## 黄铜抓钩把手（Track E / D-41）
 ## - 供 eevo 的朱砂红围巾（X / J）抓钩荡秋千，0 耗蓝（力竭时仍可使用）
 ## - 无物理碰撞体，主角可自由穿行不卡位
-## - 靠近进入抓钩范围时亮起青金锁定准星，明确提示「此刻按 X/J 会抓谁」
+## - 靠近进入抓钩范围时亮起青金锁定准星，明确提示「此刻按 RT/U 会拉谁」
 
 @export var ring_radius: float = 0.42
 @export var ring_color: Color = Color(0.95, 0.74, 0.28)

@@ -13,7 +13,7 @@ var _player: AudioStreamPlayer
 var _playback: AudioStreamGeneratorPlayback
 var _phase: float = 0.0
 
-# 当前正在响的主铜钟音（受 RT/U 开启与 LB/L 哑钟掐停控制）
+# 当前正在响的主铜钟音（受 Y/K 开启与 LB/L 哑钟掐停控制）
 var _chime_active: bool = false
 var _chime_time: float = 0.0
 var _chime_duration: float = 2.6
@@ -135,7 +135,7 @@ func _process(_delta: float) -> void:
 	_playback.push_buffer(frames)
 
 
-## 敲响主铜钟（Y 键，0 耗蓝）
+## 敲响主铜钟（Y/K 键，0 耗蓝）
 func play_chime(duration: float = 2.6) -> void:
 	_chime_active = true
 	_chime_time = 0.0
@@ -186,6 +186,18 @@ func play_jelly_pulse(perfect: bool) -> void:
 ## 铁球平地推方向滑稽咯吱晃
 func play_wobble_creak() -> void:
 	_add_voice(145.0, 175.0, 0.08, 30.0, 0.08, "noise")
+
+
+## 红围巾三向鞭击：干脆利落的短促甩鞭呼啸
+func play_whip_slash() -> void:
+	_add_voice(760.0, 260.0, 0.12, 22.0, 0.20, "noise")
+	_add_voice(520.0, 880.0, 0.09, 26.0, 0.12, "sine")
+
+
+## 爆槽大招释放：厚重金钟共鸣冲击音
+func play_ultimate_blast() -> void:
+	_add_voice(196.0, 98.0, 0.48, 5.5, 0.34, "bell")
+	_add_voice(587.33, 440.0, 0.42, 6.0, 0.24, "bell")
 
 
 ## 受伤 / 踩刺轻闷提示音

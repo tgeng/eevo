@@ -10,8 +10,11 @@ var velocity: Vector3 = Vector3(-6.4, 0.0, 0.0)
 var owner_enemy: Node3D = null
 var is_reflected: bool = false
 var is_player_reflected: bool = false
+var damage: int = 2
+var piercing: bool = false
 var _life: float = 5.0
 var _mat: StandardMaterial3D
+var _hit_enemies: Array[int] = []
 
 
 func _ready() -> void:
@@ -31,9 +34,12 @@ func _physics_process(delta: float) -> void:
 
 
 ## 被玩家 LB 精准弹反后重新初始化为 360° 选向反吐光弹（金青高亮）
-func setup_player_reflected(dir: Vector3, speed: float = 17.5) -> void:
+func setup_player_reflected(dir: Vector3, speed: float = 17.5, dmg: int = 2, pierce: bool = false, visual_scale: float = 1.35) -> void:
 	is_player_reflected = true
 	is_reflected = true
+	damage = dmg
+	piercing = pierce
+	_hit_enemies.clear()
 	_life = 3.0
 	var clean_dir := Vector3(dir.x, dir.y, 0.0)
 	if clean_dir.length_squared() < 0.0001:
@@ -48,7 +54,7 @@ func setup_player_reflected(dir: Vector3, speed: float = 17.5) -> void:
 		_mat.emission_enabled = true
 		_mat.emission = Color(0.42, 0.96, 0.88)
 		_mat.emission_energy_multiplier = 3.4
-	scale = Vector3(1.35, 1.35, 1.35)
+	scale = Vector3(visual_scale, visual_scale, visual_scale)
 
 
 ## 保留旧版自动反弹辅助方法（同步标记 is_player_reflected）
@@ -67,13 +73,20 @@ func reflect(from_pos: Vector3) -> void:
 func _on_body_entered(body: Node3D) -> void:
 	if is_player_reflected or is_reflected:
 		if body.is_in_group(&"enemies") and body.has_method("take_damage"):
-			body.call("take_damage", 2, velocity.normalized(), true, false)
-			queue_free()
+			var id: int = body.get_instance_id()
+			if _hit_enemies.has(id):
+				return
+			_hit_enemies.append(id)
+			body.call("take_damage", damage, velocity.normalized(), true, piercing)
+			if not piercing:
+				queue_free()
 			return
 		if body is WallSurface:
 			var wall := body as WallSurface
 			if wall.surface_kind == WallSurface.SurfaceKind.BRITTLE and not wall.is_broken:
 				wall.shatter(velocity)
+				if piercing:
+					return
 			queue_free()
 			return
 		return

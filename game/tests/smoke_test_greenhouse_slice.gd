@@ -88,13 +88,13 @@ func _run_checks() -> void:
 		_assert(player.global_position.y >= 4.2, "Iron ball must stay on combat terrace above Y=4.2")
 		player._exit_iron_ball()
 
-	# 3. 验证 ChimePlatform 响应 RT/U 敲钟 (0 耗蓝) 与 LB 哑钟掐停
+	# 3. 验证 ChimePlatform 响应 Y/K 敲钟 (0 耗蓝) 与 LB 哑钟掐停
 	var energy_before_chime: float = player.normal_energy
 	player.is_chiming = true
 	player._chime_timer = 2.6
 	player.chime_started.emit()
 	_assert(is_equal_approx(player.normal_energy, energy_before_chime), "Chime should cost 0 energy")
-	_assert(chime_plat.is_moving, "ChimePlatform should start moving on RT/U chime")
+	_assert(chime_plat.is_moving, "ChimePlatform should start moving on Y/K chime")
 	var plat_pos0: Vector3 = chime_plat.position
 	await physics_frame
 	await physics_frame
@@ -102,7 +102,7 @@ func _run_checks() -> void:
 	player.stop_chime(true)
 	_assert(not chime_plat.is_moving, "ChimePlatform should freeze immediately on LB mute chime")
 
-	# 4. 验证 B+RB 喷气碎穿 BrittleWall + OrangeBounceWall 弹性反弹 + Y/K 磁吸墙拐向
+	# 4. 验证 B+RB 喷气碎穿 BrittleWall + OrangeBounceWall 弹性反弹 + RT/U 磁吸墙拐向
 	player.reset_for_playground(Vector3(10.8, 5.1, 0.0))
 	player.normal_energy = 100.0
 	Input.action_press(&"move_right")
@@ -126,10 +126,10 @@ func _run_checks() -> void:
 
 	player.reset_for_playground(Vector3(28.9, 15.2, 0.0))
 	player.normal_energy = 100.0
-	Input.action_press(&"magnet")
+	Input.action_press(&"tether_magnet")
 	await physics_frame
-	_assert(player.current_state == EevoPlayer.MoveState.MAGNET, "Holding Y/K near MagnetWall must enter MAGNET state")
-	Input.action_release(&"magnet")
+	_assert(player.current_state == EevoPlayer.MoveState.MAGNET, "Holding RT/U near MagnetWall must enter MAGNET state")
+	Input.action_release(&"tether_magnet")
 	await physics_frame
 
 	# 5. 验证拾取 SliceKey -> has_key == true 且解锁 SliceGate（禁用门碰撞并播放开启动画）

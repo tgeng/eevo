@@ -1,16 +1,17 @@
 class_name WallSurface
 extends StaticBody3D
 
-## 三态墙面与导磁/普通地台基类（全部纯几何体占位，一眼区分功能）
+## 三态墙面与导磁/棘刺弹反/普通地台基类（全部纯几何体占位，一眼区分功能）
 ## SOLID = 普通地台/边框
 ## BRITTLE = 乳白半透锯齿裂纹脆墙（高速铁球/喷气碎穿，回普通蓝）
 ## IRON = 深炭黑金属墙（撞上「咣！」停住迸火星，同时可磁吸）
-## ORANGE_BOUNCE = 亮柿子橙弹性墙（仅铁球 100% 无损弹性反弹，普通形态不弹！）
-## MAGNETIC = 导磁合金墙/天花板（可按住 Y/K 磁吸攀爬与倒走）
+## ORANGE_BOUNCE = 亮柿子橙弹性墙（仅铁球 100% 无损弹性反弹；卡 LB 弹反窗可 1.2x 超速 +24 蓝！）
+## MAGNETIC = 导磁合金墙/天花板（可按住 RT/U 磁吸攀爬与倒走）
+## HAZARD_BOUNCE = 绯红金棘刺弹反墙（任何形态撞上都必须在瞬间按 LB 弹反，成功满蓝+1爆槽+超速弹飞！）
 
 signal shattered(wall: WallSurface)
 
-enum SurfaceKind { SOLID, BRITTLE, IRON, ORANGE_BOUNCE, MAGNETIC }
+enum SurfaceKind { SOLID, BRITTLE, IRON, ORANGE_BOUNCE, MAGNETIC, HAZARD_BOUNCE }
 
 @export var surface_kind: SurfaceKind = SurfaceKind.SOLID
 @export var is_magnetic: bool = false
@@ -38,6 +39,8 @@ func _ready() -> void:
 		add_to_group(&"iron_walls")
 	elif surface_kind == SurfaceKind.ORANGE_BOUNCE:
 		add_to_group(&"orange_bounce_walls")
+	elif surface_kind == SurfaceKind.HAZARD_BOUNCE:
+		add_to_group(&"hazard_bounce_walls")
 
 	# 铁墙与专门的导磁合金面都允许脚踝磁力环吸附
 	if surface_kind == SurfaceKind.IRON or surface_kind == SurfaceKind.MAGNETIC:
@@ -63,7 +66,7 @@ func shatter(impact_dir: Vector3) -> void:
 func reset_surface() -> void:
 	is_broken = false
 	if _collider != null:
-		_collider.disabled = false
+		_collider.set_deferred("disabled", false)
 	if _visual_root != null:
 		_visual_root.visible = true
 		_visual_root.position = _base_visual_pos
@@ -94,6 +97,28 @@ func trigger_bounce(world_pos: Vector3, normal: Vector3) -> void:
 	_pulse_tween.tween_property(_visual_root, "scale", Vector3(_base_visual_scale.x * 0.72, _base_visual_scale.y * 1.12, _base_visual_scale.z), 0.05)
 	_pulse_tween.tween_property(_visual_root, "scale", Vector3(_base_visual_scale.x * 1.15, _base_visual_scale.y * 0.94, _base_visual_scale.z), 0.09)
 	_pulse_tween.tween_property(_visual_root, "scale", _base_visual_scale, 0.12)
+
+
+## 棘刺弹反墙（HAZARD_BOUNCE）碰撞反馈：弹反成功迸亮金火花，失手迸尖锐绯红火花
+func trigger_hazard_bounce(world_pos: Vector3, normal: Vector3, parried: bool) -> void:
+	if parried:
+		_spawn_sparks(world_pos, normal, Color(1.0, 0.90, 0.30), 12)
+	else:
+		_spawn_sparks(world_pos, normal, Color(0.98, 0.20, 0.28), 10)
+	if _visual_root == null:
+		return
+	if _pulse_tween != null and _pulse_tween.is_valid():
+		_pulse_tween.kill()
+	_pulse_tween = create_tween()
+	if parried:
+		_pulse_tween.tween_property(_visual_root, "scale", Vector3(_base_visual_scale.x * 0.78, _base_visual_scale.y * 1.16, _base_visual_scale.z), 0.05)
+		_pulse_tween.tween_property(_visual_root, "scale", Vector3(_base_visual_scale.x * 1.18, _base_visual_scale.y * 0.92, _base_visual_scale.z), 0.09)
+		_pulse_tween.tween_property(_visual_root, "scale", _base_visual_scale, 0.12)
+	else:
+		var recoil := -normal * 0.14
+		_pulse_tween.tween_property(_visual_root, "position", _base_visual_pos + recoil, 0.04)
+		_pulse_tween.tween_property(_visual_root, "position", _base_visual_pos + recoil * -0.5, 0.05)
+		_pulse_tween.tween_property(_visual_root, "position", _base_visual_pos, 0.08)
 
 
 func _spawn_shards(impact_dir: Vector3) -> void:

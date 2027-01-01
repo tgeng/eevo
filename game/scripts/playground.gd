@@ -23,6 +23,7 @@ extends Node3D
 @onready var flash_overlay: ColorRect = $HUD/FlashOverlay
 
 var _jet_mode_label: Label = null
+var _ultimate_label: Label = null
 
 var _start_spawn: Vector3 = Vector3(-18.5, 1.0, 0.0)
 var _collected_stars: Dictionary = {}
@@ -110,7 +111,7 @@ func _ready() -> void:
 			star.collected.connect(_on_star_collected)
 
 	_refresh_hud()
-	_show_toast("欢迎！左右逛逛测试各项能力（RT/U 敲钟 / LB 弹反吞弹选向发射 / B/F 纯变重不挡命）", Color(0.55, 0.88, 0.90))
+	_show_toast("欢迎！X/J 三向鞭击 · Y/K 敲钟 · RT/U 拉环/磁吸 · LT/Q 大招(N切) · LB 弹反(棘刺墙必按！)", Color(0.55, 0.88, 0.90))
 
 
 func _process(delta: float) -> void:
@@ -143,6 +144,9 @@ func _unhandled_input(event: InputEvent) -> void:
 				get_viewport().set_input_as_handled()
 			elif ke.physical_keycode == KEY_V:
 				player.toggle_jet_mode()
+				get_viewport().set_input_as_handled()
+			elif ke.physical_keycode == KEY_N:
+				player.cycle_ultimate()
 				get_viewport().set_input_as_handled()
 
 
@@ -241,10 +245,17 @@ func _refresh_hud() -> void:
 		else:
 			_jet_mode_label.text = "冲刺模式：[前期 · 短距冲刺]（V 切后期持续喷气）"
 			_jet_mode_label.add_theme_color_override("font_color", Color(0.84, 0.88, 0.94))
+	if _ultimate_label != null:
+		var ready: bool = player.overcharge_energy >= EevoPlayer.ULTIMATE_COST - 0.001
+		_ultimate_label.text = "大招[N切 · LT/Q]：%s%s" % [
+			player.get_ultimate_name(),
+			"（可释放！）" if ready else "（需 1 格爆槽）",
+		]
+		_ultimate_label.add_theme_color_override("font_color", Color(1.0, 0.88, 0.28) if ready else Color(0.76, 0.72, 0.62))
 	state_label.text = "状态：" + player.get_state_label_text()
 
 
-## 初始化 D-33 喷气模式标签与底部热键提示（不改动场景文件，直接动态注入）
+## 初始化 D-33 喷气模式 / D-62 大招标签与底部热键提示（不改动场景文件，直接动态注入）
 func _setup_jet_mode_hud() -> void:
 	if top_left_vbox != null and _jet_mode_label == null:
 		_jet_mode_label = Label.new()
@@ -253,10 +264,17 @@ func _setup_jet_mode_hud() -> void:
 		top_left_vbox.add_child(_jet_mode_label)
 		var state_idx: int = state_label.get_index() if state_label != null else top_left_vbox.get_child_count() - 1
 		top_left_vbox.move_child(_jet_mode_label, state_idx)
+	if top_left_vbox != null and _ultimate_label == null:
+		_ultimate_label = Label.new()
+		_ultimate_label.name = "UltimateLabel"
+		_ultimate_label.add_theme_font_size_override("font_size", 14)
+		top_left_vbox.add_child(_ultimate_label)
+		var state_idx2: int = state_label.get_index() if state_label != null else top_left_vbox.get_child_count() - 1
+		top_left_vbox.move_child(_ultimate_label, state_idx2)
 	if hint_line1 != null:
-		hint_line1.text = "A/Space 跳/开伞/水母 ｜ B/F 黑铁球(纯变重不挡命) ｜ X/J 红围巾 ｜ Y/K 磁吸 ｜ RT/U 敲钟(免费) ｜ LB/L 缩钟/弹反吞弹选向发射/哑钟 ｜ RB/Shift 冲刺/喷气 ｜ LB+RB 缩钟弹反冲刺 ｜ B+RB 铁球喷气"
+		hint_line1.text = "A/Space 跳/开伞/水母 ｜ B/F 黑铁球 ｜ X/J 三向鞭击(下劈弹跳) ｜ Y/K 敲钟(免费) ｜ RT/U 拉环/磁吸 ｜ LT/Q 大招 ｜ LB/L 缩钟/弹反吞弹/哑钟 ｜ RB/Shift 冲刺/喷气"
 	if hint_line2 != null:
-		hint_line2.text = "测试热键：V 切短冲/持续喷气 ｜ Tab 切换爆槽上限(1~5) ｜ R 重置位置、脆墙、小怪与移动台 ｜ Esc 连按两次退出"
+		hint_line2.text = "测试热键：N 切大招(4选1) ｜ V 切短冲/持续喷气 ｜ Tab 切爆槽上限(1~5) ｜ R 重置位置、脆墙、小怪与移动台 ｜ Esc 连按两次退出"
 
 
 func _show_toast(message: String, color: Color) -> void:
@@ -270,7 +288,7 @@ func _on_chime_started() -> void:
 		var plat := node as ChimePlatform
 		if plat != null:
 			plat.set_chime_active(true)
-	# 在存档钟附近敲 RT/U 也能直接触发存档刷新！
+	# 在存档钟附近敲 Y/K 也能直接触发存档刷新！
 	for node in get_tree().get_nodes_in_group(&"save_bells"):
 		var bell := node as SaveBell
 		if bell != null and bell.global_position.distance_to(player.global_position) <= 4.0:
