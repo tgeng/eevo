@@ -1050,25 +1050,59 @@ func _run_checks() -> void:
 	Input.action_release(&"tether_magnet")
 	await physics_frame
 
-	# 18b3. 持续拉扯飞至 grapple_arrive_distance 内自动脱钩，干脆上抛并刷新二段空中冲刺
+	# 18b3. D-96：按住 RT/U 到达拉环后绝不自动脱钩或误向上弹飞，而是在环周来回阻尼弹性抖动并逐渐停稳；松手才脱钩
 	player.reset_for_playground(Vector3(10.0, 4.0, 0.0))
 	player.facing = 1.0
 	player.normal_energy = 100.0
 	player.overcharge_energy = 0.0
 	player.energy_exhausted = false
 	player._air_dash_available = false
+	player.set_in_power_zone(true)
 	await physics_frame
 	Input.action_press(&"tether_magnet")
 	await physics_frame
 	_assert(player.current_state == EevoPlayer.MoveState.SWING, "18b3: Setup pull toward AnchorRamp")
-	for _f in range(30):
+	var dist_initial: float = Vector2(player.global_position.x - anchor_ramp.global_position.x, player.global_position.y - anchor_ramp.global_position.y).length()
+	var passed_close: bool = false
+	for _f in range(120):
 		await physics_frame
-		if player.current_state != EevoPlayer.MoveState.SWING:
-			break
-	_assert(player.current_state != EevoPlayer.MoveState.SWING, "18b3: Reaching grapple_arrive_distance must auto-detach from SWING")
-	_assert(player.velocity.y > 8.0, "18b3: Arrival slingshot must pop player upward (got %.2f)" % player.velocity.y)
-	_assert(player._air_dash_available, "18b3: Arrival slingshot must refresh _air_dash_available")
+		var d_cur: float = Vector2(player.global_position.x - anchor_ramp.global_position.x, player.global_position.y - anchor_ramp.global_position.y).length()
+		if d_cur <= player.grapple_arrive_distance:
+			passed_close = true
+	_assert(passed_close, "18b3: Spring pull must reach within grapple_arrive_distance")
+	_assert(player.current_state == EevoPlayer.MoveState.SWING, "18b3: Holding RT/U must stay latched in SWING (never auto-release)")
+	_assert(player._air_dash_available, "18b3: Passing grapple_arrive_distance must refresh _air_dash_available")
+	var dist_settled: float = Vector2(player.global_position.x - anchor_ramp.global_position.x, player.global_position.y - anchor_ramp.global_position.y).length()
+	_assert(dist_settled < dist_initial * 0.25, "18b3: Damped spring must settle near anchor (init=%.2f settled=%.2f)" % [dist_initial, dist_settled])
 	Input.action_release(&"tether_magnet")
+	await physics_frame
+	_assert(player.current_state != EevoPlayer.MoveState.SWING, "18b3: Releasing RT/U must exit SWING")
+
+	# 18b4. D-96：从拉环正上方往下拉时必须笔直向下拉（绝不向上弹飞！），并穿过拉环产生弹性来回振荡后衰减停稳
+	var anchor_pos_top: Vector3 = anchor_ramp.global_position
+	player.reset_for_playground(Vector3(anchor_pos_top.x, anchor_pos_top.y + 4.5, 0.0))
+	player.normal_energy = 100.0
+	player.overcharge_energy = 0.0
+	player.energy_exhausted = false
+	await physics_frame
+	Input.action_press(&"tether_magnet")
+	await physics_frame
+	_assert(player.current_state == EevoPlayer.MoveState.SWING, "18b4: Pulling downward from above must enter SWING")
+	var min_y_below: float = INF
+	var min_vy_down: float = INF
+	var saw_rebound_up: bool = false
+	for _f in range(120):
+		await physics_frame
+		min_y_below = minf(min_y_below, player.global_position.y - anchor_pos_top.y)
+		min_vy_down = minf(min_vy_down, player.velocity.y)
+		if min_y_below < -0.3 and player.velocity.y > 0.5:
+			saw_rebound_up = true
+	_assert(min_vy_down < -6.0, "18b4: Pulling from above must pull straight DOWN strongly (min_vy=%.2f)" % min_vy_down)
+	_assert(min_y_below < -0.3, "18b4: Damped spring must overshoot below ring without fake upward pop-up (min_y=%.2f)" % min_y_below)
+	_assert(saw_rebound_up, "18b4: Holding RT/U must bounce back up around the ring")
+	_assert(absf(player.global_position.y - anchor_pos_top.y) < 0.85, "18b4: Oscillation must damp toward anchor height (dy=%.2f)" % (player.global_position.y - anchor_pos_top.y))
+	Input.action_release(&"tether_magnet")
+	player.set_in_power_zone(false)
 	await physics_frame
 
 	# 19. 测试 D-54：精准弹反回满普通蓝 + 爆槽备用电池机制 + 未卡准弹反窗硬扛大额耗蓝

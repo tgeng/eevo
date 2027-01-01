@@ -102,10 +102,13 @@ const ZERO_G_VACUUM_DAMP: float = 0.0 # 真空 0g 完全无空气阻力，零减
 @export var magnet_move_speed: float = 5.4
 @export var magnet_move_drain: float = 16.0
 @export var magnet_detect_distance: float = 0.92
-# D-41 / D-51 / D-62：朱砂红围巾拉环（RT/U 与磁吸二合一，黄铜把手耗蓝直拉飞近）
+# D-41 / D-51 / D-62 / D-96：朱砂红围巾拉环（RT/U 与磁吸二合一，阻尼弹簧直拉，按住不松则在环周来回弹至停稳）
 @export var grapple_range: float = 8.8
 @export var grapple_pull_speed: float = 21.0
 @export var grapple_pull_accel: float = 95.0
+@export var grapple_spring_stiffness: float = 50.0
+@export var grapple_spring_damping: float = 4.0
+@export var grapple_max_speed: float = 24.0
 @export var grapple_pull_drain: float = 28.0
 @export var grapple_arrive_distance: float = 1.25
 @export var grapple_arrive_pop_up: float = 10.5
@@ -1779,7 +1782,7 @@ func _begin_swing(anchor: GrappleAnchor) -> void:
 	if absf(to_anchor.x) > 0.05:
 		facing = 1.0 if to_anchor.x > 0.0 else -1.0
 	current_state = MoveState.SWING
-	state_feedback.emit("红围巾拉环飞近！（耗蓝 · A/Space 弹射 · 松手脱钩）", Color(0.95, 0.72, 0.34))
+	state_feedback.emit("红围巾拉环！按住来回弹至停稳 · A/Space 弹射 · 松手脱钩", Color(0.95, 0.72, 0.34))
 
 
 func _exit_swing() -> void:
@@ -1827,27 +1830,29 @@ func _process_swing(delta: float, holding_tether: bool, just_jump: bool) -> void
 	_apply_collider_mode(false)
 	floor_snap_length = 0.0
 
-	# 4. 直线飞向把手；进入抵达半径触发 MIO 式干脆上抛并刷新二段空中冲刺
+	# 4. D-96：阻尼弹簧直拉向把手（无向上弹飞，从上往下拉也会笔直拉向拉环）
+	# 按住 RT/U 不松手时绝不自动脱钩，会在把手附近来回弹性抖动并逐渐停稳；松手或按 A 才会脱离。
 	var anchor_pos := Vector3(_swing_anchor.global_position.x, _swing_anchor.global_position.y, 0.0)
 	var to_anchor := Vector3(anchor_pos.x - global_position.x, anchor_pos.y - global_position.y, 0.0)
 	var dist: float = to_anchor.length()
 
 	if dist <= grapple_arrive_distance:
-		velocity.y = maxf(velocity.y, grapple_arrive_pop_up)
-		velocity.x = clampf(velocity.x, -12.0, 12.0)
 		_air_dash_available = true
-		_coyote_timer = 0.0
-		_jump_buffer_timer = 0.0
-		_tether_lock_until_release = true
-		_exit_swing()
-		state_feedback.emit("红围巾拉扯到位弹起！", Color(0.98, 0.80, 0.38))
-		return
 
 	if absf(to_anchor.x) > 0.05:
 		facing = 1.0 if to_anchor.x > 0.0 else -1.0
 
-	var target_vel: Vector3 = to_anchor.normalized() * grapple_pull_speed
-	velocity = velocity.move_toward(target_vel, grapple_pull_accel * delta)
+	if dist < 0.06 and velocity.length() < 0.20:
+		velocity = Vector3.ZERO
+		global_position = Vector3(anchor_pos.x, anchor_pos.y, global_position.z)
+		return
+
+	var pull_accel: Vector3 = to_anchor * grapple_spring_stiffness - velocity * grapple_spring_damping
+	if pull_accel.length() > grapple_pull_accel:
+		pull_accel = pull_accel.normalized() * grapple_pull_accel
+	velocity += pull_accel * delta
+	if velocity.length() > grapple_max_speed:
+		velocity = velocity.normalized() * grapple_max_speed
 
 
 ## D-62：X / J 专用三向朱砂红围巾鞭击（0 耗蓝，力竭可用；空中下劈命中敌人或尖刺可弹起并刷新冲刺）
