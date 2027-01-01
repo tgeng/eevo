@@ -115,7 +115,8 @@
 - [x] **B · 增压/真空大风扇 + 失压通风管堵口 + 破口漏气双面防爆门原型**（`F3` · `proto_vacuum_fan.tscn`）
 - [x] **C · 「翡翠温室」2 分钟 `G+E` 风格垂直切片小关卡**（`F4` · `proto_greenhouse_slice.tscn`，含 `D-40` 挡边）
 - [x] **E · #1 Boss「铆钉滚筒兽」（赤铜试航弹射厅）可玩原型**（`F5` · `proto_boss_beetle.tscn`，`exp-22` v2 + Critic 2 轮 `8.7/10 GO`，`smoke_test_boss_beetle.gd` 及全部 4 套回归全绿）
-- [x] **F · #1 Boss 双向弹球狂欢白盒 × 双层弹反原型**（`F6` · `proto_boss_pinball_whitebox.tscn`，`D-65` 轻 `LB` 0 耗蓝 + `B+LB` 重钟爆弹 + `Y` 拨板 + JACKPOT 金钟，7 项验证全绿）
+- [x] **F · #1 Boss 双向弹球狂欢白盒 × 双层弹反原型**（`F6` · `proto_boss_pinball_whitebox.tscn`，`D-65` 轻 `LB` 0 耗蓝 + `B+LB` 重钟爆弹 + `Y` 拨板 + JACKPOT 金钟，`D-66` 修脆墙升级 15 机关/全向高机动蓄力 Boss/真时停箭头，7 项验证全绿）
+- [x] **巨型街机弹球大厅总设计蓝图**（`exp-24-grand-pinball-hall-blueprint.md`：`54×30m`、5 大区、18 大类 **`113` 个可互动机关**、`M1(32)→M2(74)→M3(113)` 模块化施工图，待用户试完 `F6` 后拍板开建）
 - [x] **一键原型试玩总菜单 & 全局秒切热键**（`proto_hub.tscn` + `SceneSwitcher` Autoload）
 - [ ] **用户实机集中验收反馈与手感微调**
 
