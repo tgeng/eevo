@@ -100,6 +100,7 @@ func _run_checks() -> void:
 	_assert(int(counts["spring_pads"]) == 1, "Must have 1 center soft spring pad")
 	_assert(int(counts["jackpot_bell"]) == 1, "Must have 1 giant JACKPOT bell")
 	_assert(int(counts["mini_bells"]) == 2, "Must have 2 companion mini bells")
+	_assert(int(counts["rail_cannons"]) == 3, "Must have 3 pinball rail cannons")
 	_assert(scene.get_node("PinballParts/VaultOrbs").get_child_count() == 4, "Vaults must hide 4 energy orbs")
 	_assert(scene.get_node("PinballParts/OneWayPlatforms").get_child_count() == 2, "Must have 2 elevated one-way steel platforms")
 
@@ -545,6 +546,92 @@ func _run_checks() -> void:
 	scene.call("full_retry_reset")
 	_assert(not boss.is_defeated and boss.hp == 100 and boss.phase == 1 and not scene._brittle_walls[0].is_broken and not scene.drop_down[0], "R retry must restore 100/100 P1, brittle glass vaults, and drop targets")
 
+	# 11. ★ 3 条「弹球长轨道 → 高空瞄准发射炮筒」完整链路验证！
+	scene.call("full_retry_reset")
+	var rail_l: PinballRailCannon = scene.call("get_rail_cannon_by_name", "RailCannon_L")
+	var rail_r: PinballRailCannon = scene.call("get_rail_cannon_by_name", "RailCannon_R")
+	var rail_top: PinballRailCannon = scene.call("get_rail_cannon_by_name", "RailCannon_Top")
+	_assert(rail_l != null and rail_r != null and rail_top != null, "All 3 rail cannons (L/R/Top) must be mounted")
+	var escape_pos: Vector3 = (scene.get_node("PinballParts/EscapeZone") as Node3D).global_position
+	var jackpot_pos: Vector3 = (scene.get_node("PinballParts/JackpotBell") as Node3D).global_position
+	var vault_l_pos: Vector3 = (scene.get_node("PinballParts/BrittleGlass/BrittleVaultL") as Node3D).global_position
+	var vault_r_pos: Vector3 = (scene.get_node("PinballParts/BrittleGlass/BrittleVaultR") as Node3D).global_position
+	_assert(rail_l.get_muzzle_pos().distance_to(escape_pos) >= 3.5, "RailCannon_L muzzle must stay clear of EscapeZone")
+	_assert(rail_l.get_muzzle_pos().distance_to(vault_l_pos) >= 3.5, "RailCannon_L muzzle must stay clear of BrittleVaultL")
+	_assert(rail_r.get_muzzle_pos().distance_to(vault_r_pos) >= 3.5, "RailCannon_R muzzle must stay clear of BrittleVaultR")
+	_assert(rail_top.get_muzzle_pos().distance_to(jackpot_pos) >= 2.2, "RailCannon_Top muzzle must stay clear of JackpotBell")
+	_assert(rail_l.get_entry_pos().distance_to(rail_r.get_entry_pos()) >= 10.0, "Rail cannon entries must be well separated")
+	_assert(rail_l.get_muzzle_pos().distance_to(rail_top.get_muzzle_pos()) >= 6.0, "Rail cannon muzzles must be well separated")
+
+	# 11a. 进入 RailCannon_L → ROLLING 追光亮起且无敌 → 抵达炮口真时停 time_scale == 0.0 + 箭头缩至 0.4~0.6 → 轰 Boss 10 HP + 1.2s 短晕 + 不进 pinball_vulnerable + 冷却！
+	_clear_inputs()
+	boss._enter_state(BossPinballBeetle.BossState.DORMANT, 0.0)
+	boss.global_position = Vector3(-11.2, 5.2, 0.0)
+	player.reset_for_playground(rail_l.get_entry_pos())
+	Input.action_press(&"iron_ball") # 验证滚轨前已按住 B 不会在进炮口第 1 帧误抢射！
+	_assert(rail_l.try_capture_player(), "Player at RailCannon_L entry must be captured")
+	_assert(rail_l.state == PinballRailCannon.RailState.ROLLING, "RailCannon_L must enter ROLLING")
+	_assert(not player.is_physics_processing() and player._invuln_timer > 0.2, "Player must be rail-controlled and invincible during ROLLING")
+	rail_l._process_rolling(rail_l.roll_duration * 0.5)
+	_assert(rail_l.nodes_lit_count >= 3, "Rolling chase lights must ignite progressively (got %d)" % rail_l.nodes_lit_count)
+	rail_l._process_rolling(rail_l.roll_duration * 0.6)
+	_assert(rail_l.state == PinballRailCannon.RailState.AIM_FREEZE, "Arriving at muzzle must enter AIM_FREEZE even if B was already held")
+	_assert(is_equal_approx(Engine.time_scale, 0.0), "AIM_FREEZE must freeze Engine.time_scale == 0.0")
+	Input.action_release(&"iron_ball")
+	rail_l.tick_aim_freeze(rail_l.aim_duration * 0.5)
+	var arrow_r: float = rail_l.get_aim_arrow_ratio()
+	_assert(arrow_r >= 0.40 and arrow_r <= 0.60, "Cannon aim arrow must shrink linearly to 0.4~0.6 at half duration (got %.2f)" % arrow_r)
+	# 按确认键 X 提前抢射！
+	Input.action_press(&"attack")
+	rail_l.tick_aim_freeze(0.01)
+	Input.action_release(&"attack")
+	_assert(rail_l.state == PinballRailCannon.RailState.FIRING and is_equal_approx(Engine.time_scale, 1.0), "Fresh confirm press must unfreeze time_scale == 1.0 and enter FIRING")
+	_assert(is_equal_approx(rail_l.fire_speed, 36.0), "RailCannon_L fire speed must be 36.0 m/s")
+	for _f in range(30):
+		rail_l._process_firing(0.016)
+		if rail_l.state == PinballRailCannon.RailState.COOLDOWN:
+			break
+	_assert(rail_l.state == PinballRailCannon.RailState.COOLDOWN and rail_l.cooldown_timer > 9.0, "RailCannon_L must enter ~11s COOLDOWN after hit")
+	_assert(boss.hp == 90 and not boss.is_pinball_vulnerable(), "RailCannon_L must deal 10 HP direct damage WITHOUT pinball_vulnerable (got hp=%d)" % boss.hp)
+	_assert(boss.state == BossPinballBeetle.BossState.STUN_FLIPPED and boss.stun_timer >= 1.15, "RailCannon_L hit must stun Boss for ~1.2s (got state=%s, stun=%.2f)" % [str(boss.state), boss.stun_timer])
+	_assert(player.is_physics_processing() and player._visual_root.visible and player.velocity.length() <= 11.05, "Player control & visibility must be restored after firing with speed <= 11.0")
+
+	# 11b. 天穹王牌主炮 RailCannon_Top → 38 m/s、14 HP 直伤、14s 冷却、不进 pinball_vulnerable！
+	scene.call("full_retry_reset")
+	_clear_inputs()
+	boss._enter_state(BossPinballBeetle.BossState.DORMANT, 0.0)
+	boss.global_position = Vector3(0.0, 7.6, 0.0)
+	player.reset_for_playground(rail_top.get_entry_pos())
+	_assert(rail_top.try_capture_player() and rail_top.get_node_count() == 11, "RailCannon_Top must capture with 11 glowing chase nodes")
+	rail_top._process_rolling(rail_top.roll_duration + 0.05)
+	_assert(rail_top.state == PinballRailCannon.RailState.AIM_FREEZE and is_equal_approx(Engine.time_scale, 0.0), "RailCannon_Top must enter true time-freeze at muzzle")
+	# 箭头缩尽自动开炮！
+	rail_top.tick_aim_freeze(rail_top.aim_duration + 0.05)
+	_assert(rail_top.state == PinballRailCannon.RailState.FIRING and is_equal_approx(rail_top.fire_speed, 38.0), "Arrow timeout must auto-fire RailCannon_Top at 38.0 m/s")
+	for _f in range(30):
+		rail_top._process_firing(0.016)
+		if rail_top.state == PinballRailCannon.RailState.COOLDOWN:
+			break
+	_assert(boss.hp == 86 and not boss.is_pinball_vulnerable(), "RailCannon_Top must deal 14 HP direct damage WITHOUT pinball_vulnerable (got hp=%d)" % boss.hp)
+	_assert(rail_top.state == PinballRailCannon.RailState.COOLDOWN and rail_top.cooldown_timer > 12.5, "RailCannon_Top must enter ~14s COOLDOWN")
+
+	# 11c. 安全铁律：AIM_FREEZE 中执行 full_retry_reset() 与 escape_reset() 必然恢复 time_scale == 1.0 且归还主角控制权！
+	scene.call("full_retry_reset")
+	player.reset_for_playground(rail_r.get_entry_pos())
+	_assert(rail_r.try_capture_player(), "RailCannon_R must capture player for abort safety check")
+	rail_r._process_rolling(rail_r.roll_duration + 0.05)
+	_assert(rail_r.state == PinballRailCannon.RailState.AIM_FREEZE and is_equal_approx(Engine.time_scale, 0.0), "Precondition: RailCannon_R in AIM_FREEZE")
+	scene.call("full_retry_reset")
+	_assert(is_equal_approx(Engine.time_scale, 1.0) and rail_r.state == PinballRailCannon.RailState.READY, "full_retry_reset() during AIM_FREEZE MUST restore time_scale == 1.0 and READY")
+	_assert(player.is_physics_processing() and player.is_processing() and player._visual_root.visible and not PinballRailCannon.is_any_capturing(), "full_retry_reset() MUST restore full player control")
+
+	player.reset_for_playground(rail_r.get_entry_pos())
+	rail_r.try_capture_player()
+	rail_r._process_rolling(rail_r.roll_duration + 0.05)
+	_assert(is_equal_approx(Engine.time_scale, 0.0), "Precondition: RailCannon_R re-entered AIM_FREEZE")
+	scene.call("escape_reset")
+	_assert(is_equal_approx(Engine.time_scale, 1.0) and rail_r.state == PinballRailCannon.RailState.READY and player.is_physics_processing(), "escape_reset() during AIM_FREEZE MUST restore time_scale == 1.0 and player control")
+
 	Engine.time_scale = 1.0
 	_clear_inputs()
 	await create_timer(0.10, true, false, true).timeout
@@ -553,7 +640,7 @@ func _run_checks() -> void:
 	await process_frame
 
 	if _failures.is_empty():
-		print("BOSS PINBALL SMOKE PASS: all checks succeeded (40 organs, 100 HP 8-move cycle, dynamic camera)!")
+		print("BOSS PINBALL SMOKE PASS: all checks succeeded (40 organs + 3 rail cannons, 100 HP 8-move cycle, dynamic camera)!")
 		quit(0)
 	else:
 		print("BOSS PINBALL SMOKE FAILED (%d issues):" % _failures.size())

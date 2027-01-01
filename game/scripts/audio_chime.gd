@@ -318,6 +318,13 @@ func play_guard_break_clack() -> void:
 	_add_voice(155.0, 95.0, 0.26, 11.0, 0.28, "sine", 0.08, 0.03)
 
 
+## 轨道发射炮筒开炮：低沉厚炮轰 + 蒸汽气压迸射 + 亮金哨音
+func play_cannon_fire() -> void:
+	_add_voice(165.0, 46.0, 0.44, 6.2, 0.42, "sine", 0.08, 0.0)
+	_add_voice(0.0, 0.0, 0.32, 9.0, 0.30, "steam", 0.14, 0.0)
+	_add_voice(520.0, 1280.0, 0.22, 10.5, 0.22, "bell", 0.08, 0.01)
+
+
 func _add_voice(f0: float, f1: float, dur: float, decay: float, amp: float, mode: String, cutoff: float = 0.08, delay: float = 0.0) -> void:
 	if _voices.size() >= 16:
 		_voices.remove_at(0)

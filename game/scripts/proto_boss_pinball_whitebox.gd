@@ -205,6 +205,79 @@ const ONEWAY_PLATFORM_SPECS: Array[Dictionary] = [
 	{"name": "SteelPlatformR", "pos": Vector3(14.4, 5.6, 0.0), "size": Vector3(3.8, 0.26, 2.2)},
 ]
 
+# 11. 3 条长弯轨道 → 高空瞄准发射炮筒（数据驱动挂载，避开 EscapeZone(-17.2,16.4) / BrittleVault(±12.4,19.6) / JackpotBell(0,19.2)！）
+const RAIL_CANNON_SPECS: Array[Dictionary] = [
+	{
+		"id": &"rail_l",
+		"name": "RailCannon_L",
+		"display_name": "左翼回旋炮",
+		"waypoints": [
+			Vector2(-16.8, 3.8),
+			Vector2(-18.0, 5.6),
+			Vector2(-18.1, 8.2),
+			Vector2(-15.2, 9.6),
+			Vector2(-14.7, 11.8),
+			Vector2(-14.8, 13.8),
+			Vector2(-13.2, 14.4),
+			Vector2(-11.2, 13.8),
+		],
+		"node_count": 9,
+		"roll_duration": 0.82,
+		"aim_duration": 1.10,
+		"fire_speed": 36.0,
+		"damage": 10,
+		"cooldown": 11.0,
+		"accent_color": Color(0.32, 0.94, 1.0),
+	},
+	{
+		"id": &"rail_r",
+		"name": "RailCannon_R",
+		"display_name": "右翼回旋炮",
+		"waypoints": [
+			Vector2(16.8, 3.8),
+			Vector2(18.0, 5.5),
+			Vector2(18.1, 8.2),
+			Vector2(15.2, 9.6),
+			Vector2(14.7, 12.1),
+			Vector2(14.6, 14.2),
+			Vector2(13.0, 14.5),
+			Vector2(11.2, 13.8),
+		],
+		"node_count": 9,
+		"roll_duration": 0.82,
+		"aim_duration": 1.10,
+		"fire_speed": 36.0,
+		"damage": 10,
+		"cooldown": 11.0,
+		"accent_color": Color(0.38, 0.96, 0.88),
+	},
+	{
+		"id": &"rail_top",
+		"name": "RailCannon_Top",
+		"display_name": "天穹王牌主炮",
+		"waypoints": [
+			Vector2(0.0, 12.2),
+			Vector2(-3.2, 11.0),
+			Vector2(-7.6, 11.2),
+			Vector2(-7.8, 15.8),
+			Vector2(-3.4, 15.5),
+			Vector2(0.0, 15.4),
+			Vector2(3.4, 15.5),
+			Vector2(7.8, 15.8),
+			Vector2(8.8, 16.8),
+			Vector2(3.0, 17.3),
+			Vector2(0.0, 16.4),
+		],
+		"node_count": 11,
+		"roll_duration": 0.95,
+		"aim_duration": 1.10,
+		"fire_speed": 38.0,
+		"damage": 14,
+		"cooldown": 14.0,
+		"accent_color": Color(1.0, 0.86, 0.28),
+	},
+]
+
 const STUCK_TIME_LIMIT: float = 0.35
 const STUCK_DISP_LIMIT: float = 0.25
 
@@ -323,6 +396,8 @@ var _mini_bell_mats: Array[StandardMaterial3D] = []
 var _mini_bell_cd: Array[float] = [0.0, 0.0]
 
 var _oneway_bodies: Array[Dictionary] = []
+var _rail_cannons: Array[PinballRailCannon] = []
+var _rail_cannons_root: Node3D = null
 
 var _gear_nodes: Array[Node3D] = []
 var _gear_speeds: Array[float] = []
@@ -359,6 +434,7 @@ func _ready() -> void:
 	_build_vents_and_spring_pad()
 	_build_jackpot_and_mini_bells()
 	_build_oneway_platforms()
+	_build_rail_cannons()
 	_build_hall_decor()
 	_apply_cjk_system_font()
 
@@ -394,10 +470,11 @@ func _ready() -> void:
 
 	_refresh_player_hud()
 	_refresh_boss_hud()
-	_show_toast("38×22m 双层弹球大厅（40 机关）！抓散热用 X/J 连斩 · 重冲按 B+LB 爆弹全景狂欢！", Color(0.35, 0.96, 1.0))
+	_show_toast("38×22m 双层弹球大厅！3 条追光轨道炮筒已上线（轰 Boss 10/14 伤）· B+LB 狂欢全景！", Color(0.35, 0.96, 1.0))
 
 
 func _exit_tree() -> void:
+	PinballRailCannon.force_abort_active(false)
 	Engine.time_scale = 1.0
 
 
@@ -415,6 +492,7 @@ func get_interactive_organ_counts() -> Dictionary:
 		"spring_pads": 1 if _spring_pad_node != null else 0,
 		"jackpot_bell": 1 if jackpot_bell != null else 0,
 		"mini_bells": _mini_bell_nodes.size(),
+		"rail_cannons": _rail_cannons.size(),
 	}
 
 
@@ -528,8 +606,10 @@ func _on_heavy_clash_started(_b_vel: Vector3, _p_vel: Vector3) -> void:
 	_refresh_meta_hud()
 
 
-## 规则 1（玩家被动弹射）：按住 B 且有真实初速度才会被弹球机关弹射（原地站着按 B 绝不弹！）
+## 规则 1（玩家被动弹射）：按住 B 且有真实初速度才会被弹球机关弹射（原地站着按 B 绝不弹！轨道炮接管期间屏蔽）
 func _can_player_bounce(min_speed: float = EevoPlayer.PLAYER_BOUNCE_MIN_SPEED, min_down_speed: float = 0.0) -> bool:
+	if PinballRailCannon.is_any_capturing():
+		return false
 	return player != null and player.can_bounce_off_pad(min_speed, min_down_speed)
 
 
@@ -1774,7 +1854,7 @@ func _check_spring_pad() -> void:
 
 ## 热蒸汽喷口（主动喷风）：坐在口上按住 B 即可憋气蓄力喷飞，故意不要求初速度（不同于被动蓝垫）
 func _check_vent_geysers() -> void:
-	var player_plugging_vent: bool = player != null and player.current_state != EevoPlayer.MoveState.RESPAWN and player.is_holding_iron_ball()
+	var player_plugging_vent: bool = (not PinballRailCannon.is_any_capturing()) and player != null and player.current_state != EevoPlayer.MoveState.RESPAWN and player.is_holding_iron_ball()
 	var boss_can_bounce: bool = _can_boss_bounce()
 	for i in range(VENT_POSITIONS.size()):
 		var vp: Vector3 = VENT_POSITIONS[i]
@@ -2036,6 +2116,50 @@ func _update_oneway_platforms() -> void:
 		col.disabled = drop_pressed or p_vy > 0.5 or p_y < top_y + 0.25
 
 
+## ── 11. 数据驱动挂载 3 条长弯轨道 → 高空瞄准发射炮筒 ──
+func _build_rail_cannons() -> void:
+	var parts_root := get_node_or_null("PinballParts") as Node3D
+	if parts_root == null:
+		return
+	_rail_cannons.clear()
+	_rail_cannons_root = parts_root.get_node_or_null("RailCannons") as Node3D
+	if _rail_cannons_root == null:
+		_rail_cannons_root = Node3D.new()
+		_rail_cannons_root.name = "RailCannons"
+		parts_root.add_child(_rail_cannons_root)
+	else:
+		for child in _rail_cannons_root.get_children():
+			child.queue_free()
+
+	for spec in RAIL_CANNON_SPECS:
+		var cannon := PinballRailCannon.new()
+		cannon.name = String(spec["name"])
+		_rail_cannons_root.add_child(cannon)
+		cannon.setup(spec, player, boss, audio_chime, _sys_font)
+		cannon.feedback_requested.connect(_show_toast)
+		cannon.camera_shake_requested.connect(_on_camera_shake)
+		cannon.hitstop_requested.connect(_on_hitstop)
+		_rail_cannons.append(cannon)
+
+
+func get_rail_cannons() -> Array[PinballRailCannon]:
+	return _rail_cannons
+
+
+func get_rail_cannon_by_name(cannon_name: String) -> PinballRailCannon:
+	for c in _rail_cannons:
+		if is_instance_valid(c) and c.name == cannon_name:
+			return c
+	return null
+
+
+func _abort_all_rail_cannons(reset_cooldown: bool) -> void:
+	for c in _rail_cannons:
+		if is_instance_valid(c):
+			c.force_abort(reset_cooldown)
+	PinballRailCannon.force_abort_active(reset_cooldown)
+
+
 ## ── G+E 远景工业大厅（5 座旋转巨型古铜齿轮 + 拱顶钢桁架 + 4 道天窗斜阳 + 流动虚线灯带）──
 func _build_hall_decor() -> void:
 	if hall_decor_root == null:
@@ -2278,7 +2402,7 @@ func _pulse_node(node: Node3D, peak_scale: Vector3) -> void:
 
 ## ── 主角防卡死保底 ──
 func _check_player_anti_stuck(delta: float) -> void:
-	if not player.is_pinball_rally_active():
+	if PinballRailCannon.is_any_capturing() or not player.is_pinball_rally_active():
 		_player_stuck_timer = 0.0
 		_player_stuck_anchor = player.global_position
 		return
@@ -2305,12 +2429,13 @@ func rescue_player_to_center() -> void:
 func _on_escape_zone_entered(body: Node3D) -> void:
 	if not body.is_in_group(&"player"):
 		return
-	if player.is_pinball_rally_active() or player.is_holding_iron_ball() or player.velocity.length() > 10.0:
+	if PinballRailCannon.is_any_capturing() or player.is_pinball_rally_active() or player.is_holding_iron_ball() or player.velocity.length() > 10.0:
 		return
 	escape_reset()
 
 
 func escape_reset() -> void:
+	_abort_all_rail_cannons(true)
 	Engine.time_scale = 1.0
 	_hitstop_active = false
 	_clear_projectiles()
@@ -2330,6 +2455,7 @@ func escape_reset() -> void:
 
 
 func full_retry_reset() -> void:
+	_abort_all_rail_cannons(true)
 	Engine.time_scale = 1.0
 	_hitstop_active = false
 	_clear_projectiles()
@@ -2363,7 +2489,7 @@ func full_retry_reset() -> void:
 	boss.force_retry_reset()
 	_refresh_player_hud()
 	_refresh_boss_hud()
-	_show_toast("已重打！100/100 HP · 40 机关与金库已复原！", Color(0.35, 0.96, 1.0))
+	_show_toast("已重打！100/100 HP · 全厅机关、轨道炮筒与金库已复原！", Color(0.35, 0.96, 1.0))
 
 
 func _clear_projectiles() -> void:
@@ -2373,7 +2499,7 @@ func _clear_projectiles() -> void:
 
 ## ── 动态防晕跟镜（0.35s 拉远全景 / 0.80s 滞回防抖 / 0.65s 缓回跟镜）──
 func _update_camera(delta: float) -> void:
-	var want_panorama: bool = _can_boss_bounce() or player.is_pinball_rally_active()
+	var want_panorama: bool = _can_boss_bounce() or player.is_pinball_rally_active() or PinballRailCannon.is_any_capturing()
 	if want_panorama:
 		cam_panorama_active = true
 		cam_zoom_hold_timer = CAM_ZOOM_HYSTERESIS
@@ -2504,13 +2630,13 @@ func _on_camera_shake(strength: float, duration: float) -> void:
 
 
 func _on_hitstop(duration: float) -> void:
-	if _hitstop_active or player.has_swallowed_projectile or (boss != null and boss.is_tutorial_slowmo_active):
+	if _hitstop_active or player.has_swallowed_projectile or PinballRailCannon.is_any_aim_freezing() or (boss != null and boss.is_tutorial_slowmo_active):
 		return
 	_hitstop_active = true
 	Engine.time_scale = 0.08
 	await get_tree().create_timer(duration, true, false, true).timeout
 	_hitstop_active = false
-	if not player.has_swallowed_projectile and (boss == null or not boss.is_tutorial_slowmo_active):
+	if not player.has_swallowed_projectile and not PinballRailCannon.is_any_aim_freezing() and (boss == null or not boss.is_tutorial_slowmo_active):
 		Engine.time_scale = 1.0
 
 
@@ -2554,7 +2680,9 @@ func _refresh_player_hud() -> void:
 	energy_label.text = "%d" % int(roundf(player.normal_energy))
 	var oc_float: float = player.overcharge_energy / 100.0
 	overcharge_text.text = "爆槽 %.1f / %d" % [oc_float, player.overcharge_max]
-	if player.is_pinball_rally_active():
+	if PinballRailCannon.is_any_capturing():
+		state_label.text = "状态：追光轨道炮筒发射中！（A/B/RB/X 可提前抢射）"
+	elif player.is_pinball_rally_active():
 		state_label.text = "状态：全景弹球狂欢！（松开 B 立刻停弹！）"
 	elif _can_player_bounce():
 		state_label.text = "状态：" + player.get_state_label_text() + "（可被弹射）"
