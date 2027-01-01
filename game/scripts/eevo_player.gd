@@ -837,9 +837,10 @@ func _physics_process(delta: float) -> void:
 	# 5. 检查是否碰触到练习偶（踩头/铁球撞/冲刺撞/受伤）
 	_check_enemy_overlap()
 
-	# 6. 弹反窗内持续扫描近身预告小怪（容错超友好；磁吸时不触发）
+	# 6. 弹反窗内持续扫描近身预告小怪与一般弹射物（容错超友好；磁吸时不触发）
 	if _parry_window_timer > 0.0 and current_state != MoveState.MAGNET:
 		_check_melee_parry_enemy()
+		_check_projectile_parry()
 
 	# 7. 残影生成（狂欢态冷亮青色拖尾 #58F5FF，冲刺/喷气保持原色）
 	if _pinball_rally_active:
@@ -1219,6 +1220,7 @@ func _handle_parry_button_press(holding_iron_ball: bool, can_use_energy: bool) -
 		return
 	_open_parry_window(&"heavy" if holding_iron_ball else &"light")
 	_check_melee_parry_enemy()
+	_check_projectile_parry()
 
 
 func _can_upgrade_light_parry(holding_tuck: bool, holding_iron_ball: bool, can_use_energy: bool) -> bool:
@@ -2751,6 +2753,30 @@ func _check_melee_parry_enemy() -> void:
 			return
 
 
+## 通用弹射物主动弹反扫描（与 _check_melee_parry_enemy 对称：消除晚 1 帧按 LB 回调抢跑，零 Boss 特例耦合）
+func _check_projectile_parry() -> void:
+	if _parry_window_timer <= 0.0 or has_swallowed_projectile or current_state == MoveState.MAGNET or current_state == MoveState.RESPAWN:
+		return
+	var best_proj: EnemyProjectile = null
+	var best_dist: float = 1.45
+	var p_pos := Vector2(global_position.x, global_position.y)
+	for node in get_tree().get_nodes_in_group(&"enemy_projectiles"):
+		if not (node is EnemyProjectile) or not is_instance_valid(node) or node.is_queued_for_deletion():
+			continue
+		var proj := node as EnemyProjectile
+		if proj.is_player_reflected or proj.is_reflected:
+			continue
+		var hit_c: Vector3 = proj.get_hit_center() if proj.has_method("get_hit_center") else proj.global_position
+		var dist: float = p_pos.distance_to(Vector2(hit_c.x, hit_c.y))
+		if dist <= best_dist:
+			best_dist = dist
+			best_proj = proj
+	if best_proj != null:
+		var handled: String = receive_projectile(best_proj)
+		if handled == "parried":
+			best_proj.queue_free()
+
+
 func _on_heavy_enemy_impact(enemy: Node3D) -> void:
 	var preserve_vx: bool = false
 	var bounce_vy: float = -1.0
@@ -2811,8 +2837,9 @@ func _trigger_light_vs_heavy_guard_break(enemy: Node3D) -> void:
 
 
 func _trigger_parry_success(enemy: Node3D = null, emit_hitstop: bool = true, parry_tier: StringName = &"light") -> void:
-	# 任一弹反成功：绝对零后摇！立刻清空窗口、冷却、后摇（0.0s），回满 100% 蓝、解除力竭并 +1 爆槽！
+	# 任一弹反成功：绝对零后摇！立刻清空窗口、冷却、后摇（0.0s），赋予短无敌防同波连弹偷血，回满 100% 蓝、解除力竭并 +1 爆槽！
 	_consume_parry_success()
+	_invuln_timer = maxf(_invuln_timer, 0.35)
 	_air_dash_available = true
 	gain_overcharge(1)
 	_refill_normal_energy(max_normal_energy)
@@ -3089,8 +3116,8 @@ func receive_projectile(proj: EnemyProjectile) -> String:
 			_trigger_parry_success(null, true, tier)
 			state_feedback.emit("叮！弹反震波！普通能量回满 & +1 爆槽！", Color(1.0, 0.88, 0.28))
 		return "parried"
-	# 狂欢态全程 0 碰撞伤
-	if _pinball_rally_active:
+	# 狂欢态或刚弹反成功的短保护无敌帧：全程 0 碰撞伤、不误扣能量（防同波紧贴的多发弹幕偷血！）
+	if _pinball_rally_active or _invuln_timer > 0.0:
 		return "blocked"
 	# Priority 2: 仅轻态缩钟防御（BELL_TUCK，弹反窗过期后）硬扛耗 45% 能量保命，空能量则扣 1 HP（D-54 / D-57 / D-60）
 	# Priority 3: 纯黑铁球（IRON_BALL 无 LB 弹反窗）不再挡弹，直接落入下方扣 1 HP 受伤返回 "hit"！

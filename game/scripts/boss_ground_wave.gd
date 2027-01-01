@@ -101,7 +101,13 @@ func _physics_process(delta: float) -> void:
 		queue_free()
 
 
+func get_hit_center() -> Vector3:
+	return global_position + Vector3(0.0, 0.50, 0.0)
+
+
 func _on_wave_body_entered(body: Node3D) -> void:
+	if is_queued_for_deletion():
+		return
 	if body == owner_enemy:
 		return
 	if body.is_in_group(&"player"):

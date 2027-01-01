@@ -271,7 +271,7 @@ func _run_checks() -> void:
 		_assert(bool(p.get("can_swallow")) == true, "All P1 barrage rivets must have can_swallow == true")
 		_assert(py >= 0.89 and py <= 1.26 and absf(pvy) <= 0.01, "P1 rivet must fly flat at y∈[0.90,1.25] (got y=%.2f, vy=%.2f)" % [py, pvy])
 
-	# 用刚发出的真实 P1 火星弹测站立 y=0.85 轻 LB 稳吞进真时停！
+	# 用刚发出的真实 P1 火星弹测站立 y=0.85 轻 LB 稳吞进真时停且同波其余弹不偷血！
 	var real_rivets := get_nodes_in_group(&"enemy_projectiles")
 	_assert(not real_rivets.is_empty(), "Expected live P1 barrage rivets for swallow check")
 	if not real_rivets.is_empty():
@@ -279,13 +279,16 @@ func _run_checks() -> void:
 		Engine.time_scale = 1.0
 		_clear_inputs()
 		player.reset_for_playground(Vector3(sample_rivet.global_position.x - 0.5, 0.85, 0.0))
+		player.hp = 5
 		Input.action_press(&"bell_tuck")
 		await physics_frame
-		sample_rivet.global_position = Vector3(player.global_position.x + 0.15, sample_rivet.global_position.y, 0.0)
+		if is_instance_valid(sample_rivet):
+			sample_rivet.global_position = Vector3(player.global_position.x + 0.15, sample_rivet.global_position.y, 0.0)
 		await physics_frame
 		await physics_frame
 		Input.action_release(&"bell_tuck")
 		_assert(player.has_swallowed_projectile and is_equal_approx(Engine.time_scale, 0.0), "Standing player (y=0.85) light LB must stably swallow live P1 rivet into true time-freeze")
+		_assert(player.hp == 5, "Parry swallow in 3-rivet volley must NOT lose HP to adjacent rivets (got %d)" % player.hp)
 		player._clear_swallow_state()
 		Engine.time_scale = 1.0
 	for p in get_nodes_in_group(&"enemy_projectiles"):

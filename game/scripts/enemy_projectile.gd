@@ -72,7 +72,14 @@ func reflect(from_pos: Vector3) -> void:
 	setup_player_reflected(dir, 14.5)
 
 
+## 统一查询碰撞视觉中心（子类如贴地波可覆写偏移，保持主角弹反扫描零耦合）
+func get_hit_center() -> Vector3:
+	return global_position
+
+
 func _on_body_entered(body: Node3D) -> void:
+	if is_queued_for_deletion():
+		return
 	if is_player_reflected or is_reflected:
 		if body.is_in_group(&"enemies") and body.has_method("take_damage"):
 			var id: int = body.get_instance_id()
