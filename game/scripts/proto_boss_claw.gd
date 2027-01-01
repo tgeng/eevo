@@ -60,6 +60,9 @@ const CLAW_PARRY_DEFLECT_DIST: float = 4.5
 const BREAK_LOCK_SPEED_THRESHOLD: float = 15.5
 const BREAK_LOCK_VERTICAL_BURST_SPEED: float = 18.0
 const OVERLOAD_SWITCH_INTERVAL: float = 6.0
+const OVERHEAD_BELL_RADIUS: float = 2.4
+const OVERHEAD_BELL_COOLDOWN_P1: float = 4.8
+const OVERHEAD_BELL_COOLDOWN_P2: float = 3.6
 
 const CRATE_HALF_W: float = 0.78
 const CRATE_HALF_H: float = 0.65
@@ -155,6 +158,7 @@ var _prev_player_on_floor: bool = true
 var _prev_player_vy: float = 0.0
 var _prev_player_heavy: bool = false
 var _player_slam_cooldown: float = 0.0
+var _overhead_bell_cd: float = 0.0
 var _prev_retry_down: bool = false
 var _player_in_escape_zone: bool = false
 var _escape_hold_timer: float = 0.0
@@ -1101,6 +1105,7 @@ func try_parry_claw(tier: StringName, player_pos: Vector3) -> bool:
 func _tick_claw(delta: float) -> void:
 	var p2: bool = boss != null and boss.phase == 2
 	_pendulum_swing_timer = maxf(0.0, _pendulum_swing_timer - delta)
+	_overhead_bell_cd = maxf(0.0, _overhead_bell_cd - delta)
 
 	match claw_state:
 		ClawState.PATROL:
@@ -1216,6 +1221,32 @@ func _tick_claw(delta: float) -> void:
 			_recompute_aim_endpoints()
 			if claw_cooldown_timer <= 0.0:
 				claw_state = ClawState.PATROL
+
+	_try_opportunistic_overhead_bell()
+
+
+## 空闲巨爪滑过玩家头顶时，Boss 主动摇响胸铃并立即垂落/微斜落爪抓人（受冷却与忙碌互斥约束）
+func _try_opportunistic_overhead_bell() -> void:
+	if _overhead_bell_cd > 0.0 or not _is_claw_ready():
+		return
+	if claw_state == ClawState.DRAG_TO_PIT:
+		return
+	if player == null or player.current_state == EevoPlayer.MoveState.RESPAWN:
+		return
+	if boss == null or boss.is_defeated or boss.is_claw_vulnerable():
+		return
+	if boss.state == BossClaw.BossState.DORMANT or boss.state == BossClaw.BossState.CHARGE_RUSH or boss.state == BossClaw.BossState.CLAW_CARRIED:
+		return
+	if absf(claw_x - player.global_position.x) > OVERHEAD_BELL_RADIUS:
+		return
+
+	var p2: bool = boss.phase == 2
+	_overhead_bell_cd = OVERHEAD_BELL_COOLDOWN_P2 if p2 else OVERHEAD_BELL_COOLDOWN_P1
+	boss.trigger_forced_bell_ring()
+	claw_aim_angle = _compute_angle_to_point(player.global_position.x, 0.0)
+	is_angled_lock = absf(claw_aim_angle) > 0.02
+	_start_drop_windup(false)
+	_show_toast("头顶有爪！Boss 主动摇铃落爪抓你！（闪白金 [LB] / [B+LB]！）", Color(1.0, 0.84, 0.28))
 
 
 ## 抓取优先级（严格对齐 grab_target_pos 落点！）：1. Boss（橙肩环优先！）→ 2. 玩家 → 3. 废料箱 → 4. 空抓
@@ -1830,6 +1861,7 @@ func reset_fight() -> void:
 	_prev_player_vy = 0.0
 	_prev_player_heavy = false
 	_player_slam_cooldown = 0.0
+	_overhead_bell_cd = 0.0
 	_escape_hold_timer = 0.0
 	_intro_timer = 3.5
 

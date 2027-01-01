@@ -1,12 +1,12 @@
-[gd_scene load_steps=3 format=3]
+[gd_scene load_steps=4 format=3]
 
 [ext_resource type="Script" path="res://scripts/proto_hub.gd" id="1_hub"]
 
 [sub_resource type="StyleBoxFlat" id="Style_panel"]
-content_margin_left = 36.0
-content_margin_top = 32.0
-content_margin_right = 36.0
-content_margin_bottom = 28.0
+content_margin_left = 32.0
+content_margin_top = 26.0
+content_margin_right = 32.0
+content_margin_bottom = 24.0
 bg_color = Color(0.05, 0.08, 0.14, 0.92)
 border_width_left = 2
 border_width_top = 2
@@ -17,6 +17,10 @@ corner_radius_top_left = 14
 corner_radius_top_right = 14
 corner_radius_bottom_right = 14
 corner_radius_bottom_left = 14
+
+[sub_resource type="StyleBoxLine" id="Style_sep"]
+color = Color(0.84, 0.66, 0.28, 0.28)
+thickness = 1
 
 [node name="ProtoHub" type="Control"]
 layout_mode = 3
@@ -36,42 +40,77 @@ grow_horizontal = 2
 grow_vertical = 2
 color = Color(0.04, 0.068, 0.118, 1)
 
-[node name="Center" type="CenterContainer" parent="."]
+[node name="Scroll" type="ScrollContainer" parent="."]
 layout_mode = 1
 anchors_preset = 15
 anchor_right = 1.0
 anchor_bottom = 1.0
 grow_horizontal = 2
 grow_vertical = 2
+horizontal_scroll_mode = 0
 
-[node name="Panel" type="PanelContainer" parent="Center"]
+[node name="Center" type="CenterContainer" parent="Scroll"]
+layout_mode = 2
+size_flags_horizontal = 3
+size_flags_vertical = 3
+
+[node name="Margin" type="MarginContainer" parent="Scroll/Center"]
+layout_mode = 2
+theme_override_constants/margin_left = 36
+theme_override_constants/margin_top = 24
+theme_override_constants/margin_right = 36
+theme_override_constants/margin_bottom = 24
+
+[node name="Panel" type="PanelContainer" parent="Scroll/Center/Margin"]
 layout_mode = 2
 theme_override_styles/panel = SubResource("Style_panel")
 
-[node name="VBox" type="VBoxContainer" parent="Center/Panel"]
+[node name="VBox" type="VBoxContainer" parent="Scroll/Center/Margin/Panel"]
 layout_mode = 2
-theme_override_constants/separation = 12
+theme_override_constants/separation = 11
 
-[node name="Title" type="Label" parent="Center/Panel/VBox"]
+[node name="Title" type="Label" parent="Scroll/Center/Margin/Panel/VBox"]
 layout_mode = 2
 theme_override_colors/font_color = Color(0.96, 0.80, 0.34, 1)
-theme_override_font_size = 34
-text = "eevo · 原型试玩总菜单（Phase 1）"
+theme_override_font_size = 30
+text = "eevo · 原型试玩总菜单（01~15 Boss + 基础沙盒）"
 
-[node name="Subtitle" type="Label" parent="Center/Panel/VBox"]
+[node name="Subtitle" type="Label" parent="Scroll/Center/Margin/Panel/VBox"]
 layout_mode = 2
 theme_override_colors/font_color = Color(0.76, 0.84, 0.90, 1)
-theme_override_font_size = 15
-text = "点击卡片或按对应功能键即可试玩全部 11 个可玩原型（含 7 个风格各异的 Boss 战，F8 回本菜单）："
+theme_override_font_size = 14
+text = "点击卡片、按对应功能键，或随时按 ` 呼出快速选单并输入编号 01~15 直达："
 
-[node name="ListBox" type="GridContainer" parent="Center/Panel/VBox"]
+[node name="BossSectionLabel" type="Label" parent="Scroll/Center/Margin/Panel/VBox"]
+layout_mode = 2
+theme_override_colors/font_color = Color(0.92, 0.78, 0.42, 0.92)
+theme_override_font_size = 15
+text = "Boss 战原型（01~15）"
+
+[node name="BossGrid" type="GridContainer" parent="Scroll/Center/Margin/Panel/VBox"]
 layout_mode = 2
 theme_override_constants/h_separation = 12
 theme_override_constants/v_separation = 10
-columns = 2
+columns = 3
 
-[node name="Footer" type="Label" parent="Center/Panel/VBox"]
+[node name="SandboxSectionLabel" type="Label" parent="Scroll/Center/Margin/Panel/VBox"]
+layout_mode = 2
+theme_override_colors/font_color = Color(0.56, 0.86, 0.92, 0.92)
+theme_override_font_size = 15
+text = "基础沙盒与原型（F1~F5）"
+
+[node name="SandboxGrid" type="GridContainer" parent="Scroll/Center/Margin/Panel/VBox"]
+layout_mode = 2
+theme_override_constants/h_separation = 12
+theme_override_constants/v_separation = 10
+columns = 5
+
+[node name="Sep" type="HSeparator" parent="Scroll/Center/Margin/Panel/VBox"]
+layout_mode = 2
+theme_override_styles/separator = SubResource("Style_sep")
+
+[node name="Footer" type="Label" parent="Scroll/Center/Margin/Panel/VBox"]
 layout_mode = 2
 theme_override_colors/font_color = Color(0.62, 0.72, 0.80, 1)
-theme_override_font_size = 14
-text = "任意场景按 F1~F7 / F9~F12 秒切原型，按 F8 返回本菜单"
+theme_override_font_size = 13
+text = "任意场景按 ` 呼出快速选单（支持输入编号 01~15）｜ F1~F7/F9~F12 秒切 ｜ F8 回本菜单 ｜ Alt+Enter 全屏"

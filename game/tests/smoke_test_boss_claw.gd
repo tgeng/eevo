@@ -120,6 +120,40 @@ func _run_checks() -> void:
 	_assert(bool(boss.call("is_bell_ring_vfx_active")), "Boss chest bell golden ring VFX must be active after ringing")
 	_assert(int(scene.get("claw_state")) == 2 and bool(scene.get("is_angled_lock")), "Boss real bell must lock player diagonally (LASER_LOCK_PLAYER=2, is_angled_lock=true)")
 
+	# 2c. 空闲巨爪滑过玩家头顶时，Boss 主动摇响胸铃并立即落爪（含冷却与 CHARGE_RUSH 互斥校验）
+	scene.call("reset_fight")
+	boss.set_physics_process(false)
+	await _step_frames(2)
+	_assert(is_equal_approx(float(scene.get("_overhead_bell_cd")), 0.0), "reset_fight must reset _overhead_bell_cd to 0.0")
+	player.global_position = Vector3(0.5, 0.85, 0.0)
+	player.velocity = Vector3.ZERO
+	boss.global_position = Vector3(6.5, 0.0, 0.0)
+	boss.call("_enter_state", BossClaw.BossState.IDLE_STANCE, 5.0)
+	scene.set("claw_x", -2.5)
+	scene.set("claw_patrol_dir", 1.0)
+	for _i in range(30):
+		await physics_frame
+		if int(scene.get("claw_state")) == 3:
+			break
+	_assert(int(scene.get("claw_state")) == 3, "Idle claw gliding over player head must trigger immediate DROP_WINDUP (3)")
+	_assert(boss.real_bells_rung >= 1 and bool(boss.call("is_bell_ring_vfx_active")), "Overhead claw trigger must make Boss ring chest bell with golden VFX")
+	_assert(int(scene.get("claw_drop_count")) >= 1, "Overhead claw trigger must start a claw drop")
+	_assert(absf((scene.get("grab_target_pos") as Vector3).x - player.global_position.x) <= 0.35, "Overhead opportunistic drop must target straight onto player head")
+	_assert(float(scene.get("_overhead_bell_cd")) > 3.5, "Opportunistic overhead bell must start cooldown (~4.8s P1)")
+	# 冷却期内再次头顶经过绝不重复摇铃落爪
+	var bells_during_cd: int = boss.real_bells_rung
+	var drops_during_cd: int = int(scene.get("claw_drop_count"))
+	scene.set("claw_state", 0)
+	scene.set("claw_x", 0.5)
+	await _step_frames(5)
+	_assert(boss.real_bells_rung == bells_during_cd and int(scene.get("claw_drop_count")) == drops_during_cd, "Opportunistic overhead bell must respect cooldown")
+	_assert(int(scene.get("claw_state")) == 0, "Claw must remain in PATROL while overhead bell cooldown is active")
+	# Boss CHARGE_RUSH 期间即使冷却归零也不触发机会摇铃
+	scene.set("_overhead_bell_cd", 0.0)
+	boss.call("_enter_state", BossClaw.BossState.CHARGE_RUSH, 1.0)
+	await _step_frames(4)
+	_assert(boss.real_bells_rung == bells_during_cd and int(scene.get("claw_state")) == 0, "Boss busy with CHARGE_RUSH must NOT trigger opportunistic overhead bell")
+
 	# 3. 撞击触发停步旋转斜瞄红激光锁：滑车 X 绝对冻结、炮塔高速旋转紧跟慢走/跑跳/下落、高速爆发冻结斜角并瞬间斜线伸出！
 	_assert(float(scene.get("CLAW_ANGLE_TRACK_SPEED")) >= 11.0, "Turret rotation speed must be >= 11 rad/s")
 	_assert(float(scene.get("CLAW_DESCEND_SPEED")) >= 60.0, "Claw snap-stab descend speed must be fast (>= 60 m/s)")
@@ -179,6 +213,7 @@ func _run_checks() -> void:
 	_assert(absf((scene.get("grab_target_pos") as Vector3).x - pre_break_target_x) <= 0.25, "Grab endpoint must stay pinned to diagonal laser hit point")
 
 	# 3b. Boss 主动喷射闪爪（DODGE_CLAW）与硬直易抓对比！
+	_assert(BossClaw.DODGE_DISTANCE_P1 / BossClaw.DODGE_DURATION_P1 <= 13.5, "Boss P1 dodge speed must feel weighty (<= 13.5 m/s)")
 	scene.call("reset_fight")
 	boss.set_physics_process(true)
 	await _step_frames(2)
@@ -200,7 +235,7 @@ func _run_checks() -> void:
 		if int(scene.get("claw_state")) == 6:
 			break
 	_assert(int(scene.get("boss_grab_count")) == 0, "Un-staggered Boss must escape Y drop via DODGE_CLAW")
-	_assert(max_dodge_disp >= 4.5, "Boss dodge must displace >= 4.5m away from grab center (peak moved %.2fm)" % max_dodge_disp)
+	_assert(max_dodge_disp >= 3.8, "Boss dodge must displace >= 3.8m away from grab center (peak moved %.2fm)" % max_dodge_disp)
 	# 边缘防撞墙：贴右边界时必须向左反向闪开，不能傻傻顶墙被抓！
 	scene.call("reset_fight")
 	boss.set_physics_process(true)
@@ -315,6 +350,7 @@ func _run_checks() -> void:
 	scene.call("reset_fight")
 	boss.set_physics_process(false)
 	await _step_frames(2)
+	player.global_position = Vector3(9.0, 0.85, 0.0)
 	scene.set("claw_x", -8.0)
 	boss.global_position = Vector3(4.0, 0.0, 0.0)
 	boss.call("_on_jump_slam_impact")
