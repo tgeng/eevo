@@ -1,4 +1,4 @@
-[gd_scene load_steps=38 format=3]
+[gd_scene load_steps=35 format=3]
 
 [ext_resource type="Script" path="res://scripts/proto_boss_domino.gd" id="1_ctrl"]
 [ext_resource type="Script" path="res://scripts/audio_chime.gd" id="2_audio"]
@@ -8,31 +8,24 @@
 
 [sub_resource type="Environment" id="Env_shaft"]
 background_mode = 1
-background_color = Color(0.11, 0.095, 0.088, 1)
+background_color = Color(0.10, 0.135, 0.165, 1)
 ambient_light_source = 2
-ambient_light_color = Color(0.48, 0.40, 0.32, 1)
-ambient_light_energy = 1.18
+ambient_light_color = Color(0.42, 0.50, 0.58, 1)
+ambient_light_energy = 1.22
 
 [sub_resource type="StandardMaterial3D" id="Mat_wall"]
-albedo_color = Color(0.20, 0.19, 0.22, 1)
-metallic = 0.42
-roughness = 0.60
+albedo_color = Color(0.17, 0.21, 0.24, 1)
+metallic = 0.54
+roughness = 0.58
 
 [sub_resource type="StandardMaterial3D" id="Mat_wall_trim"]
-albedo_color = Color(0.50, 0.32, 0.20, 1)
-metallic = 0.64
-roughness = 0.38
+albedo_color = Color(0.24, 0.34, 0.36, 1)
+metallic = 0.62
+roughness = 0.44
 
 [sub_resource type="StandardMaterial3D" id="Mat_backplate"]
-albedo_color = Color(0.092, 0.082, 0.078, 1)
-roughness = 0.90
-
-[sub_resource type="StandardMaterial3D" id="Mat_escape_door"]
-transparency = 1
-albedo_color = Color(0.35, 0.92, 0.96, 0.46)
-emission_enabled = true
-emission = Color(0.35, 0.94, 1.0, 1)
-emission_energy_multiplier = 1.05
+albedo_color = Color(0.085, 0.115, 0.145, 1)
+roughness = 0.92
 
 [sub_resource type="StandardMaterial3D" id="Mat_porcelain"]
 albedo_color = Color(0.95, 0.94, 0.90, 1)
@@ -122,25 +115,7 @@ size = Vector3(1.5, 22.0, 4.0)
 size = Vector3(1.5, 22.0, 4.0)
 
 [sub_resource type="BoxMesh" id="Mesh_backplate"]
-size = Vector3(48.0, 32.0, 0.4)
-
-[sub_resource type="BoxShape3D" id="Shape_escape_zone"]
-size = Vector3(2.0, 2.2, 3.0)
-
-[sub_resource type="BoxMesh" id="Mesh_escape_door"]
-size = Vector3(1.5, 2.1, 0.35)
-
-[sub_resource type="BoxShape3D" id="Shape_escape_sill"]
-size = Vector3(3.4, 0.36, 2.8)
-
-[sub_resource type="BoxMesh" id="Mesh_escape_sill"]
-size = Vector3(3.4, 0.36, 2.8)
-
-[sub_resource type="BoxShape3D" id="Shape_escape_curb"]
-size = Vector3(0.32, 0.95, 2.8)
-
-[sub_resource type="BoxMesh" id="Mesh_escape_curb"]
-size = Vector3(0.32, 0.95, 2.8)
+size = Vector3(52.0, 34.0, 0.4)
 
 [sub_resource type="CapsuleShape3D" id="Shape_player_normal"]
 radius = 0.34
@@ -200,12 +175,12 @@ content_margin_left = 14.0
 content_margin_top = 10.0
 content_margin_right = 14.0
 content_margin_bottom = 10.0
-bg_color = Color(0.075, 0.068, 0.064, 0.86)
+bg_color = Color(0.068, 0.09, 0.11, 0.86)
 border_width_left = 1
 border_width_top = 1
 border_width_right = 1
 border_width_bottom = 1
-border_color = Color(0.92, 0.72, 0.30, 0.65)
+border_color = Color(0.84, 0.64, 0.28, 0.68)
 corner_radius_top_left = 10
 corner_radius_top_right = 10
 corner_radius_bottom_right = 10
@@ -216,19 +191,19 @@ content_margin_left = 16.0
 content_margin_top = 8.0
 content_margin_right = 16.0
 content_margin_bottom = 8.0
-bg_color = Color(0.095, 0.068, 0.062, 0.90)
+bg_color = Color(0.072, 0.098, 0.118, 0.90)
 border_width_left = 2
 border_width_top = 2
 border_width_right = 2
 border_width_bottom = 2
-border_color = Color(0.96, 0.70, 0.24, 0.88)
+border_color = Color(0.88, 0.64, 0.24, 0.88)
 corner_radius_top_left = 10
 corner_radius_top_right = 10
 corner_radius_bottom_right = 10
 corner_radius_bottom_left = 10
 
 [sub_resource type="StyleBoxFlat" id="Style_bar_bg"]
-bg_color = Color(0.11, 0.10, 0.10, 0.92)
+bg_color = Color(0.10, 0.13, 0.16, 0.92)
 corner_radius_top_left = 4
 corner_radius_top_right = 4
 corner_radius_bottom_right = 4
@@ -242,7 +217,7 @@ corner_radius_bottom_right = 4
 corner_radius_bottom_left = 4
 
 [sub_resource type="StyleBoxFlat" id="Style_boss_fill"]
-bg_color = Color(0.92, 0.32, 0.16, 1)
+bg_color = Color(0.90, 0.56, 0.18, 1)
 corner_radius_top_left = 4
 corner_radius_top_right = 4
 corner_radius_bottom_right = 4
@@ -256,24 +231,30 @@ environment = SubResource("Env_shaft")
 
 [node name="DirectionalLight3D" type="DirectionalLight3D" parent="."]
 transform = Transform3D(0.92, -0.22, 0.32, 0, 0.82, 0.57, -0.39, -0.52, 0.76, 0, 18, 18)
-light_color = Color(1.0, 0.88, 0.68, 1)
-light_energy = 1.42
+light_color = Color(0.86, 0.92, 0.98, 1)
+light_energy = 1.28
 shadow_enabled = true
 
-[node name="WarmFillL" type="OmniLight3D" parent="."]
-position = Vector3(-10.5, 13.0, 4.5)
-light_color = Color(1.0, 0.76, 0.40, 1)
-light_energy = 1.65
-omni_range = 24.0
+[node name="WarmRackLight" type="OmniLight3D" parent="."]
+position = Vector3(-12.2, 4.8, 3.8)
+light_color = Color(1.0, 0.74, 0.36, 1)
+light_energy = 2.1
+omni_range = 14.0
 
-[node name="WarmFillR" type="OmniLight3D" parent="."]
-position = Vector3(10.5, 13.0, 4.5)
-light_color = Color(1.0, 0.78, 0.46, 1)
-light_energy = 1.65
+[node name="WarmBellLight" type="OmniLight3D" parent="."]
+position = Vector3(12.2, 4.2, 3.8)
+light_color = Color(1.0, 0.76, 0.34, 1)
+light_energy = 2.0
+omni_range = 14.0
+
+[node name="CoolSkylight" type="OmniLight3D" parent="."]
+position = Vector3(-2.0, 14.5, 4.2)
+light_color = Color(0.76, 0.88, 0.98, 1)
+light_energy = 1.6
 omni_range = 24.0
 
 [node name="Camera3D" type="Camera3D" parent="."]
-position = Vector3(0.0, 8.6, 24.5)
+position = Vector3(0.0, 5.8, 22.8)
 fov = 42.0
 current = true
 
@@ -282,14 +263,18 @@ script = ExtResource("2_audio")
 
 [node name="ShaftDecor" type="Node3D" parent="."]
 
-[node name="CounterweightSystem" type="Node3D" parent="."]
+[node name="BridgeSystem" type="Node3D" parent="."]
+
+[node name="MinionsRoot" type="Node3D" parent="."]
+
+[node name="SalvageRoot" type="Node3D" parent="."]
 
 [node name="OneWayPlatforms" type="Node3D" parent="."]
 
 [node name="Arena" type="Node3D" parent="."]
 
 [node name="Backdrop" type="MeshInstance3D" parent="Arena"]
-position = Vector3(0.0, 9.5, -5.8)
+position = Vector3(0.0, 9.5, -6.2)
 mesh = SubResource("Mesh_backplate")
 surface_material_override/0 = SubResource("Mat_backplate")
 
@@ -341,58 +326,12 @@ shape = SubResource("Shape_side_wall")
 mesh = SubResource("Mesh_side_wall")
 surface_material_override/0 = SubResource("Mat_wall_trim")
 
-[node name="EscapeZone" type="Area3D" parent="Arena"]
-position = Vector3(-14.6, 15.6, 0.0)
-
-[node name="CollisionShape3D" type="CollisionShape3D" parent="Arena/EscapeZone"]
-shape = SubResource("Shape_escape_zone")
-
-[node name="DoorGlow" type="MeshInstance3D" parent="Arena/EscapeZone"]
-position = Vector3(0.0, 0.0, -0.8)
-mesh = SubResource("Mesh_escape_door")
-surface_material_override/0 = SubResource("Mat_escape_door")
-
-[node name="EscapeText" type="Label3D" parent="Arena/EscapeZone" groups=["cjk_label3d"]]
-position = Vector3(0.0, 1.48, 0.25)
-billboard = 1
-no_depth_test = true
-modulate = Color(0.42, 0.96, 1.0, 1)
-outline_modulate = Color(0.04, 0.06, 0.1, 0.95)
-outline_size = 6
-text = "高位退门(T)"
-font_size = 30
-pixel_size = 0.01
-
-[node name="EscapeSafetyLedge" type="StaticBody3D" parent="Arena"]
-position = Vector3(-14.3, 14.3, 0.0)
-script = ExtResource("4_wall")
-surface_kind = 0
-
-[node name="CollisionShape3D" type="CollisionShape3D" parent="Arena/EscapeSafetyLedge"]
-shape = SubResource("Shape_escape_sill")
-
-[node name="Mesh" type="MeshInstance3D" parent="Arena/EscapeSafetyLedge"]
-mesh = SubResource("Mesh_escape_sill")
-surface_material_override/0 = SubResource("Mat_trim_gold")
-
-[node name="EscapeGuardCurb" type="StaticBody3D" parent="Arena"]
-position = Vector3(-12.76, 14.9, 0.0)
-script = ExtResource("4_wall")
-surface_kind = 0
-
-[node name="CollisionShape3D" type="CollisionShape3D" parent="Arena/EscapeGuardCurb"]
-shape = SubResource("Shape_escape_curb")
-
-[node name="Mesh" type="MeshInstance3D" parent="Arena/EscapeGuardCurb"]
-mesh = SubResource("Mesh_escape_curb")
-surface_material_override/0 = SubResource("Mat_trim_gold")
-
 [node name="BossDomino" type="CharacterBody3D" parent="."]
-position = Vector3(8.5, 0.0, 0.0)
+position = Vector3(6.8, 0.0, 0.0)
 script = ExtResource("5_boss")
 
 [node name="EevoPlayer" type="CharacterBody3D" parent="."]
-position = Vector3(-12.2, 0.85, 0.0)
+position = Vector3(-8.8, 0.85, 0.0)
 script = ExtResource("3_player")
 
 [node name="NormalCollider" type="CollisionShape3D" parent="EevoPlayer"]
@@ -531,8 +470,8 @@ color = Color(0.92, 0.96, 1.0, 0.0)
 [node name="TopLeft" type="MarginContainer" parent="HUD"]
 offset_left = 14.0
 offset_top = 12.0
-offset_right = 560.0
-offset_bottom = 160.0
+offset_right = 520.0
+offset_bottom = 152.0
 
 [node name="Panel" type="PanelContainer" parent="HUD/TopLeft"]
 layout_mode = 2
@@ -551,7 +490,7 @@ layout_mode = 2
 theme_override_constants/separation = 8
 
 [node name="EnergyBar" type="ProgressBar" parent="HUD/TopLeft/Panel/VBox/EnergyRow"]
-custom_minimum_size = Vector2(210, 14)
+custom_minimum_size = Vector2(196, 14)
 layout_mode = 2
 size_flags_vertical = 4
 theme_override_styles/background = SubResource("Style_bar_bg")
@@ -583,47 +522,82 @@ theme_override_colors/font_color = Color(1.0, 0.88, 0.42, 1)
 theme_override_font_size = 13
 text = ""
 
+[node name="EndingBanner" type="CenterContainer" parent="HUD"]
+visible = false
+anchors_preset = 5
+anchor_left = 0.5
+anchor_right = 0.5
+offset_left = -360.0
+offset_top = 88.0
+offset_right = 360.0
+offset_bottom = 172.0
+grow_horizontal = 2
+
+[node name="Panel" type="PanelContainer" parent="HUD/EndingBanner"]
+custom_minimum_size = Vector2(680, 0)
+layout_mode = 2
+theme_override_styles/panel = SubResource("Style_boss_panel")
+
+[node name="BannerText" type="Label" parent="HUD/EndingBanner/Panel"]
+layout_mode = 2
+theme_override_colors/font_color = Color(1.0, 0.90, 0.52, 1)
+theme_override_font_size = 18
+text = ""
+horizontal_alignment = 1
+autowrap_mode = 2
+
 [node name="BossBarWrap" type="CenterContainer" parent="HUD"]
 anchors_preset = 12
 anchor_top = 1.0
 anchor_right = 1.0
 anchor_bottom = 1.0
-offset_top = -104.0
+offset_top = -112.0
 offset_bottom = -12.0
 grow_horizontal = 2
 grow_vertical = 0
 
 [node name="Panel" type="PanelContainer" parent="HUD/BossBarWrap"]
-custom_minimum_size = Vector2(920, 0)
+custom_minimum_size = Vector2(880, 0)
 layout_mode = 2
 theme_override_styles/panel = SubResource("Style_boss_panel")
 
 [node name="VBox" type="VBoxContainer" parent="HUD/BossBarWrap/Panel"]
 layout_mode = 2
-theme_override_constants/separation = 5
+theme_override_constants/separation = 6
 
 [node name="Header" type="HBoxContainer" parent="HUD/BossBarWrap/Panel/VBox"]
 layout_mode = 2
+theme_override_constants/separation = 16
 
 [node name="NameLabel" type="Label" parent="HUD/BossBarWrap/Panel/VBox/Header"]
 layout_mode = 2
 size_flags_horizontal = 3
 theme_override_colors/font_color = Color(1.0, 0.86, 0.48, 1)
 theme_override_font_size = 16
-text = "05 · 砸锤监工 Boss（应力督工压铆箱 · 32×19m 配重竖井）"
+text = "05 · 砸锤监工 Boss"
 
-[node name="PhaseLabel" type="Label" parent="HUD/BossBarWrap/Panel/VBox/Header"]
+[node name="BulbLabel" type="Label" parent="HUD/BossBarWrap/Panel/VBox/Header"]
 layout_mode = 2
-theme_override_colors/font_color = Color(1.0, 0.86, 0.34, 1)
+theme_override_colors/font_color = Color(0.95, 0.82, 0.44, 1)
 theme_override_font_size = 14
-text = "P1 · 剪切配重井"
+text = "断料槽"
+
+[node name="BulbRow" type="HBoxContainer" parent="HUD/BossBarWrap/Panel/VBox/Header"]
+layout_mode = 2
+theme_override_constants/separation = 6
+
+[node name="HammerLabel" type="Label" parent="HUD/BossBarWrap/Panel/VBox/Header"]
+layout_mode = 2
+theme_override_colors/font_color = Color(1.0, 0.56, 0.36, 1)
+theme_override_font_size = 14
+text = "敲锤 0 / 3"
 
 [node name="HpBarWrap" type="HBoxContainer" parent="HUD/BossBarWrap/Panel/VBox"]
 layout_mode = 2
 theme_override_constants/separation = 10
 
 [node name="BossHpBar" type="ProgressBar" parent="HUD/BossBarWrap/Panel/VBox/HpBarWrap"]
-custom_minimum_size = Vector2(740, 16)
+custom_minimum_size = Vector2(720, 16)
 layout_mode = 2
 size_flags_horizontal = 3
 size_flags_vertical = 4
@@ -643,52 +617,46 @@ horizontal_alignment = 2
 
 [node name="MetaRow" type="HBoxContainer" parent="HUD/BossBarWrap/Panel/VBox"]
 layout_mode = 2
-theme_override_constants/separation = 16
+theme_override_constants/separation = 18
 
-[node name="ShaftStatLabel" type="Label" parent="HUD/BossBarWrap/Panel/VBox/MetaRow"]
+[node name="RackStatLabel" type="Label" parent="HUD/BossBarWrap/Panel/VBox/MetaRow"]
 layout_mode = 2
-theme_override_colors/font_color = Color(1.0, 0.86, 0.34, 1)
+theme_override_colors/font_color = Color(0.96, 0.78, 0.34, 1)
 theme_override_font_size = 13
-text = "配重 3×4t (14 梁)"
+text = "备梁 10 · 在槽 8/12"
 
-[node name="BoltStatLabel" type="Label" parent="HUD/BossBarWrap/Panel/VBox/MetaRow"]
+[node name="AlarmLabel" type="Label" parent="HUD/BossBarWrap/Panel/VBox/MetaRow"]
 layout_mode = 2
-theme_override_colors/font_color = Color(1.0, 0.56, 0.36, 1)
+theme_override_colors/font_color = Color(0.46, 0.94, 0.92, 1)
 theme_override_font_size = 13
-text = "红栓 L✓ R✓"
-
-[node name="SwitchStatLabel" type="Label" parent="HUD/BossBarWrap/Panel/VBox/MetaRow"]
-layout_mode = 2
-theme_override_colors/font_color = Color(0.38, 0.96, 0.98, 1)
-theme_override_font_size = 13
-text = "道岔 ← 左井 -6.5m (Y)"
+text = "栓 0/2"
 
 [node name="BossStateLabel" type="Label" parent="HUD/BossBarWrap/Panel/VBox/MetaRow"]
 layout_mode = 2
 size_flags_horizontal = 3
-theme_override_colors/font_color = Color(1.0, 0.78, 0.48, 1)
+theme_override_colors/font_color = Color(1.0, 0.82, 0.48, 1)
 theme_override_font_size = 13
-text = "巡逻盯栓"
+text = "巡视桥面"
 horizontal_alignment = 2
 
 [node name="TopRight" type="VBoxContainer" parent="HUD"]
 anchors_preset = 1
 anchor_left = 1.0
 anchor_right = 1.0
-offset_left = -480.0
+offset_left = -300.0
 offset_top = 12.0
 offset_right = -14.0
-offset_bottom = 112.0
+offset_bottom = 86.0
 grow_horizontal = 0
 theme_override_constants/separation = 6
 
 [node name="RetryButton" type="Button" parent="HUD/TopRight"]
 layout_mode = 2
-text = "R 秒重打 (92/92)"
+text = "R 重打"
 
 [node name="HintLabel" type="Label" parent="HUD/TopRight"]
 layout_mode = 2
-theme_override_colors/font_color = Color(0.86, 0.90, 0.94, 0.92)
-theme_override_font_size = 13
-text = "X/J砍栓·追砍2 · B压晕3 · Y敲钟改道(0.95s窗) · LB弹挥/吞钉 · B+LB借势滑撞5-6 · T退门"
+theme_override_colors/font_color = Color(0.86, 0.92, 0.96, 0.92)
+theme_override_font_size = 12
+text = "X/J 砍梁·交谈 · B+RB 弹套 · B+LB 反磁钳 · Y 震铃"
 horizontal_alignment = 2
