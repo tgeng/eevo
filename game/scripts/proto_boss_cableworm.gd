@@ -39,6 +39,7 @@ const PYLON_HIT_RADIUS: float = 1.05
 
 const PLAYER_START_POS := Vector3(-8.4, 0.85, 0.0)
 const ESCAPE_HOLD_DURATION: float = 0.80
+const ESCAPE_LEDGE_POS := Vector2(-13.8, 16.5)
 
 const SWALLOW_CORE_RADIUS: float = 1.25
 const SWALLOW_FUSE_RADIUS: float = 1.45
@@ -50,6 +51,7 @@ class CapacitorCoreProxy:
 
 	var controller: Node3D = null
 	var core_id: int = -1
+	var base_y: float = 12.0
 	var stun_timer: float = 999.0
 	var is_defeated: bool = false
 
@@ -79,6 +81,7 @@ class CapacitorCoreProxy:
 @onready var decor_root: Node3D = $VaultDecor
 @onready var parts_root: Node3D = $ArenaParts
 @onready var escape_zone: Area3D = $ArenaParts/EscapeZone
+@onready var escape_label: Label3D = $ArenaParts/EscapeZone/EscapeText
 @onready var flash_overlay: ColorRect = $HUD/FlashOverlay
 @onready var hp_row: HBoxContainer = $HUD/TopLeft/Panel/VBox/HpRow
 @onready var energy_bar: ProgressBar = $HUD/TopLeft/Panel/VBox/EnergyRow/EnergyBar
@@ -101,12 +104,15 @@ var overload_triggers: int = 0
 var last_overload_damage: int = 0
 var last_overload_cores_detonated: int = 0
 var pylons_spawned_total: int = 0
+var chamber_gravity: float = GRAVITY_P1_LOW
+var chamber_in_vacuum: bool = false
 
 var _cores: Array[CapacitorCoreProxy] = []
 var _core_respawn_timer: float = 0.0
 var _core_next_id: int = 0
 var _pylons: Array[Dictionary] = [] # {node, warn_ring, beam_mesh, pos, warn_left, live_left, is_live, dmg_cd}
 var _sparks: Array[Dictionary] = []
+var _shock_rings: Array[Dictionary] = []
 var _hp_pips: Array[ColorRect] = []
 var _sys_font: SystemFont
 
@@ -172,14 +178,15 @@ func _ready() -> void:
 		retry_button.pressed.connect(reset_fight)
 
 	if camera != null:
-		camera.position = Vector3(0.0, 12.0, 36.5)
+		# 略降相机中心，让地面与底部血条留出宽裕视线余量
+		camera.position = Vector3(0.0, 10.9, 36.5)
 		camera.rotation = Vector3.ZERO
 		camera.fov = 42.0
 
 	_spawn_initial_cores()
 	_refresh_player_hud()
 	_refresh_boss_hud()
-	_show_toast("A6 超导检修缆蜈：哑黑壳踩背 pogo 无伤 · B+LB 偏头自咬琥珀扣！", Color(0.46, 0.96, 1.0))
+	_show_toast("踩黑背弹跳不掉血 · 抢 ◆ 电容芯 · 红激光按 [B+LB] 甩头自咬！", Color(0.46, 0.96, 1.0))
 
 
 func _exit_tree() -> void:
@@ -202,27 +209,33 @@ func _physics_process(delta: float) -> void:
 		return
 	_prev_retry_down = r_down
 
-	# D-77 高位停运拉闸壁龛：长按 Y 0.8s 撤离
+	# D-77 高位停运拉闸壁龛：长按 Y 0.8s 撤离（实时显示拉闸进度）
 	if _player_in_escape_zone and Input.is_action_pressed(&"chime"):
 		_escape_hold_timer += delta
+		if escape_label != null:
+			var pct: int = clampi(int(roundf((_escape_hold_timer / ESCAPE_HOLD_DURATION) * 100.0)), 0, 100)
+			escape_label.text = "停运拉闸中… %d%%" % pct
 		if _escape_hold_timer >= ESCAPE_HOLD_DURATION:
 			_escape_to_hub()
 			return
 	else:
 		_escape_hold_timer = 0.0
+		if escape_label != null and escape_label.text != "按住 Y 停运拉闸":
+			escape_label.text = "按住 Y 停运拉闸"
 
-	# 检测玩家 LT 爆槽大招释放（即使 Boss 不在 6.2m 内也引爆全场 ◆ 芯并震晕 1.8s！）
-	_detect_player_lt_overload()
-
-	# D-60 或 B+LB 真时停时冻结舞台，确保 360° / ±120° 瞄准绝对稳定
+	# D-60 或 B+LB 真时停时冻结舞台，避免误消耗 LT 且确保 360° / ±120° 瞄准绝对稳定
 	if _is_any_true_freeze_active():
 		_update_camera_shake(delta)
 		return
+
+	# 检测玩家 LT 爆槽大招释放（即使 Boss 不在 6.2m 内也引爆全场 ◆ 芯并震晕 1.8s！）
+	_detect_player_lt_overload()
 
 	_tick_cores(delta)
 	_tick_swallow_shot_hits()
 	_tick_pylons(delta)
 	_tick_sparks(delta)
+	_tick_shock_rings(delta)
 	_update_hall_lighting(delta)
 	_update_camera_shake(delta)
 	_refresh_boss_hud()
@@ -245,7 +258,8 @@ func _detect_player_lt_overload() -> void:
 		_ult_pressed_window = 0.25
 
 	var dropped_slot: bool = (_prev_overcharge - player.overcharge_energy) >= 99.0
-	var energy_jumped_up: bool = (player.normal_energy - _prev_normal_energy) >= 40.0
+	# 只过滤“普通蓝从 0 自动弹回 100”的备用电池续命，避免同帧吃 +22 电容球误吞 LT！
+	var energy_jumped_up: bool = (player.normal_energy - _prev_normal_energy) >= 75.0
 	_prev_overcharge = player.overcharge_energy
 	_prev_normal_energy = player.normal_energy
 
@@ -265,6 +279,7 @@ func trigger_lt_overload() -> void:
 		if c != null and is_instance_valid(c) and not c.is_defeated:
 			detonated += 1
 			_spawn_spark_burst(c.global_position, 14, Color(0.32, 0.96, 1.0))
+			_spawn_shock_ring(c.global_position, 5.2, Color(0.32, 0.96, 1.0), 0.38)
 			c.is_defeated = true
 			c.queue_free()
 	_cores.clear()
@@ -275,10 +290,29 @@ func trigger_lt_overload() -> void:
 	last_overload_damage = dmg
 
 	boss.apply_overload_short_circuit(dmg, 1.8)
+	_spawn_shock_ring(boss.global_position, 7.6, Color(0.45, 0.98, 1.0), 0.44)
 	if audio_chime != null:
 		audio_chime.play_ultimate_blast()
 	_on_camera_shake(0.42, 0.24)
 	_show_toast("LT 过载短路！引爆 %d 枚 ◆ 电容芯 · -%d HP · 震晕 1.8s！" % [detonated, dmg], Color(0.40, 0.98, 1.0))
+	_refresh_boss_hud()
+
+
+## ── D-85 / D-92 生态挂钩接口（供 RoomEnv 迁移与多周目调舱复用）──
+func set_chamber_gravity(g: float) -> void:
+	chamber_gravity = maxf(0.0, g)
+	if player != null:
+		player.gravity_strength = chamber_gravity
+	_refresh_boss_hud()
+
+
+func set_vacuum_mode(vac: bool) -> void:
+	chamber_in_vacuum = vac
+	if player != null:
+		if player.has_method("set_in_vacuum"):
+			player.set_in_vacuum(vac)
+		else:
+			player.in_vacuum = vac
 	_refresh_boss_hud()
 
 
@@ -392,6 +426,7 @@ func _spawn_core_at(pos2: Vector2) -> CapacitorCoreProxy:
 	core.core_id = _core_next_id
 	_core_next_id += 1
 	core.controller = self
+	core.base_y = pos2.y
 	core.position = Vector3(pos2.x, pos2.y, 0.0)
 	core.add_to_group(&"enemies")
 	core.add_to_group(&"swallow_targets")
@@ -456,16 +491,37 @@ func _tick_cores(delta: float) -> void:
 			_cores.remove_at(i)
 		else:
 			c.rotation.z = sin(_anim_time * 2.2 + float(c.core_id)) * 0.16
-			c.position.y += sin(_anim_time * 2.8 + float(c.core_id) * 1.4) * 0.35 * delta
+			c.position.y = c.base_y + sin(_anim_time * 2.8 + float(c.core_id) * 1.4) * 0.38
 		i -= 1
 
 	if _cores.size() < MAX_ACTIVE_CORES and (boss == null or not boss.is_defeated):
 		_core_respawn_timer -= delta
 		if _core_respawn_timer <= 0.0:
 			_core_respawn_timer = CORE_RESPAWN_DELAY
-			var rx: float = randf_range(-11.5, 11.5)
-			var ry: float = randf_range(4.2, 19.5)
-			_spawn_core_at(Vector2(rx, ry))
+			_spawn_core_at(_pick_safe_core_spawn())
+
+
+func _pick_safe_core_spawn() -> Vector2:
+	var best_pos := Vector2(0.0, 17.0)
+	for _try in range(16):
+		var cand := Vector2(randf_range(-11.5, 11.5), randf_range(4.2, 19.5))
+		var ok: bool = true
+		if boss != null and cand.distance_to(Vector2(boss.global_position.x, boss.global_position.y)) < 5.5:
+			ok = false
+		if ok:
+			for anc in ANCHOR_PILLARS:
+				if cand.distance_to(anc) < 2.4:
+					ok = false
+					break
+		if ok:
+			for c in _cores:
+				if c != null and is_instance_valid(c) and not c.is_defeated and cand.distance_to(Vector2(c.global_position.x, c.global_position.y)) < 2.8:
+					ok = false
+					break
+		if ok:
+			return cand
+		best_pos = cand
+	return best_pos
 
 
 func _destroy_core_by_player(core: CapacitorCoreProxy, hit_source: StringName) -> void:
@@ -476,11 +532,15 @@ func _destroy_core_by_player(core: CapacitorCoreProxy, hit_source: StringName) -
 	_spawn_spark_burst(core.global_position, 12, Color(0.32, 0.96, 1.0))
 	if player != null:
 		player.collect_energy_orb(22.0)
+	var intercepted: bool = boss != null and boss.notify_core_destroyed(core)
+	if intercepted:
+		_spawn_shock_ring(core.global_position, 4.4, Color(0.32, 0.96, 1.0), 0.34)
 	core.queue_free()
-	if hit_source == &"swallow_shot":
-		_show_toast("D-60 狙碎 ◆ 电容芯！阻止缆蜈成长！", Color(0.45, 0.98, 1.0))
-	else:
-		_show_toast("劈碎 ◆ 电容芯！+22 蓝量", Color(0.45, 0.98, 1.0))
+	if not intercepted:
+		if hit_source == &"swallow_shot":
+			_show_toast("吞弹狙碎 ◆ 电容芯！阻止缆蜈变长 +22 蓝量", Color(0.45, 0.98, 1.0))
+		else:
+			_show_toast("劈碎 ◆ 电容芯！+22 蓝量", Color(0.45, 0.98, 1.0))
 
 
 func _on_core_eaten_by_boss(core_node: Node3D) -> void:
@@ -596,21 +656,38 @@ func spawn_hazard_pylon(preferred_pos: Vector2) -> void:
 
 
 func _find_safe_pylon_pos(preferred: Vector2) -> Vector2:
-	var clamped := Vector2(clampf(preferred.x, -12.5, 12.5), clampf(preferred.y, 2.0, 20.5))
-	if player == null:
+	var clamped := Vector2(clampf(preferred.x, -12.0, 12.0), clampf(preferred.y, 2.2, 20.2))
+	if _is_pylon_spot_valid(clamped):
 		return clamped
-	var p2 := Vector2(player.global_position.x, player.global_position.y)
-	if clamped.distance_to(p2) >= PYLON_MIN_DIST_FROM_PLAYER:
-		return clamped
-	var away: Vector2 = (clamped - p2)
+	var p2 := Vector2(player.global_position.x, player.global_position.y) if player != null else Vector2.ZERO
+	var away: Vector2 = clamped - p2
 	if away.length_squared() < 0.01:
 		away = Vector2.RIGHT if p2.x < 0.0 else Vector2.LEFT
-	var pushed: Vector2 = p2 + away.normalized() * (PYLON_MIN_DIST_FROM_PLAYER + 0.8)
-	pushed.x = clampf(pushed.x, -12.5, 12.5)
-	pushed.y = clampf(pushed.y, 2.0, 20.5)
-	if pushed.distance_to(p2) < PYLON_MIN_DIST_FROM_PLAYER:
-		pushed.x = -signf(p2.x if absf(p2.x) > 0.5 else 1.0) * 9.5
-	return pushed
+	var base_ang: float = away.angle()
+	for dist in [PYLON_MIN_DIST_FROM_PLAYER + 0.9, PYLON_MIN_DIST_FROM_PLAYER + 3.2, PYLON_MIN_DIST_FROM_PLAYER + 5.8]:
+		for step in range(12):
+			var ang: float = base_ang + float(step) * (TAU / 12.0)
+			var cand := Vector2(
+				clampf(p2.x + cos(ang) * dist, -12.0, 12.0),
+				clampf(p2.y + sin(ang) * dist, 2.2, 20.2)
+			)
+			if _is_pylon_spot_valid(cand):
+				return cand
+	return Vector2(-signf(p2.x if absf(p2.x) > 0.5 else 1.0) * 9.5, 9.0)
+
+
+func _is_pylon_spot_valid(cand: Vector2) -> bool:
+	if player != null and cand.distance_to(Vector2(player.global_position.x, player.global_position.y)) < PYLON_MIN_DIST_FROM_PLAYER:
+		return false
+	if cand.distance_to(ESCAPE_LEDGE_POS) < 3.2:
+		return false
+	for anc in ANCHOR_PILLARS:
+		if cand.distance_to(anc) < 2.2:
+			return false
+	for py in _pylons:
+		if cand.distance_to(py["pos"] as Vector2) < 2.2:
+			return false
+	return true
 
 
 func get_active_pylon_count() -> int:
@@ -649,8 +726,13 @@ func _tick_pylons(delta: float) -> void:
 				var d: float = Vector2(player.global_position.x, player.global_position.y).distance_to(py["pos"] as Vector2)
 				if d <= PYLON_HIT_RADIUS:
 					if player.current_state == EevoPlayer.MoveState.IRON_JET:
-						# B+RB 撞爆电桩！
+						# B+RB 撞爆电桩：清场 + 返 12 蓝量！
 						_spawn_spark_burst(node.global_position, 14, Color(1.0, 0.80, 0.24))
+						_spawn_shock_ring(node.global_position, 2.8, Color(1.0, 0.72, 0.20), 0.28)
+						player.collect_energy_orb(12.0)
+						if audio_chime != null:
+							audio_chime.play_iron_clang()
+						_show_toast("撞爆临时电桩！+12 蓝量", Color(1.0, 0.82, 0.28))
 						node.queue_free()
 						_pylons.remove_at(i)
 						i -= 1
@@ -720,11 +802,56 @@ func _tick_sparks(delta: float) -> void:
 		i -= 1
 
 
+func _spawn_shock_ring(origin: Vector3, max_radius: float, color: Color, duration: float = 0.4) -> void:
+	var ring := MeshInstance3D.new()
+	var tm := TorusMesh.new()
+	tm.inner_radius = 0.78
+	tm.outer_radius = 1.0
+	ring.mesh = tm
+	ring.rotation = Vector3(PI * 0.5, 0.0, 0.0)
+	var mat := StandardMaterial3D.new()
+	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	mat.albedo_color = color
+	ring.set_surface_override_material(0, mat)
+	parts_root.add_child(ring)
+	ring.global_position = Vector3(origin.x, origin.y, 0.28)
+	ring.scale = Vector3.ONE * 0.3
+	_shock_rings.append({
+		"node": ring,
+		"mat": mat,
+		"max_r": max_radius,
+		"life": duration,
+		"max_life": duration,
+	})
+
+
+func _tick_shock_rings(delta: float) -> void:
+	var i: int = _shock_rings.size() - 1
+	while i >= 0:
+		var sr: Dictionary = _shock_rings[i]
+		var life: float = float(sr["life"]) - delta
+		var n: MeshInstance3D = sr["node"] as MeshInstance3D
+		if not is_instance_valid(n) or life <= 0.0:
+			if is_instance_valid(n):
+				n.queue_free()
+			_shock_rings.remove_at(i)
+		else:
+			var t: float = 1.0 - clampf(life / float(sr["max_life"]), 0.0, 1.0)
+			var r: float = lerpf(0.35, float(sr["max_r"]), t)
+			n.scale = Vector3(r, r, 1.0)
+			var mat: StandardMaterial3D = sr["mat"] as StandardMaterial3D
+			mat.albedo_color.a = clampf(1.0 - t, 0.0, 1.0) * 0.9
+			sr["life"] = life
+			_shock_rings[i] = sr
+		i -= 1
+
+
 ## ── 7. 灯光、震屏与重置 ──
 func _update_hall_lighting(delta: float) -> void:
 	if hall_light == null:
 		return
-	var target: Color = Color(1.0, 0.72, 0.56) if (boss != null and boss.phase == 2) else _base_light_color
+	var target: Color = Color(0.58, 0.72, 0.92) if chamber_in_vacuum else (Color(1.0, 0.72, 0.56) if (boss != null and boss.phase == 2) else _base_light_color)
 	hall_light.light_color = hall_light.light_color.lerp(target, minf(1.0, delta * 3.0))
 
 
@@ -751,6 +878,11 @@ func reset_fight() -> void:
 		if is_instance_valid(sn):
 			sn.queue_free()
 	_sparks.clear()
+	for sr in _shock_rings:
+		var srn: Node = sr.get("node") as Node
+		if is_instance_valid(srn):
+			srn.queue_free()
+	_shock_rings.clear()
 	for p in get_tree().get_nodes_in_group(&"enemy_projectiles"):
 		if is_instance_valid(p):
 			p.queue_free()
@@ -763,10 +895,15 @@ func reset_fight() -> void:
 	_overload_cd = 0.0
 	_ult_pressed_window = 0.0
 	_escape_hold_timer = 0.0
+	chamber_gravity = GRAVITY_P1_LOW
+	chamber_in_vacuum = false
 
 	if player != null:
 		player.gravity_strength = GRAVITY_P1_LOW
-		player.in_vacuum = false
+		if player.has_method("set_in_vacuum"):
+			player.set_in_vacuum(false)
+		else:
+			player.in_vacuum = false
 		player.reset_for_playground(PLAYER_START_POS)
 		player.collision_mask = 1
 		_prev_overcharge = player.overcharge_energy
@@ -778,7 +915,7 @@ func reset_fight() -> void:
 	_spawn_initial_cores()
 	_refresh_player_hud()
 	_refresh_boss_hud()
-	_show_toast("已重置！P1 0.2g 增压 · 7 节缆蜈就绪", Color(0.46, 0.96, 1.0))
+	_show_toast("已重置！踩黑背弹跳不掉血 · 抢 ◆ 芯 · 红激光 [B+LB] 甩头自咬！", Color(0.46, 0.96, 1.0))
 
 
 func _on_escape_entered(body: Node3D) -> void:
@@ -839,9 +976,12 @@ func _on_boss_hp_changed(_hp: int, _max_hp: int, _phase: int) -> void:
 
 func _on_boss_phase_changed(new_phase: int) -> void:
 	if new_phase == 2 and player != null:
+		chamber_gravity = GRAVITY_P2_ZERO
 		player.gravity_strength = GRAVITY_P2_ZERO
-		player.in_vacuum = false
-		_show_toast("P2 停转保压！全舱 0.0g 启用 · 双琥珀扣齐亮！", Color(1.0, 0.44, 0.20))
+		if chamber_in_vacuum:
+			_show_toast("P2 真空 0.0g！水母失效，请用 RB 喷气 · 双琥珀扣齐亮！", Color(1.0, 0.44, 0.20))
+		else:
+			_show_toast("P2 失重 0.0g！方向键只转朝向 · 点 A 喷游 / 按住 A 刹车！", Color(1.0, 0.44, 0.20))
 	_refresh_boss_hud()
 
 
@@ -896,14 +1036,17 @@ func _refresh_boss_hud() -> void:
 	if boss_hp_text != null:
 		boss_hp_text.text = "%d / %d" % [boss.hp, boss.max_hp]
 	if boss_phase_label != null:
+		var env_tag: String = "真空" if chamber_in_vacuum else "增压"
+		var g_ratio: float = chamber_gravity / 34.0
+		var zero_g_hint: String = (" · RB喷气" if chamber_in_vacuum else " · 点A喷游") if chamber_gravity <= 0.01 else ""
 		if boss.is_defeated:
 			boss_phase_label.text = "✓ 盘缆休眠"
 			boss_phase_label.add_theme_color_override("font_color", Color(0.46, 0.98, 0.68))
 		elif boss.phase == 2:
-			boss_phase_label.text = "P2 · 0.0g 过热单虫"
+			boss_phase_label.text = "P2 · %.1fg %s%s · 过热单虫" % [g_ratio, env_tag, zero_g_hint]
 			boss_phase_label.add_theme_color_override("font_color", Color(1.0, 0.40, 0.20))
 		else:
-			boss_phase_label.text = "P1 · 0.2g 增压"
+			boss_phase_label.text = "P1 · %.1fg %s%s" % [g_ratio, env_tag, zero_g_hint]
 			boss_phase_label.add_theme_color_override("font_color", Color(0.45, 0.96, 1.0))
 	if segment_label != null:
 		segment_label.text = "体节：%d / %d" % [boss.seg_count, BossCableworm.MAX_SEGMENTS]
