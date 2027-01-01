@@ -1,4 +1,4 @@
-[gd_scene load_steps=56 format=3]
+[gd_scene load_steps=54 format=3]
 
 [ext_resource type="Script" path="res://scripts/proto_boss_pinball_whitebox.gd" id="1_ctrl"]
 [ext_resource type="Script" path="res://scripts/audio_chime.gd" id="2_audio"]
@@ -211,15 +211,6 @@ inner_radius = 0.56
 outer_radius = 0.68
 rings = 24
 ring_segments = 8
-
-[sub_resource type="BoxMesh" id="Mesh_flipper_paddle"]
-size = Vector3(2.8, 0.42, 0.72)
-
-[sub_resource type="CylinderMesh" id="Mesh_flipper_hub"]
-top_radius = 0.34
-bottom_radius = 0.34
-height = 0.84
-radial_segments = 18
 
 [sub_resource type="BoxMesh" id="Mesh_spring_pad"]
 size = Vector3(4.2, 0.34, 2.2)
@@ -629,34 +620,6 @@ surface_material_override/0 = SubResource("Mat_bumper_ring")
 
 [node name="BossTargets" type="Node3D" parent="PinballParts"]
 
-[node name="FlipperL" type="Node3D" parent="PinballParts"]
-position = Vector3(-3.6, 1.35, 0.0)
-rotation = Vector3(0.0, 0.0, -0.314)
-
-[node name="Paddle" type="MeshInstance3D" parent="PinballParts/FlipperL"]
-mesh = SubResource("Mesh_flipper_paddle")
-surface_material_override/0 = SubResource("Mat_brass")
-
-[node name="PivotHub" type="MeshInstance3D" parent="PinballParts/FlipperL"]
-position = Vector3(-1.25, 0.0, 0.0)
-rotation = Vector3(1.5708, 0.0, 0.0)
-mesh = SubResource("Mesh_flipper_hub")
-surface_material_override/0 = SubResource("Mat_bumper_cap")
-
-[node name="FlipperR" type="Node3D" parent="PinballParts"]
-position = Vector3(3.6, 1.35, 0.0)
-rotation = Vector3(0.0, 0.0, 0.314)
-
-[node name="Paddle" type="MeshInstance3D" parent="PinballParts/FlipperR"]
-mesh = SubResource("Mesh_flipper_paddle")
-surface_material_override/0 = SubResource("Mat_brass")
-
-[node name="PivotHub" type="MeshInstance3D" parent="PinballParts/FlipperR"]
-position = Vector3(1.25, 0.0, 0.0)
-rotation = Vector3(1.5708, 0.0, 0.0)
-mesh = SubResource("Mesh_flipper_hub")
-surface_material_override/0 = SubResource("Mat_bumper_cap")
-
 [node name="SpringPad" type="Node3D" parent="PinballParts"]
 position = Vector3(0.0, 0.28, 0.0)
 
@@ -971,7 +934,7 @@ theme_override_constants/separation = 16
 layout_mode = 2
 theme_override_colors/font_color = Color(0.45, 0.96, 1.0, 1)
 theme_override_font_size = 13
-text = "连撞 0 / 12"
+text = "本波 0/16 · 连撞 0/12"
 
 [node name="TargetLabel" type="Label" parent="HUD/BossBarWrap/Panel/VBox/MetaRow"]
 layout_mode = 2
@@ -1018,6 +981,5 @@ text = "R 秒重打 (60/60)"
 layout_mode = 2
 theme_override_colors/font_color = Color(0.80, 0.88, 0.94, 0.92)
 theme_override_font_size = 13
-text = "LB 轻弹(0耗/力竭可用) · B+LB 斜向重钟爆飞
-Y 拍拨板 · 侧青板回蓝 · 红靶双亮金钟14伤/8s!"
+text = "按住B吃弹射 · LB轻弹0耗/吞弹真时停 · B+LB击飞Boss借机关输出 · Y敲钟 · R重打"
 horizontal_alignment = 2

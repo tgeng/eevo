@@ -91,11 +91,13 @@ const SLOWMO_SCALE: float = 0.35
 const SLOWMO_MAX_REAL_SEC: float = 1.25
 const FINAL_BELL_LEAD_SEC: float = 0.25
 
-# 弹球狂欢飞行护栏
-const PINBALL_NO_DAMP_UNTIL: float = 2.2
+# 弹球狂欢飞行护栏（单波总伤封顶 16 HP，时长收紧至 2.8s 干脆收势）
+const WAVE_DAMAGE_CAP: int = 16
+const WAVE_PINBALL_SOURCES: Array[StringName] = [&"bumper", &"slingshot", &"boss_target", &"jackpot"]
+const PINBALL_NO_DAMP_UNTIL: float = 1.9
 const PINBALL_LINEAR_DAMP: float = 1.6
-const PINBALL_DEFAULT_DURATION: float = 3.4
-const PINBALL_MAX_DURATION: float = 5.0
+const PINBALL_DEFAULT_DURATION: float = 2.8
+const PINBALL_MAX_DURATION: float = 3.0
 const PINBALL_MIN_SPEED: float = 12.0
 const PINBALL_MAX_SPEED: float = 30.0
 
@@ -134,9 +136,13 @@ var has_succeeded_heavy_parry_once: bool = false
 var heavy_charges_started: int = 0
 var is_tutorial_slowmo_active: bool = false
 
-# 弹球狂欢飞行状态
+# 弹球狂欢飞行状态 & 可被机关弹射标志（严格对称：仅 B+LB 重钟弹反才会置 true！）
 var pinball_timer: float = 0.0
 var pinball_duration: float = PINBALL_DEFAULT_DURATION
+var pinball_vulnerable: bool = false
+var player_launched: bool = false
+var wave_damage_dealt: int = 0
+var wave_cap_reached: bool = false
 
 # 高机动动作与冒烟测试遥测字段
 var current_charge_dir: Vector3 = Vector3.LEFT
@@ -204,6 +210,8 @@ var _laser_outer_mat: StandardMaterial3D = null
 var _laser_inner: MeshInstance3D = null
 var _laser_inner_mat: StandardMaterial3D = null
 var _heavy_ring: MeshInstance3D = null
+var _pinball_shell: MeshInstance3D = null
+var _pinball_shell_ring: MeshInstance3D = null
 var _rocket_flame: MeshInstance3D = null
 var _hover_flame_l: MeshInstance3D = null
 var _hover_flame_r: MeshInstance3D = null
@@ -557,6 +565,40 @@ func _build_visual_rig() -> void:
 	_heavy_ring.visible = false
 	_body_pivot.add_child(_heavy_ring)
 
+	# 14b. 可被弹射态专属醒目亮金/青白弹性护圈（一眼区分“现在它是弹球！”）
+	_pinball_shell = MeshInstance3D.new()
+	_pinball_shell.name = "PinballVulnerableShell"
+	var ps_sph := SphereMesh.new()
+	ps_sph.radius = 1.48
+	ps_sph.height = 2.96
+	ps_sph.radial_segments = 24
+	ps_sph.rings = 14
+	_pinball_shell.mesh = ps_sph
+	var ps_mat := StandardMaterial3D.new()
+	ps_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	ps_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	ps_mat.albedo_color = Color(0.38, 0.96, 1.0, 0.24)
+	_pinball_shell.set_surface_override_material(0, ps_mat)
+	_pinball_shell.visible = false
+	_body_pivot.add_child(_pinball_shell)
+
+	_pinball_shell_ring = MeshInstance3D.new()
+	_pinball_shell_ring.name = "PinballVulnerableRing"
+	var pr_torus := TorusMesh.new()
+	pr_torus.inner_radius = 1.46
+	pr_torus.outer_radius = 1.72
+	pr_torus.rings = 32
+	pr_torus.ring_segments = 10
+	_pinball_shell_ring.mesh = pr_torus
+	_pinball_shell_ring.rotation.x = deg_to_rad(90.0)
+	var pr_mat := StandardMaterial3D.new()
+	pr_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	pr_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	pr_mat.albedo_color = Color(1.0, 0.94, 0.36, 0.95)
+	_pinball_shell_ring.set_surface_override_material(0, pr_mat)
+	_pinball_shell_ring.visible = false
+	_body_pivot.add_child(_pinball_shell_ring)
+
 	# 15. 头顶 [B+LB] 闪烁教学提示
 	_prompt_label = Label3D.new()
 	_prompt_label.text = "[B+LB]"
@@ -653,6 +695,31 @@ func is_in_high_speed_attack() -> bool:
 	)
 
 
+## 只有玩家 B+LB 重钟弹反击飞后，Boss 才进入「可被机关弹射态」
+func is_pinball_vulnerable() -> bool:
+	return pinball_vulnerable and state == BossState.PINBALL_FLIGHT and not is_defeated and not permanently_defeated
+
+
+## 兼容别名：返回是否处于可被机关弹射且计入玩家归属伤害的状态
+func is_player_launched() -> bool:
+	return is_pinball_vulnerable()
+
+
+## Boss 主动冲刺态（贴地火箭 / 高空俯冲 / 斜上蹿射）：沿途穿过所有场内机关不被打断
+func is_in_active_dash() -> bool:
+	if _wall_recover_active:
+		return false
+	return (
+		state == BossState.HEAVY_CHARGE
+		or state == BossState.AERIAL_DIVE
+		or state == BossState.UPWARD_RICOCHET
+	)
+
+
+func spawn_wave_popup(text: String, color: Color) -> void:
+	_spawn_boss_popup(text, color)
+
+
 func get_heavy_impact_response() -> Dictionary:
 	return _last_heavy_response
 
@@ -683,7 +750,7 @@ func get_state_label() -> String:
 		BossState.UPWARD_RICOCHET: return "斜上蹿射弹跳！"
 		BossState.RIVET_TELEGRAPH: return "烟囱蓄火"
 		BossState.RIVET_FIRE: return "轻火星弹（单按 LB 吞弹）"
-		BossState.PINBALL_FLIGHT: return "弹球狂欢飞行！"
+		BossState.PINBALL_FLIGHT: return "可弹射弹球态！（撞机关狂飙！）" if pinball_vulnerable else "失衡弹跳"
 		BossState.STUN_FLIPPED: return "翻肚皮！（B/F 4 伤）"
 		BossState.PHASE_TRANSITION: return "P2 暴走换旗！"
 		BossState.DEFEATED: return "试航合格（R 重打）"
@@ -767,6 +834,10 @@ func _enter_state(next: BossState, timer: float = 0.0) -> void:
 	if next == BossState.PINBALL_FLIGHT:
 		_stuck_timer = 0.0
 		_stuck_anchor = global_position
+	else:
+		# 任何退出弹球态的切换都会立刻解除可被弹射态，防止残余状态误触发机关伤 Boss
+		pinball_vulnerable = false
+		player_launched = false
 
 
 func _process_patrol(delta: float) -> void:
@@ -871,11 +942,12 @@ func _process_heavy_charge(delta: float) -> void:
 	if hit_wall or global_position.x <= ARENA_MIN_X + 0.05 or global_position.x >= ARENA_MAX_X - 0.05 or _state_timer <= 0.0:
 		global_position.x = clampf(global_position.x, ARENA_MIN_X, ARENA_MAX_X)
 		_end_tutorial_slowmo()
-		# 撞墙弹性小回弹收势，更有重量感！
+		# 撞墙弹性小回弹收势，只迸纯火花不扣血！
 		_wall_recover_active = true
 		attack_weight = &"light"
 		is_parryable = false
 		velocity = Vector3(-_facing * 9.5, 5.5, 0.0)
+		_spawn_wall_sparks(get_hit_center() + Vector3(_facing * 1.1, 0.0, 0.2))
 		camera_shake_requested.emit(0.24, 0.14)
 		if audio_chime != null:
 			audio_chime.play_iron_clang()
@@ -1008,6 +1080,7 @@ func _process_aerial_dive(delta: float) -> void:
 		is_parryable = false
 		global_position.y = maxf(ARENA_MIN_Y, global_position.y)
 		velocity = Vector3(-current_charge_dir.x * 7.5, 9.5, 0.0)
+		_spawn_wall_sparks(get_hit_center() + current_charge_dir * 0.9)
 		camera_shake_requested.emit(0.30, 0.18)
 		if audio_chime != null:
 			audio_chime.play_iron_clang()
@@ -1079,6 +1152,7 @@ func _process_upward_ricochet(delta: float) -> void:
 	var spd: float = UPWARD_RICOCHET_SPEED_P1 if phase == 1 else UPWARD_RICOCHET_SPEED_P2
 	var hit_surface: bool = _move_boss_substeps(delta, true)
 	if hit_surface:
+		_spawn_wall_sparks(get_hit_center() + Vector3(0.0, 0.6, 0.2))
 		if ricochet_bounces_left > 0:
 			ricochet_bounces_left -= 1
 			velocity = velocity.normalized() * spd
@@ -1231,9 +1305,7 @@ func _fire_light_rivet() -> void:
 func _process_pinball_flight(delta: float) -> void:
 	pinball_timer += delta
 	if pinball_timer >= pinball_duration:
-		global_position.y = maxf(ARENA_MIN_Y, global_position.y)
-		velocity = Vector3.ZERO
-		_enter_state(BossState.STUN_FLIPPED, 2.0)
+		_end_pinball_wave_timeout()
 		return
 
 	var spd: float = velocity.length()
@@ -1385,6 +1457,55 @@ func _process_phase_transition(delta: float) -> void:
 		_start_leap_reposition()
 
 
+## 统一入口：仅由玩家 B+LB 重钟弹反调用，开启 Boss 可被弹射态（pinball_vulnerable = true）
+func _begin_player_pinball_flight(launch_vel: Vector3, player_launch_vel: Vector3 = Vector3.ZERO, emit_clash: bool = true) -> void:
+	var v := Vector3(launch_vel.x, launch_vel.y, 0.0)
+	if v.length_squared() < 0.01:
+		v = Vector3(0.0, 1.0, 0.0)
+	var spd: float = clampf(v.length(), 22.0, PINBALL_MAX_SPEED)
+	var final_vel: Vector3 = v.normalized() * spd
+	pinball_timer = 0.0
+	pinball_duration = PINBALL_DEFAULT_DURATION
+	velocity = final_vel
+	_enter_state(BossState.PINBALL_FLIGHT, 0.0)
+	# 在 _enter_state 之后再置 true，确保本波从 0 伤干净起步
+	pinball_vulnerable = true
+	player_launched = true
+	wave_damage_dealt = 0
+	wave_cap_reached = false
+	_trail_timer = 0.0
+	if emit_clash:
+		heavy_clash_started.emit(final_vel, player_launch_vel)
+
+
+## 单波打满 16 HP 封顶 → 解除可被弹射态并自动收势落地（杜绝一波弹死 Boss）
+func _end_pinball_wave_capped() -> void:
+	if wave_cap_reached or is_defeated or permanently_defeated:
+		return
+	wave_cap_reached = true
+	pinball_vulnerable = false
+	player_launched = false
+	velocity = Vector3(clampf(velocity.x * 0.2, -4.0, 4.0), -2.0, 0.0)
+	if _player_ref != null and _player_ref.has_method("exit_pinball_rally"):
+		_player_ref.call("exit_pinball_rally")
+	_enter_state(BossState.PATROL, 0.85)
+	_spawn_boss_popup("满载收势！", Color(1.0, 0.92, 0.36))
+	if audio_chime != null:
+		audio_chime.play_beetle_bell_ring()
+	boss_feedback.emit("满载收势！本波打满 %d HP，解除弹射态落地！" % wave_damage_dealt, Color(1.0, 0.88, 0.34))
+
+
+## 2.8s 狂欢到期 → 解除可被弹射态并平滑回落重开下一轮
+func _end_pinball_wave_timeout() -> void:
+	pinball_vulnerable = false
+	player_launched = false
+	velocity = Vector3.ZERO
+	if _player_ref != null and _player_ref.has_method("exit_pinball_rally"):
+		_player_ref.call("exit_pinball_rally")
+	_enter_state(BossState.PATROL, 0.72)
+	boss_feedback.emit("本波弹球收势！本波合计造成 %d HP 伤害" % wave_damage_dealt, Color(0.86, 0.92, 0.98))
+
+
 ## ★ 重钟弹反成功（B+LB 对撞任意重冲）→ 沿真实 2D 斜角爆飞双方（Boss 25~28 / 主角 26~28）！
 func on_heavy_parried(player_pos: Vector3, aim_dir: Vector3 = Vector3.UP) -> void:
 	if is_defeated or permanently_defeated:
@@ -1413,19 +1534,14 @@ func on_heavy_parried(player_pos: Vector3, aim_dir: Vector3 = Vector3.UP) -> voi
 	last_parry_boss_dir = dir
 	last_parry_player_dir = p_dir
 
-	pinball_timer = 0.0
-	pinball_duration = PINBALL_DEFAULT_DURATION
-	velocity = boss_launch
-	_enter_state(BossState.PINBALL_FLIGHT, 0.0)
-	_trail_timer = 0.0
+	_begin_player_pinball_flight(boss_launch, player_launch, true)
 
 	if _player_ref != null and _player_ref.has_method("enter_pinball_rally"):
 		_player_ref.call("enter_pinball_rally", player_launch, PINBALL_DEFAULT_DURATION)
 
-	heavy_clash_started.emit(boss_launch, player_launch)
 	camera_shake_requested.emit(0.42, 0.25)
 	hitstop_requested.emit(0.06)
-	boss_feedback.emit("重钟爆弹！斜角对撞飞射 · 砸红靶升金钟 14 伤！", Color(1.0, 0.88, 0.28))
+	boss_feedback.emit("重钟爆弹！斜角击飞 · 单波最高 16 HP 重弹连击！", Color(1.0, 0.88, 0.28))
 
 
 func on_parried(player_pos: Vector3, parry_tier: StringName = &"light") -> void:
@@ -1447,34 +1563,53 @@ func on_parried(player_pos: Vector3, parry_tier: StringName = &"light") -> void:
 	_enter_state(BossState.STUN_FLIPPED, 0.75)
 
 
-## 统一伤害结算（严格执行 30 + 30 硬锁转阶段！）
+## 统一伤害结算（严守 30+30 硬锁转阶段 + 非玩家击飞禁吃机关伤 + 单波 16 HP 封顶！）
 func apply_damage_with_phase_lock(amount: int, source: StringName = &"pinball") -> int:
 	if amount <= 0 or is_defeated or permanently_defeated or state == BossState.PHASE_TRANSITION:
 		return 0
+	# 双重防呆：就算外部误调，非 player_launched 状态也绝不允许机关给 Boss 扣血
+	if source in WAVE_PINBALL_SOURCES and not player_launched:
+		return 0
+	var actual_amount: int = amount
+	if player_launched:
+		var remaining_cap: int = WAVE_DAMAGE_CAP - wave_damage_dealt
+		if remaining_cap <= 0:
+			_end_pinball_wave_capped()
+			return 0
+		actual_amount = mini(amount, remaining_cap)
+
 	_hurt_flash_timer = 0.14
 	var old_hp: int = hp
-	if phase == 1 and hp - amount <= PHASE_2_THRESHOLD:
+	if phase == 1 and hp - actual_amount <= PHASE_2_THRESHOLD:
 		hp = PHASE_2_THRESHOLD
 		phase = 2
+		var lock_dealt: int = old_hp - hp
+		if player_launched:
+			wave_damage_dealt += lock_dealt
 		_end_tutorial_slowmo()
 		_apply_flag_visuals()
 		_enter_state(BossState.PHASE_TRANSITION, 0.85)
 		hp_changed.emit(hp, max_hp, phase)
 		phase_changed.emit(phase)
 		boss_feedback.emit("P2 暴走换旗！贴地 28.5 / 俯冲 30 / 蹿射 28.5 m/s（硬锁 30 HP）", Color(1.0, 0.42, 0.22))
-		return old_hp - hp
+		return lock_dealt
 
-	hp = maxi(0, hp - amount)
+	hp = maxi(0, hp - actual_amount)
+	var dealt: int = old_hp - hp
+	if player_launched:
+		wave_damage_dealt += dealt
 	hp_changed.emit(hp, max_hp, phase)
 	if hp <= 0:
 		_enter_defeated()
+	elif player_launched and wave_damage_dealt >= WAVE_DAMAGE_CAP:
+		_end_pinball_wave_capped()
 	elif source == &"jackpot":
 		camera_shake_requested.emit(0.46, 0.28)
-	return old_hp - hp
+	return dealt
 
 
-## 鸭子类型受击接口（光滑弧形铜笠防无脑跳背）
-func take_damage(amount: int, _hit_dir: Vector3, _cause_stun: bool = false, ignore_cooldown: bool = false, hit_source: StringName = &"") -> bool:
+## 鸭子类型受击接口（光滑弧形铜笠防无脑跳背；D-60 反吐与 LT 大招均可击飞引发玩家归属弹球波！）
+func take_damage(amount: int, hit_dir: Vector3, _cause_stun: bool = false, ignore_cooldown: bool = false, hit_source: StringName = &"") -> bool:
 	if is_defeated or permanently_defeated or state == BossState.PHASE_TRANSITION:
 		return false
 	if _hit_cooldown > 0.0 and not ignore_cooldown:
@@ -1512,11 +1647,30 @@ func take_damage(amount: int, _hit_dir: Vector3, _cause_stun: bool = false, igno
 		return true
 
 	if hit_source == &"swallow_shot":
-		_hit_cooldown = 0.15
-		apply_damage_with_phase_lock(3, &"swallow_shot")
+		_hit_cooldown = 0.25
+		_end_tutorial_slowmo()
+		# D-60 反吐只造成自身直伤与短暂掀翻眩晕，不打开「可被机关弹射态」（保持 B+LB 专属！）
+		var dealt_sw: int = apply_damage_with_phase_lock(3, &"swallow_shot")
 		if not is_defeated and state != BossState.PHASE_TRANSITION:
 			_enter_state(BossState.STUN_FLIPPED, 2.0)
-		_spawn_boss_popup("-3 掀翻!", Color(0.45, 0.98, 0.90))
+		_spawn_boss_popup("-%d 掀翻!" % dealt_sw, Color(0.45, 0.98, 0.90))
+		boss_feedback.emit("D-60 反吐命中 -%d HP！掀翻可砸（借机关弹射仅限 B+LB！）" % dealt_sw, Color(0.45, 0.98, 0.90))
+		return true
+
+	var is_ultimate_hit: bool = (
+		hit_source == &"ultimate_shockwave"
+		or hit_source == &"ultimate_cannon"
+		or hit_source == &"ultimate_meteor"
+	)
+	if is_ultimate_hit:
+		_hit_cooldown = 0.35
+		_end_tutorial_slowmo()
+		# LT 大招只造成自身直伤与眩晕，不打开「可被机关弹射态」（保持 B+LB 专属！）
+		var dealt_ult: int = apply_damage_with_phase_lock(maxi(1, amount), hit_source)
+		if not is_defeated and state != BossState.PHASE_TRANSITION and state != BossState.PINBALL_FLIGHT:
+			_enter_state(BossState.STUN_FLIPPED, 1.4)
+		_spawn_boss_popup("-%d 大招直伤!" % dealt_ult, Color(1.0, 0.90, 0.32))
+		boss_feedback.emit("LT 大招命中 -%d HP！（借机关弹射仅限 B+LB！）" % dealt_ult, Color(1.0, 0.90, 0.32))
 		return true
 
 	if state != BossState.STUN_FLIPPED:
@@ -1566,6 +1720,10 @@ func reset_to_full() -> void:
 	ricochet_bounces_left = 0
 	pinball_timer = 0.0
 	pinball_duration = PINBALL_DEFAULT_DURATION
+	pinball_vulnerable = false
+	player_launched = false
+	wave_damage_dealt = 0
+	wave_cap_reached = false
 	_apply_flag_visuals()
 	_enter_state(BossState.PATROL, 0.55)
 	hp_changed.emit(hp, max_hp, phase)
@@ -1595,6 +1753,10 @@ func force_retry_reset() -> void:
 	_rejected_heavy_vel = Vector3.ZERO
 	pinball_timer = 0.0
 	pinball_duration = PINBALL_DEFAULT_DURATION
+	pinball_vulnerable = false
+	player_launched = false
+	wave_damage_dealt = 0
+	wave_cap_reached = false
 	global_position = _home_pos
 	velocity = Vector3.ZERO
 	if _defeat_label != null:
@@ -1649,6 +1811,8 @@ func _apply_flag_visuals() -> void:
 func _update_visuals(delta: float) -> void:
 	if _visual_root != null:
 		_visual_root.scale.x = 1.0 if _facing >= 0.0 else -1.0
+		# 主动冲刺穿过场内机关时轻微前移渲染层级，避免模型与撞柱穿模闪烁
+		_visual_root.position.z = 0.55 if is_in_active_dash() else 0.0
 
 	var in_telegraph: bool = (
 		state == BossState.HEAVY_TELEGRAPH
@@ -1717,6 +1881,21 @@ func _update_visuals(delta: float) -> void:
 		if show_heavy_warn:
 			var pulse: float = 1.0 + 0.16 * sin(_anim_time * 28.0)
 			_heavy_ring.scale = Vector3(pulse, pulse, 1.0)
+
+	# 可被弹射态专属醒目亮金/青白护圈（仅 B+LB 重弹期间亮起高速旋转！）
+	var vuln_now: bool = is_pinball_vulnerable()
+	if _pinball_shell != null:
+		_pinball_shell.visible = vuln_now
+		if vuln_now:
+			var sp: float = 1.0 + 0.08 * sin(_anim_time * 32.0)
+			_pinball_shell.scale = Vector3(sp, sp, sp)
+	if _pinball_shell_ring != null:
+		_pinball_shell_ring.visible = vuln_now
+		if vuln_now:
+			_pinball_shell_ring.rotation.y += delta * 14.0
+			_pinball_shell_ring.rotation.x = deg_to_rad(90.0) + sin(_anim_time * 18.0) * 0.25
+			var rp: float = 1.04 + 0.12 * sin(_anim_time * 26.0)
+			_pinball_shell_ring.scale = Vector3(rp, rp, 1.0)
 
 	# 双层红金激光瞄准线（随蓄力进度收束闪烁，锁定最后 0.35s 变亮金白！）
 	if _laser_root != null:
@@ -1854,3 +2033,28 @@ func _spawn_boss_popup(text: String, color: Color) -> void:
 	tw.tween_property(lbl, "global_position:y", lbl.global_position.y + 0.85, 0.82).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
 	tw.tween_property(lbl, "modulate:a", 0.0, 0.82).set_delay(0.30)
 	tw.chain().tween_callback(lbl.queue_free)
+
+
+## Boss 主动撞墙时的纯视觉火花（严格 0 伤害，避免玩家误以为 Boss 自己撞掉血）
+func _spawn_wall_sparks(origin: Vector3) -> void:
+	var parent_node: Node = get_parent()
+	if parent_node == null:
+		return
+	var mesh := BoxMesh.new()
+	mesh.size = Vector3(0.14, 0.14, 0.06)
+	var mat := StandardMaterial3D.new()
+	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	mat.albedo_color = Color(1.0, 0.78, 0.36)
+	for i in range(7):
+		var sp := MeshInstance3D.new()
+		sp.mesh = mesh
+		sp.set_surface_override_material(0, mat)
+		parent_node.add_child(sp)
+		sp.global_position = origin
+		var ang: float = TAU * float(i) / 7.0 + randf_range(-0.25, 0.25)
+		var dest: Vector3 = origin + Vector3(cos(ang), sin(ang), 0.0) * randf_range(0.9, 1.9)
+		var tw := create_tween()
+		tw.set_parallel(true)
+		tw.tween_property(sp, "global_position", dest, 0.26)
+		tw.tween_property(sp, "scale", Vector3.ZERO, 0.26)
+		tw.chain().tween_callback(sp.queue_free)

@@ -4,12 +4,12 @@ extends Node3D
 ## 严格保留 F5 原版不动，方便玩家 F5 vs F6 直接对比手感！
 ##
 ## 升级完整机关清单（全部实装真实物理碰撞/反弹，零假板！）：
-## 1. 5 颗赤铜圆蘑菇撞柱（上弧 3 + 中腰 2，r=0.92m）：双向全弹，每球独立 0.15s 冷却，五声音阶爬升，1 HP / 狂热 2 HP，+10 蓝，防水平死弹，单波上限 12
-## 2. 4 块斜角导流板（StaticBody3D + 亮柿子橙包边，视觉/碰撞一致）：顶角 ±45° 折射向金钟，下侧 ∓30° 漏斗导向拨板
-## 3. 2 块中低三角弹射板 Slingshots（(-7.2, 3.8) / (7.2, 3.8)，1:1 ConvexPolygonShape3D 棱柱）：斜面向厅心弹射 24 m/s + 短震闪光 + +6 蓝 + Boss 1 伤
-## 4. 2 块左右侧墙青瓷「只弹玩家」回蓝弹簧板（(±11.82, 5.8)）：Boss 忽略，玩家碰上 24 m/s 弹回中场 + 瞬回 +30 蓝
-## 5. 2 组高处锻铁「只弹 Boss」破甲灯靶（(±9.2, 8.9)）：玩家直接穿过，Boss 砸亮灯 + 2 HP (狂热 3 HP)，2 盏全亮升倍金钟 (14 HP / 8.0s 狂热) 并重置灯靶
-## 6. 2 块 Y 键底槽黄铜拨板 + 底中软弹簧垫 + 顶棚 JACKPOT 金钟 + G+E 分层工业大厅（巨型旋转古铜齿轮/纵钢桁架/暖阳体积光片/流动导向虚线灯带）
+## 1. 5 颗赤铜圆蘑菇撞柱（上弧 3 + 中腰 2，r=0.92m）：玩家仅按住 B 才弹射；Boss 仅被 B+LB 击飞（pinball_vulnerable == true）才扣血/连击
+## 2. 4 块斜角导流板（StaticBody3D + 亮柿子橙包边，视觉/碰撞一致）：顶角 ±45° 折射向金钟，下侧 ∓30° 漏斗导向中央软弹簧垫
+## 3. 2 块中低三角弹射板 Slingshots（(-7.2, 3.8) / (7.2, 3.8)，1:1 ConvexPolygonShape3D 棱柱）：玩家按住 B 才弹射；Boss 仅在 pinball_vulnerable 时弹射扣血
+## 4. 2 块左右侧墙青瓷「只弹玩家」回蓝弹簧板（(±11.82, 5.8)）：Boss 忽略，玩家按住 B 碰上 24 m/s 弹回中场 + 瞬回 +30 蓝
+## 5. 2 组高处锻铁「只弹 Boss」破甲灯靶（(±9.2, 8.9)）：玩家直接穿过，仅 pinball_vulnerable 的 Boss 才砸亮灯 + 2 HP (狂热 3 HP)，2 盏全亮升倍金钟 (14 HP / 8.0s 狂热)
+## 6. 底中青蓝软弹簧垫 + 顶棚 JACKPOT 金钟 + G+E 分层工业大厅（单波总伤封顶 16 HP，Y 键归还给自由敲钟！）
 
 const CAM_BASE_POS := Vector3(0.0, 6.4, 21.5)
 const CAM_FOLLOW_MAX: float = 0.6
@@ -86,15 +86,7 @@ const BOSS_TARGET_COOLDOWN: float = 0.35
 const BOSS_TARGET_DAMAGE: int = 2
 const BOSS_TARGET_FEVER_DAMAGE: int = 3
 
-# 6. 底槽黄铜拨板、底中软弹簧垫、顶棚 JACKPOT 金钟
-const FLIPPER_L_POS := Vector3(-3.6, 1.35, 0.0)
-const FLIPPER_R_POS := Vector3(3.6, 1.35, 0.0)
-const FLIPPER_HALF_SPAN := Vector2(1.55, 0.85)
-const FLIPPER_ACTIVE_WINDOW: float = 0.25
-const FLIPPER_AUTO_RESCUE_TIME: float = 0.35
-const FLIPPER_SHOT_SPEED: float = 28.0
-const FLIPPER_AUTO_SPEED: float = 18.0
-
+# 6. 底中青蓝软弹簧垫、顶棚 JACKPOT 金钟（已移除多余黄铜拨板，Y 键归还给自由敲钟）
 const SPRING_PAD_POS := Vector3(0.0, 0.28, 0.0)
 const SPRING_PAD_HALF_W: float = 2.1
 
@@ -123,8 +115,6 @@ const HALL_CENTER := Vector3(0.0, 5.5, 0.0)
 @onready var slingshot_root: Node3D = $PinballParts/Slingshots
 @onready var player_spring_root: Node3D = $PinballParts/PlayerSpringWalls
 @onready var boss_target_root: Node3D = $PinballParts/BossTargets
-@onready var flipper_l: Node3D = $PinballParts/FlipperL
-@onready var flipper_r: Node3D = $PinballParts/FlipperR
 @onready var spring_pad_mesh: Node3D = $PinballParts/SpringPad
 @onready var jackpot_bell: Node3D = $PinballParts/JackpotBell
 @onready var jackpot_ring_mat_node: MeshInstance3D = $PinballParts/JackpotBell/GlowRing
@@ -153,8 +143,6 @@ var bumper_hits_this_wave: int = 0
 var jackpot_cooldown_timer: float = 0.0
 var jackpot_boosted: bool = false
 var fever_timer: float = 0.0
-var flipper_active_timer: float = 0.0
-var flipper_slap_count: int = 0
 var jackpot_hit_count: int = 0
 var last_jackpot_damage: int = 0
 var last_jackpot_fever_dur: float = 0.0
@@ -169,11 +157,13 @@ var _bumper_nodes: Array[Node3D] = []
 var _bumper_mats: Array[StandardMaterial3D] = []
 var _bumper_player_cd: Array[float] = []
 var _bumper_boss_cd: Array[float] = []
+var _bumper_pass_cd: Array[float] = []
 
 var _slingshot_nodes: Array[Node3D] = []
 var _slingshot_strip_mats: Array[StandardMaterial3D] = []
 var _slingshot_player_cd: Array[float] = [0.0, 0.0]
 var _slingshot_boss_cd: Array[float] = [0.0, 0.0]
+var _slingshot_pass_cd: Array[float] = [0.0, 0.0]
 var _slingshot_specs: Array[Dictionary] = []
 
 var _player_spring_nodes: Array[Node3D] = []
@@ -189,10 +179,6 @@ var _gear_speeds: Array[float] = []
 var _guide_dash_mats: Array[StandardMaterial3D] = []
 var _guide_phase: float = 0.0
 
-var _flipper_rest_player: float = 0.0
-var _flipper_rest_boss: float = 0.0
-var _flipper_cd_player: float = 0.0
-var _flipper_cd_boss: float = 0.0
 var _spring_cd_player: float = 0.0
 var _spring_cd_boss: float = 0.0
 var _player_stuck_timer: float = 0.0
@@ -227,11 +213,11 @@ func _ready() -> void:
 		_base_light_energy = hall_light.light_energy
 
 	player.audio_chime = audio_chime
-	player.flipper_override_active = true
+	# Y 键归还给自由敲钟，不再劫持成拨板
+	player.flipper_override_active = false
 	player.respawn_position = Vector3(-7.6, 0.85, 0.0)
 	player.stats_changed.connect(_refresh_player_hud)
 	player.state_feedback.connect(_show_toast)
-	player.flipper_pulse_triggered.connect(trigger_flippers)
 	player.camera_shake_requested.connect(_on_camera_shake)
 	player.hitstop_requested.connect(_on_hitstop)
 	player.respawn_flash_requested.connect(_on_respawn_flash)
@@ -254,7 +240,7 @@ func _ready() -> void:
 
 	_refresh_player_hud()
 	_refresh_boss_hud()
-	_show_toast("赤铜弹球厅升级完毕！5撞柱+斜坡+弹射板+青板回蓝+红靶升金钟14伤！", Color(0.35, 0.96, 1.0))
+	_show_toast("规则对称：按住 B 才吃机关弹射！仅 B+LB 重弹击飞 Boss 才能借机关输出（封顶 16 HP）！", Color(0.35, 0.96, 1.0))
 
 
 func _exit_tree() -> void:
@@ -267,7 +253,6 @@ func _physics_process(delta: float) -> void:
 	_check_slingshots()
 	_check_player_spring_walls()
 	_check_boss_targets()
-	_check_flippers(delta)
 	_check_spring_pad()
 	_check_jackpot_bell()
 	_check_player_anti_stuck(delta)
@@ -315,17 +300,16 @@ func _tick_arena_timers(delta: float) -> void:
 	for i in range(_bumper_player_cd.size()):
 		_bumper_player_cd[i] = maxf(0.0, _bumper_player_cd[i] - delta)
 		_bumper_boss_cd[i] = maxf(0.0, _bumper_boss_cd[i] - delta)
+		_bumper_pass_cd[i] = maxf(0.0, _bumper_pass_cd[i] - delta)
 	for i in range(2):
 		_slingshot_player_cd[i] = maxf(0.0, _slingshot_player_cd[i] - delta)
 		_slingshot_boss_cd[i] = maxf(0.0, _slingshot_boss_cd[i] - delta)
+		_slingshot_pass_cd[i] = maxf(0.0, _slingshot_pass_cd[i] - delta)
 		_player_spring_cd[i] = maxf(0.0, _player_spring_cd[i] - delta)
 		_target_boss_cd[i] = maxf(0.0, _target_boss_cd[i] - delta)
 	_target_flash_timer = maxf(0.0, _target_flash_timer - delta)
 	jackpot_cooldown_timer = maxf(0.0, jackpot_cooldown_timer - delta)
 	fever_timer = maxf(0.0, fever_timer - delta)
-	flipper_active_timer = maxf(0.0, flipper_active_timer - delta)
-	_flipper_cd_player = maxf(0.0, _flipper_cd_player - delta)
-	_flipper_cd_boss = maxf(0.0, _flipper_cd_boss - delta)
 	_spring_cd_player = maxf(0.0, _spring_cd_player - delta)
 	_spring_cd_boss = maxf(0.0, _spring_cd_boss - delta)
 
@@ -354,20 +338,43 @@ func compute_bumper_bounce_dir(raw_dir: Vector3, apply_random: bool = true) -> V
 	return d.normalized()
 
 
+## 主角对称弹射规则：仅在按住 B（或处于 IRON_BALL / IRON_JET 黑铁球态）时才会被弹球机关弹射！
+func is_player_bounceable() -> bool:
+	if player == null or player.current_state == EevoPlayer.MoveState.RESPAWN:
+		return false
+	return (
+		Input.is_action_pressed(&"iron_ball")
+		or player.current_state == EevoPlayer.MoveState.IRON_BALL
+		or player.current_state == EevoPlayer.MoveState.IRON_JET
+	)
+
+
 func _check_bumpers() -> void:
 	var p_pos := Vector3(player.global_position.x, player.global_position.y, 0.0)
 	var b_pos: Vector3 = boss.get_hit_center() if boss != null else Vector3(999.0, 999.0, 0.0)
-	var boss_can_bounce: bool = boss != null and not boss.is_defeated and boss.is_in_high_speed_attack()
+	var player_can_bounce: bool = is_player_bounceable()
+	var boss_launched: bool = boss != null and boss.is_pinball_vulnerable()
+	var boss_active_dash: bool = boss != null and not boss.is_defeated and boss.is_in_active_dash()
 
 	for i in range(BUMPER_POSITIONS.size()):
 		var c: Vector3 = BUMPER_POSITIONS[i]
-		if _bumper_player_cd[i] <= 0.0 and player.current_state != EevoPlayer.MoveState.RESPAWN:
+		if player_can_bounce and _bumper_player_cd[i] <= 0.0:
 			var p_diff: Vector3 = p_pos - c
 			p_diff.z = 0.0
 			if p_diff.length() <= BUMPER_RADIUS + 0.48:
 				apply_bumper_hit_to_player(i, p_diff)
 
-		if boss_can_bounce and _bumper_boss_cd[i] <= 0.0:
+		if not boss_launched:
+			# 主动冲刺穿过撞柱只扬一点微尘，绝对不改道、不扣血、不加连击！
+			if boss_active_dash and _bumper_pass_cd[i] <= 0.0:
+				var pass_diff: Vector3 = b_pos - c
+				pass_diff.z = 0.0
+				if pass_diff.length() <= BUMPER_RADIUS + BossPinballBeetle.PINBALL_RADIUS:
+					_bumper_pass_cd[i] = 0.30
+					_spawn_pass_dust(c)
+			continue
+
+		if _bumper_boss_cd[i] <= 0.0:
 			var b_diff: Vector3 = b_pos - c
 			b_diff.z = 0.0
 			if b_diff.length() <= BUMPER_RADIUS + BossPinballBeetle.PINBALL_RADIUS:
@@ -375,7 +382,7 @@ func _check_bumpers() -> void:
 
 
 func apply_bumper_hit_to_player(idx: int, outward_dir: Vector3) -> bool:
-	if idx < 0 or idx >= BUMPER_POSITIONS.size() or _bumper_player_cd[idx] > 0.0:
+	if idx < 0 or idx >= BUMPER_POSITIONS.size() or _bumper_player_cd[idx] > 0.0 or not is_player_bounceable():
 		return false
 	_bumper_player_cd[idx] = BUMPER_COOLDOWN
 	var dir: Vector3 = compute_bumper_bounce_dir(outward_dir, true)
@@ -399,20 +406,15 @@ func apply_bumper_hit_to_player(idx: int, outward_dir: Vector3) -> bool:
 
 
 func apply_bumper_hit_to_boss(idx: int, outward_dir: Vector3) -> bool:
-	if idx < 0 or idx >= BUMPER_POSITIONS.size() or boss == null or boss.is_defeated:
+	if idx < 0 or idx >= BUMPER_POSITIONS.size() or boss == null or not boss.is_player_launched():
 		return false
 	if _bumper_boss_cd[idx] > 0.0:
 		return false
 	_bumper_boss_cd[idx] = BUMPER_COOLDOWN
 	var dir: Vector3 = compute_bumper_bounce_dir(outward_dir, true)
 	var spd: float = randf_range(24.0, 26.0)
-	if boss.state == BossPinballBeetle.BossState.PINBALL_FLIGHT:
-		boss.set_pinball_velocity(dir * spd)
-	else:
-		# 斜上蹿射/俯冲擦过撞柱也真实弹折，并保留原有攻击节奏
-		boss.velocity = dir * spd
-		if boss.state == BossPinballBeetle.BossState.UPWARD_RICOCHET and boss.ricochet_bounces_left > 0:
-			boss.ricochet_bounces_left -= 1
+	# 先计算反弹位置与速度，再结算伤害（若此下触发 16 HP 满载收势/转阶段，收势逻辑会自动覆盖速度平稳落地）
+	boss.set_pinball_velocity(dir * spd)
 	var push_n: Vector3 = outward_dir.normalized() if outward_dir.length_squared() > 0.001 else Vector3.UP
 	var pushed: Vector3 = BUMPER_POSITIONS[idx] + push_n * (BUMPER_RADIUS + BossPinballBeetle.PINBALL_RADIUS + 0.14)
 	boss.global_position = Vector3(
@@ -425,7 +427,9 @@ func apply_bumper_hit_to_boss(idx: int, outward_dir: Vector3) -> bool:
 	if bumper_hits_this_wave < BUMPER_WAVE_HIT_CAP:
 		bumper_hits_this_wave += 1
 		var dmg: int = 2 if fever_timer > 0.0 else 1
-		boss.apply_damage_with_phase_lock(dmg, &"bumper")
+		var dealt: int = boss.apply_damage_with_phase_lock(dmg, &"bumper")
+		if dealt > 0:
+			boss.spawn_wave_popup("-%d 重弹连击!" % dealt, Color(1.0, 0.88, 0.30))
 		player._refill_normal_energy(10.0)
 		if audio_chime != null:
 			audio_chime.play_bumper_pentatonic(bumper_hits_this_wave - 1)
@@ -435,6 +439,26 @@ func apply_bumper_hit_to_boss(idx: int, outward_dir: Vector3) -> bool:
 	if audio_chime != null:
 		audio_chime.play_bounce_boing()
 	return false
+
+
+func _spawn_pass_dust(origin: Vector3) -> void:
+	var dust := MeshInstance3D.new()
+	var sph := SphereMesh.new()
+	sph.radius = 0.24
+	sph.height = 0.48
+	dust.mesh = sph
+	var mat := StandardMaterial3D.new()
+	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	mat.albedo_color = Color(0.86, 0.82, 0.74, 0.55)
+	dust.set_surface_override_material(0, mat)
+	add_child(dust)
+	dust.global_position = origin + Vector3(0.0, 0.0, 0.38)
+	var tw := create_tween()
+	tw.set_parallel(true)
+	tw.tween_property(dust, "scale", Vector3(2.2, 2.2, 1.0), 0.22)
+	tw.tween_property(mat, "albedo_color:a", 0.0, 0.22)
+	tw.chain().tween_callback(dust.queue_free)
 
 
 func _pulse_bumper(idx: int) -> void:
@@ -593,7 +617,9 @@ func _closest_point_on_segment_xy(p: Vector3, a: Vector3, b: Vector3) -> Vector3
 func _check_slingshots() -> void:
 	var p_pos := Vector3(player.global_position.x, player.global_position.y, 0.0)
 	var b_pos: Vector3 = boss.get_hit_center() if boss != null else Vector3(999.0, 999.0, 0.0)
-	var boss_can_sling: bool = boss != null and not boss.is_defeated and boss.is_in_high_speed_attack()
+	var player_can_bounce: bool = is_player_bounceable()
+	var boss_launched: bool = boss != null and boss.is_pinball_vulnerable()
+	var boss_active_dash: bool = boss != null and not boss.is_defeated and boss.is_in_active_dash()
 
 	for i in range(_slingshot_specs.size()):
 		var spec: Dictionary = _slingshot_specs[i]
@@ -601,15 +627,23 @@ func _check_slingshots() -> void:
 		var b: Vector3 = spec["b"]
 		var n: Vector3 = spec["normal"]
 
-		# 玩家触发弹射板斜面
-		if _slingshot_player_cd[i] <= 0.0 and player.current_state != EevoPlayer.MoveState.RESPAWN:
+		# 玩家仅按住 B 时才触发三角弹射板弹射
+		if player_can_bounce and _slingshot_player_cd[i] <= 0.0:
 			var cp_p: Vector3 = _closest_point_on_segment_xy(p_pos, a, b)
 			var diff_p: Vector3 = p_pos - cp_p
 			if diff_p.length() <= 0.72 and diff_p.dot(n) >= -0.15:
 				apply_slingshot_hit_to_player(i)
 
-		# Boss 高速命中弹射板斜面
-		if boss_can_sling and _slingshot_boss_cd[i] <= 0.0:
+		if not boss_launched:
+			if boss_active_dash and _slingshot_pass_cd[i] <= 0.0:
+				var cp_pass: Vector3 = _closest_point_on_segment_xy(b_pos, a, b)
+				if (b_pos - cp_pass).length() <= BossPinballBeetle.PINBALL_RADIUS + 0.16:
+					_slingshot_pass_cd[i] = 0.30
+					_spawn_pass_dust(SLINGSHOT_POSITIONS[i])
+			continue
+
+		# 仅在 B+LB 击飞 Boss 后，三角弹射板才会弹射 Boss 并扣血
+		if _slingshot_boss_cd[i] <= 0.0:
 			var cp_b: Vector3 = _closest_point_on_segment_xy(b_pos, a, b)
 			var diff_b: Vector3 = b_pos - cp_b
 			if diff_b.length() <= BossPinballBeetle.PINBALL_RADIUS + 0.16 and diff_b.dot(n) >= -0.25:
@@ -617,7 +651,7 @@ func _check_slingshots() -> void:
 
 
 func apply_slingshot_hit_to_player(idx: int) -> bool:
-	if idx < 0 or idx >= _slingshot_specs.size() or _slingshot_player_cd[idx] > 0.0:
+	if idx < 0 or idx >= _slingshot_specs.size() or _slingshot_player_cd[idx] > 0.0 or not is_player_bounceable():
 		return false
 	_slingshot_player_cd[idx] = SLINGSHOT_COOLDOWN
 	slingshot_hit_count += 1
@@ -633,7 +667,7 @@ func apply_slingshot_hit_to_player(idx: int) -> bool:
 
 
 func apply_slingshot_hit_to_boss(idx: int) -> bool:
-	if idx < 0 or idx >= _slingshot_specs.size() or boss == null or boss.is_defeated:
+	if idx < 0 or idx >= _slingshot_specs.size() or boss == null or not boss.is_player_launched():
 		return false
 	if _slingshot_boss_cd[idx] > 0.0:
 		return false
@@ -641,17 +675,16 @@ func apply_slingshot_hit_to_boss(idx: int) -> bool:
 	slingshot_hit_count += 1
 	var n: Vector3 = _slingshot_specs[idx]["normal"]
 	var spd: float = randf_range(23.0, 25.0)
-	if boss.state == BossPinballBeetle.BossState.PINBALL_FLIGHT:
-		boss.set_pinball_velocity(n * spd)
-	else:
-		boss.velocity = n * spd
+	boss.set_pinball_velocity(n * spd)
 	var pushed: Vector3 = SLINGSHOT_POSITIONS[idx] + n * 1.45
 	boss.global_position = Vector3(
 		clampf(pushed.x, BossPinballBeetle.ARENA_MIN_X, BossPinballBeetle.ARENA_MAX_X),
 		clampf(pushed.y - BossPinballBeetle.HIT_CENTER_OFFSET_Y, BossPinballBeetle.ARENA_MIN_Y, BossPinballBeetle.ARENA_MAX_Y),
 		0.0
 	)
-	boss.apply_damage_with_phase_lock(1, &"slingshot")
+	var dealt: int = boss.apply_damage_with_phase_lock(1, &"slingshot")
+	if dealt > 0:
+		boss.spawn_wave_popup("-%d 重弹连击!" % dealt, Color(1.0, 0.72, 0.24))
 	player._refill_normal_energy(SLINGSHOT_ENERGY_GAIN)
 	_flash_slingshot(idx)
 	if audio_chime != null:
@@ -744,7 +777,8 @@ func _build_player_spring_walls() -> void:
 
 
 func _check_player_spring_walls() -> void:
-	if player.current_state == EevoPlayer.MoveState.RESPAWN:
+	# 玩家未按 B 时直接穿过/正常靠墙，不被青瓷弹簧板弹飞
+	if not is_player_bounceable():
 		return
 	var p := player.global_position
 	for i in range(PLAYER_SPRING_POSITIONS.size()):
@@ -756,7 +790,7 @@ func _check_player_spring_walls() -> void:
 
 
 func apply_player_spring_wall_hit(idx: int) -> bool:
-	if idx < 0 or idx >= PLAYER_SPRING_POSITIONS.size() or _player_spring_cd[idx] > 0.0:
+	if idx < 0 or idx >= PLAYER_SPRING_POSITIONS.size() or _player_spring_cd[idx] > 0.0 or not is_player_bounceable():
 		return false
 	_player_spring_cd[idx] = PLAYER_SPRING_COOLDOWN
 	player_spring_hit_count += 1
@@ -866,7 +900,8 @@ func _build_boss_targets() -> void:
 
 
 func _check_boss_targets() -> void:
-	if boss == null or boss.is_defeated or not boss.is_in_high_speed_attack():
+	# 只有玩家亲手打飞 Boss 时才会亮灯靶、扣血并升倍金钟
+	if boss == null or not boss.is_player_launched():
 		return
 	var b_pos: Vector3 = boss.get_hit_center()
 	for i in range(BOSS_TARGET_POSITIONS.size()):
@@ -877,22 +912,21 @@ func _check_boss_targets() -> void:
 
 
 func apply_boss_target_hit(idx: int) -> bool:
-	if idx < 0 or idx >= BOSS_TARGET_POSITIONS.size() or boss == null or boss.is_defeated:
+	if idx < 0 or idx >= BOSS_TARGET_POSITIONS.size() or boss == null or not boss.is_player_launched():
 		return false
 	if _target_boss_cd[idx] > 0.0:
 		return false
 	_target_boss_cd[idx] = BOSS_TARGET_COOLDOWN
 	target_lit[idx] = true
 
-	var dmg: int = BOSS_TARGET_FEVER_DAMAGE if fever_timer > 0.0 else BOSS_TARGET_DAMAGE
-	boss.apply_damage_with_phase_lock(dmg, &"boss_target")
-
-	# 弹回厅心
+	# 先弹回厅心，再结算伤害（避免命中 16 HP 封顶收势后速度被覆盖）
 	var to_center: Vector3 = (HALL_CENTER - BOSS_TARGET_POSITIONS[idx]).normalized()
-	if boss.state == BossPinballBeetle.BossState.PINBALL_FLIGHT:
-		boss.set_pinball_velocity(to_center * 24.0)
-	else:
-		boss.velocity = to_center * 24.0
+	boss.set_pinball_velocity(to_center * 24.0)
+
+	var dmg: int = BOSS_TARGET_FEVER_DAMAGE if fever_timer > 0.0 else BOSS_TARGET_DAMAGE
+	var dealt: int = boss.apply_damage_with_phase_lock(dmg, &"boss_target")
+	if dealt > 0:
+		boss.spawn_wave_popup("-%d 重弹连击!" % dealt, Color(1.0, 0.78, 0.24))
 
 	if audio_chime != null:
 		audio_chime.play_iron_clang()
@@ -917,7 +951,7 @@ func apply_boss_target_hit(idx: int) -> bool:
 			audio_chime.play_star_pickup()
 		_show_toast("双破甲灯靶全亮！！JACKPOT 金钟升倍（14 伤 / 8.0s 狂热）！", Color(1.0, 0.92, 0.28))
 	else:
-		_show_toast("破甲灯靶命中！-%d HP（再亮 1 盏升倍金钟！）" % dmg, Color(1.0, 0.72, 0.26))
+		_show_toast("重弹连击！破甲灯靶 -%d HP（再亮 1 盏升倍金钟！）" % dealt, Color(1.0, 0.72, 0.26))
 	_refresh_meta_hud()
 	return true
 
@@ -1083,88 +1117,9 @@ func _create_bronze_gear(radius: float, teeth: int, mat: Material) -> Node3D:
 	return g
 
 
-## ── 6. 底槽双黄铜拨板 ──
-func trigger_flippers() -> void:
-	flipper_active_timer = FLIPPER_ACTIVE_WINDOW
-	_try_slap_balls_on_flippers()
-
-
-func _check_flippers(delta: float) -> void:
-	var p_in: bool = _is_point_in_flipper(player.global_position)
-	var b_in: bool = boss != null and not boss.is_defeated and boss.state == BossPinballBeetle.BossState.PINBALL_FLIGHT and _is_point_in_flipper(boss.get_hit_center())
-
-	if flipper_active_timer > 0.0:
-		_try_slap_balls_on_flippers()
-
-	if p_in and flipper_active_timer <= 0.0 and player.velocity.length() < 6.0:
-		_flipper_rest_player += delta
-		if _flipper_rest_player >= FLIPPER_AUTO_RESCUE_TIME:
-			_flipper_rest_player = 0.0
-			_launch_player_from_flipper(FLIPPER_AUTO_SPEED, 0.0)
-	else:
-		_flipper_rest_player = 0.0
-
-	if b_in and flipper_active_timer <= 0.0:
-		_flipper_rest_boss += delta
-		if _flipper_rest_boss >= FLIPPER_AUTO_RESCUE_TIME:
-			_flipper_rest_boss = 0.0
-			_launch_boss_from_flipper(FLIPPER_AUTO_SPEED, 0.0)
-	else:
-		_flipper_rest_boss = 0.0
-
-
-func _try_slap_balls_on_flippers() -> void:
-	if _flipper_cd_player <= 0.0 and _is_point_in_flipper(player.global_position):
-		_flipper_cd_player = 0.28
-		_flipper_rest_player = 0.0
-		flipper_slap_count += 1
-		_launch_player_from_flipper(FLIPPER_SHOT_SPEED, 1.0)
-		_show_toast("拨板暴拍！28 m/s 瞄准大奖钟（+1.0s）", Color(1.0, 0.88, 0.34))
-
-	if _flipper_cd_boss <= 0.0 and boss != null and not boss.is_defeated:
-		var allowed_state: bool = (
-			boss.state == BossPinballBeetle.BossState.PINBALL_FLIGHT
-			or boss.state == BossPinballBeetle.BossState.STUN_FLIPPED
-			or boss.state == BossPinballBeetle.BossState.PATROL
-		)
-		if allowed_state and _is_point_in_flipper(boss.get_hit_center()):
-			_flipper_cd_boss = 0.28
-			_flipper_rest_boss = 0.0
-			flipper_slap_count += 1
-			_launch_boss_from_flipper(FLIPPER_SHOT_SPEED, 1.0)
-			_show_toast("全垒打！Boss 28 m/s 直奔顶棚金钟！（+1.0s）", Color(1.0, 0.86, 0.28))
-
-
-func _is_point_in_flipper(pos: Vector3) -> bool:
-	for fp in [FLIPPER_L_POS, FLIPPER_R_POS]:
-		if absf(pos.x - fp.x) <= FLIPPER_HALF_SPAN.x and absf(pos.y - fp.y) <= FLIPPER_HALF_SPAN.y:
-			return true
-	return false
-
-
-func _launch_player_from_flipper(speed: float, extend_sec: float) -> void:
-	var dir := Vector3(JACKPOT_POS.x - player.global_position.x, JACKPOT_POS.y - player.global_position.y, 0.0)
-	if dir.length_squared() < 0.04:
-		dir = Vector3.UP
-	var launch_vel: Vector3 = dir.normalized() * speed
-	if player.is_pinball_rally_active():
-		player.velocity = launch_vel
-		if extend_sec > 0.0:
-			player.extend_pinball_rally(extend_sec)
-	else:
-		player.velocity = launch_vel
-
-
-func _launch_boss_from_flipper(speed: float, extend_sec: float) -> void:
-	var dir := Vector3(JACKPOT_POS.x - boss.get_hit_center().x, JACKPOT_POS.y - boss.get_hit_center().y, 0.0)
-	if dir.length_squared() < 0.04:
-		dir = Vector3.UP
-	boss.set_pinball_velocity(dir.normalized() * speed, extend_sec)
-
-
-## ── 7. 底中软弹簧垫 ──
+## ── 6. 底中青蓝软弹簧垫（玩家按住 B / Boss 可被弹射态 才弹起）──
 func _check_spring_pad() -> void:
-	if _spring_cd_player <= 0.0 and absf(player.global_position.x - SPRING_PAD_POS.x) <= SPRING_PAD_HALF_W and player.global_position.y <= 1.05 and player.velocity.y <= 1.5:
+	if is_player_bounceable() and _spring_cd_player <= 0.0 and absf(player.global_position.x - SPRING_PAD_POS.x) <= SPRING_PAD_HALF_W and player.global_position.y <= 1.05 and player.velocity.y <= 1.5:
 		_spring_cd_player = 0.25
 		player.velocity.y = 14.0
 		player._refill_normal_energy(15.0)
@@ -1172,7 +1127,7 @@ func _check_spring_pad() -> void:
 			audio_chime.play_bounce_boing()
 		_pulse_spring_pad()
 
-	if _spring_cd_boss <= 0.0 and boss != null and not boss.is_defeated and boss.state == BossPinballBeetle.BossState.PINBALL_FLIGHT:
+	if _spring_cd_boss <= 0.0 and boss != null and boss.is_pinball_vulnerable():
 		if absf(boss.global_position.x - SPRING_PAD_POS.x) <= SPRING_PAD_HALF_W and boss.global_position.y <= 0.85 and boss.velocity.y < 2.0:
 			_spring_cd_boss = 0.25
 			var bx: float = boss.velocity.x
@@ -1192,42 +1147,44 @@ func _pulse_spring_pad() -> void:
 	tw.tween_property(spring_pad_mesh, "scale", Vector3.ONE, 0.22).set_trans(Tween.TRANS_ELASTIC).set_ease(Tween.EASE_OUT)
 
 
-## ── 8. 顶棚 JACKPOT 金钟（基础 10 HP / 6s；双红靶全亮升倍 14 HP / 8s！）──
+## ── 7. 顶棚 JACKPOT 金钟（仅 player_launched 触发；受单波 16 HP 封顶保护！）──
 func _check_jackpot_bell() -> void:
-	if boss != null and not boss.is_defeated and boss.state == BossPinballBeetle.BossState.PINBALL_FLIGHT and jackpot_cooldown_timer <= 0.0:
+	if boss != null and boss.is_player_launched() and jackpot_cooldown_timer <= 0.0:
 		var dist: float = (boss.get_hit_center() - JACKPOT_POS).length()
 		if dist <= JACKPOT_RADIUS + BossPinballBeetle.PINBALL_RADIUS:
 			trigger_boss_jackpot()
 
 
 func trigger_boss_jackpot() -> bool:
-	if jackpot_cooldown_timer > 0.0 or boss == null or boss.is_defeated:
+	if jackpot_cooldown_timer > 0.0 or boss == null or not boss.is_player_launched():
 		return false
 	jackpot_cooldown_timer = JACKPOT_COOLDOWN
 	jackpot_hit_count += 1
-	var dmg: int = JACKPOT_DAMAGE_BOOSTED if jackpot_boosted else JACKPOT_DAMAGE_BASE
+	var raw_dmg: int = JACKPOT_DAMAGE_BOOSTED if jackpot_boosted else JACKPOT_DAMAGE_BASE
 	var fever_dur: float = FEVER_DURATION_BOOSTED if jackpot_boosted else FEVER_DURATION_BASE
 	var was_boosted: bool = jackpot_boosted
 	jackpot_boosted = false
-	last_jackpot_damage = dmg
 	last_jackpot_fever_dur = fever_dur
 	fever_timer = fever_dur
 
-	boss.apply_damage_with_phase_lock(dmg, &"jackpot")
+	# 先设置向下反弹速度，再结算伤害（避免命中 16 HP 封顶收势后覆盖落地速度）
+	boss.set_pinball_velocity(Vector3(randf_range(-10.0, 10.0), -18.0, 0.0))
+	var dealt: int = boss.apply_damage_with_phase_lock(raw_dmg, &"jackpot")
+	last_jackpot_damage = dealt
+	if dealt > 0:
+		boss.spawn_wave_popup("JACKPOT -%d!" % dealt, Color(1.0, 0.94, 0.34))
 	player.normal_energy = player.max_normal_energy
 	player.energy_exhausted = false
 	player.gain_overcharge(1)
-	if not boss.is_defeated and boss.state == BossPinballBeetle.BossState.PINBALL_FLIGHT:
-		boss.set_pinball_velocity(Vector3(randf_range(-10.0, 10.0), -18.0, 0.0))
 	if audio_chime != null:
 		audio_chime.play_jackpot_chime()
 	_on_hitstop(JACKPOT_HITSTOP)
 	_on_camera_shake(0.45, 0.28)
 	last_jackpot_particle_count = _spawn_jackpot_gold_flakes(JACKPOT_POS)
 	if was_boosted:
-		_show_toast("SUPER JACKPOT！！14 HP 巨伤 · 满蓝+1爆槽 · 8.0s 双倍狂热！", Color(1.0, 0.94, 0.34))
+		_show_toast("SUPER JACKPOT！！重弹 -%d HP · 满蓝+1爆槽 · 8.0s 双倍狂热！" % dealt, Color(1.0, 0.94, 0.34))
 	else:
-		_show_toast("JACKPOT！！10 HP 巨伤 · 满蓝+1爆槽 · 6.0s 撞柱双倍狂热！", Color(1.0, 0.90, 0.26))
+		_show_toast("JACKPOT！！重弹 -%d HP · 满蓝+1爆槽 · 6.0s 撞柱双倍狂热！" % dealt, Color(1.0, 0.90, 0.26))
 	_refresh_meta_hud()
 	return true
 
@@ -1317,22 +1274,18 @@ func full_retry_reset() -> void:
 	last_jackpot_damage = 0
 	last_jackpot_fever_dur = 0.0
 	fever_timer = 0.0
-	flipper_active_timer = 0.0
-	flipper_slap_count = 0
 	jackpot_hit_count = 0
 	slingshot_hit_count = 0
 	player_spring_hit_count = 0
 	target_boost_triggers = 0
 	target_lit[0] = false
 	target_lit[1] = false
-	_flipper_rest_player = 0.0
-	_flipper_rest_boss = 0.0
 	player.reset_for_playground(Vector3(-7.6, 0.85, 0.0))
-	player.flipper_override_active = true
+	player.flipper_override_active = false
 	boss.force_retry_reset()
 	_refresh_player_hud()
 	_refresh_boss_hud()
-	_show_toast("已重打！60/60 HP 秒开（F5/F6 可随时对比手感）", Color(0.35, 0.96, 1.0))
+	_show_toast("已重打！60/60 HP · 按住 B 才吃弹射，B+LB 击飞 Boss 借机关输出！", Color(0.35, 0.96, 1.0))
 
 
 func _clear_projectiles() -> void:
@@ -1348,12 +1301,14 @@ func _setup_bumper_refs() -> void:
 	_bumper_mats.clear()
 	_bumper_player_cd.clear()
 	_bumper_boss_cd.clear()
+	_bumper_pass_cd.clear()
 	for child in bumper_root.get_children():
 		if child is Node3D:
 			var n := child as Node3D
 			_bumper_nodes.append(n)
 			_bumper_player_cd.append(0.0)
 			_bumper_boss_cd.append(0.0)
+			_bumper_pass_cd.append(0.0)
 			var cap := n.get_node_or_null("Cap") as MeshInstance3D
 			if cap != null:
 				var m := cap.get_surface_override_material(0) as StandardMaterial3D
@@ -1392,24 +1347,22 @@ func _update_visuals(delta: float) -> void:
 	for i in range(_gear_nodes.size()):
 		_gear_nodes[i].rotation.z += _gear_speeds[i] * delta
 
-	# 拨板挥拍旋转反馈
-	var active_lift: float = 1.0 if flipper_active_timer > 0.0 else 0.0
-	if flipper_l != null:
-		flipper_l.rotation.z = lerp_angle(flipper_l.rotation.z, deg_to_rad(32.0 if active_lift > 0.5 else -18.0), minf(1.0, delta * 26.0))
-	if flipper_r != null:
-		flipper_r.rotation.z = lerp_angle(flipper_r.rotation.z, deg_to_rad(-32.0 if active_lift > 0.5 else 18.0), minf(1.0, delta * 26.0))
-
-	# 狂热氛围与撞柱金光
+	# 狂热氛围与撞柱归属高光（仅玩家击飞 Boss 后全厅机关亮起高能金光！）
 	var in_fever: bool = fever_timer > 0.0
+	var boss_launched: bool = boss != null and boss.is_player_launched()
 	for m in _bumper_mats:
 		if in_fever:
 			m.albedo_color = Color(1.0, 0.88, 0.24)
 			m.emission = Color(1.0, 0.78, 0.16)
 			m.emission_energy_multiplier = 2.6
+		elif boss_launched:
+			m.albedo_color = Color(1.0, 0.56, 0.18)
+			m.emission = Color(1.0, 0.60, 0.18)
+			m.emission_energy_multiplier = 1.65
 		else:
-			m.albedo_color = Color(0.86, 0.36, 0.18)
-			m.emission = Color(0.95, 0.42, 0.16)
-			m.emission_energy_multiplier = 0.72
+			m.albedo_color = Color(0.72, 0.34, 0.20)
+			m.emission = Color(0.85, 0.38, 0.16)
+			m.emission_energy_multiplier = 0.36
 
 	# 流动导向虚线灯带
 	_guide_phase += delta * (7.5 if in_fever else 3.2)
@@ -1511,9 +1464,11 @@ func _refresh_player_hud() -> void:
 	var oc_float: float = player.overcharge_energy / 100.0
 	overcharge_text.text = "爆槽 %.1f / %d" % [oc_float, player.overcharge_max]
 	if player.is_pinball_rally_active():
-		state_label.text = "状态：双向弹球狂欢！（摇杆香蕉弧 · Y 拍板）"
+		state_label.text = "状态：双向弹球狂欢！（按住 B 吃机关弹射）"
+	elif is_player_bounceable():
+		state_label.text = "状态：" + player.get_state_label_text() + "（可被弹射）"
 	else:
-		state_label.text = "状态：" + player.get_state_label_text()
+		state_label.text = "状态：" + player.get_state_label_text() + "（按住 B 吃弹射）"
 
 
 func _refresh_boss_hud() -> void:
@@ -1536,7 +1491,8 @@ func _refresh_boss_hud() -> void:
 
 func _refresh_meta_hud() -> void:
 	if combo_label != null:
-		combo_label.text = "连撞 %d / %d" % [bumper_hits_this_wave, BUMPER_WAVE_HIT_CAP]
+		var wd: int = boss.wave_damage_dealt if boss != null else 0
+		combo_label.text = "本波 %d/%d · 连撞 %d/%d" % [wd, BossPinballBeetle.WAVE_DAMAGE_CAP, bumper_hits_this_wave, BUMPER_WAVE_HIT_CAP]
 	if target_label != null:
 		var lit_count: int = (1 if target_lit[0] else 0) + (1 if target_lit[1] else 0)
 		if jackpot_boosted:
