@@ -59,6 +59,7 @@ class UnparryableDeckHazard extends Area3D:
 	var dir_x: float = 0.0
 	var move_speed: float = 0.0
 	var telegraph_left: float = 0.0
+	var telegraph_initial: float = 0.55
 	var active_left: float = 0.45
 	var arena_min_x: float = -15.2
 	var arena_max_x: float = 15.2
@@ -71,8 +72,10 @@ class UnparryableDeckHazard extends Area3D:
 	var _mat: StandardMaterial3D = null
 	var _core_mesh: MeshInstance3D = null
 	var _telegraph_ring: MeshInstance3D = null
+	var _countdown_ring: MeshInstance3D = null
 	var _col: CollisionShape3D = null
 	var _arena_ctrl: Node = null
+	var _label_font: Font = null
 
 	func _init() -> void:
 		can_parry = false
@@ -98,7 +101,9 @@ class UnparryableDeckHazard extends Area3D:
 		hazard_kind = &"steam_geyser"
 		owner_enemy = owner_node
 		_arena_ctrl = ctrl
+		_label_font = label_font
 		telegraph_left = delay_sec
+		telegraph_initial = maxf(0.1, delay_sec)
 		active_left = 0.56
 		pillar_height = 6.2
 		hit_half_width = 1.35
@@ -163,9 +168,25 @@ class UnparryableDeckHazard extends Area3D:
 		var rmat := StandardMaterial3D.new()
 		rmat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 		rmat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-		rmat.albedo_color = Color(1.0, 0.56, 0.16, 0.85)
+		rmat.albedo_color = Color(1.0, 0.56, 0.16, 0.88)
 		_telegraph_ring.set_surface_override_material(0, rmat)
 		_visual_root.add_child(_telegraph_ring)
+
+		# 收缩倒计时外环（一眼看准即将喷发的瞬间！）
+		_countdown_ring = MeshInstance3D.new()
+		var cd_tm := TorusMesh.new()
+		cd_tm.inner_radius = 0.94
+		cd_tm.outer_radius = 1.06
+		_countdown_ring.mesh = cd_tm
+		_countdown_ring.rotation.x = deg_to_rad(90.0)
+		_countdown_ring.position = Vector3(0.0, 0.20, 0.26)
+		var cd_mat := StandardMaterial3D.new()
+		cd_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		cd_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		cd_mat.albedo_color = Color(1.0, 0.92, 0.42, 0.90)
+		_countdown_ring.set_surface_override_material(0, cd_mat)
+		_countdown_ring.scale = Vector3(2.2, 2.2, 1.0)
+		_visual_root.add_child(_countdown_ring)
 
 		# 预告竖向细光柱（一眼看清喷泉将竖直冲到 6.2m！）
 		var preview_col := MeshInstance3D.new()
@@ -196,18 +217,18 @@ class UnparryableDeckHazard extends Area3D:
 			lbl.font = label_font
 		_visual_root.add_child(lbl)
 
-		# 真正爆发时亮起的白金高柱
+		# 真正爆发时亮起的白金高柱内芯（搭配管槽外焰柱，层次清晰不过曝）
 		_core_mesh = MeshInstance3D.new()
 		var ccyl := CylinderMesh.new()
-		ccyl.top_radius = 1.25
-		ccyl.bottom_radius = 0.72
+		ccyl.top_radius = 0.84
+		ccyl.bottom_radius = 0.52
 		ccyl.height = pillar_height
 		_core_mesh.mesh = ccyl
-		_core_mesh.position = Vector3(0.0, pillar_height * 0.5, 0.25)
+		_core_mesh.position = Vector3(0.0, pillar_height * 0.5, 0.30)
 		var cmat := StandardMaterial3D.new()
 		cmat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 		cmat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-		cmat.albedo_color = Color(1.0, 0.95, 0.72, 0.92)
+		cmat.albedo_color = Color(1.0, 0.96, 0.78, 0.82)
 		_core_mesh.set_surface_override_material(0, cmat)
 		_core_mesh.visible = false
 		_visual_root.add_child(_core_mesh)
@@ -225,11 +246,15 @@ class UnparryableDeckHazard extends Area3D:
 		# steam_geyser
 		if telegraph_left > 0.0:
 			telegraph_left -= delta
+			var ratio: float = clampf(telegraph_left / maxf(0.1, telegraph_initial), 0.0, 1.0)
 			if _telegraph_ring != null:
-				var s: float = 0.85 + 0.35 * sin(telegraph_left * 22.0)
+				var s: float = 0.88 + 0.26 * sin(telegraph_left * 22.0)
 				_telegraph_ring.scale = Vector3(s, s, 1.0)
+			if _countdown_ring != null:
+				var cs: float = lerpf(0.95, 2.25, ratio)
+				_countdown_ring.scale = Vector3(cs, cs, 1.0)
 			if _mat != null:
-				_mat.albedo_color.a = clampf(0.18 + (1.0 - maxf(0.0, telegraph_left)) * 0.34, 0.18, 0.52)
+				_mat.albedo_color.a = clampf(0.16 + (1.0 - ratio) * 0.36, 0.16, 0.52)
 			if telegraph_left <= 0.0:
 				_erupt()
 			return
@@ -247,8 +272,10 @@ class UnparryableDeckHazard extends Area3D:
 			_col.disabled = false
 		if _core_mesh != null:
 			_core_mesh.visible = true
+		if _countdown_ring != null:
+			_countdown_ring.visible = false
 		if _mat != null:
-			_mat.albedo_color = Color(1.0, 0.64, 0.18, 0.72)
+			_mat.albedo_color = Color(1.0, 0.64, 0.18, 0.22)
 		if _arena_ctrl != null and _arena_ctrl.has_method("on_geyser_column_erupted"):
 			_arena_ctrl.call("on_geyser_column_erupted", global_position.x)
 		# 同时检查若玩家就在喷口上立刻轻惩，否则可走位躲避
@@ -274,8 +301,32 @@ class UnparryableDeckHazard extends Area3D:
 			_dealt_player = true
 			var push_x: float = dir_x if absf(dir_x) > 0.1 else (1.0 if body.global_position.x >= global_position.x else -1.0)
 			body.call("take_damage", damage_player, Vector3(push_x, 0.7, 0.0), hazard_kind)
+			_spawn_unparryable_hint(body.global_position + Vector3(0.0, 1.25, 0.6))
 			if hazard_kind == &"ground_ripple":
 				queue_free()
+
+	func _spawn_unparryable_hint(pos: Vector3) -> void:
+		var host: Node = get_parent()
+		if host == null:
+			return
+		var lbl := Label3D.new()
+		lbl.text = "不可弹反! 跳躲" if hazard_kind == &"ground_ripple" else "不可弹反! 穿缝躲"
+		lbl.font_size = 38
+		lbl.pixel_size = 0.011
+		lbl.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+		lbl.no_depth_test = true
+		lbl.outline_size = 7
+		lbl.outline_modulate = Color(0.05, 0.07, 0.10, 0.95)
+		lbl.modulate = Color(1.0, 0.56, 0.24)
+		if _label_font != null:
+			lbl.font = _label_font
+		host.add_child(lbl)
+		lbl.global_position = pos
+		var tw := create_tween()
+		tw.set_parallel(true)
+		tw.tween_property(lbl, "global_position:y", pos.y + 0.85, 0.72)
+		tw.tween_property(lbl, "modulate:a", 0.0, 0.72).set_delay(0.20)
+		tw.chain().tween_callback(lbl.queue_free)
 
 
 ## 高台狙击抛射的可吞蒸汽罐（继承 EnemyProjectile，can_swallow=true → 仅 LB 轻弹反触发 D-60！）
@@ -307,6 +358,7 @@ const HIT_CENTER_OFFSET_Y: float = 1.65
 
 const MOVE_CYCLE_P1: Array[StringName] = [
 	&"STETHOSCOPE_SCAN_SWEEP",
+	&"CALIPER_JAB",
 	&"TRIPLE_LEG_DRUMMING",
 	&"STEAM_GEYSER_RING",
 	&"PISTON_DASH",
@@ -317,6 +369,7 @@ const MOVE_CYCLE_P1: Array[StringName] = [
 
 const MOVE_CYCLE_P2: Array[StringName] = [
 	&"CATWALK_STALK_SNIPE",
+	&"CALIPER_JAB",
 	&"STEAM_GEYSER_RING",
 	&"STETHOSCOPE_SCAN_SWEEP",
 	&"PISTON_DASH",
@@ -356,12 +409,15 @@ var player_launched: bool = false
 
 var state: BossState = BossState.PATROL
 var audio_chime: AudioChime = null
+var gravity_scale: float = 1.0
 
 # 新 4 招内部子状态 / 观测计数器（供冒烟测试与表现联动）
 var last_sweep_ignited_lumps: int = 0
 var last_geyser_wave_count: int = 0
 var last_snipe_shots_fired: int = 0
+var last_snipe_did_aim: bool = false
 var last_drum_beats_done: int = 0
+var soot_face_timer: float = 0.0
 var completed_moves: Array[StringName] = []
 
 var _player_ref: Node3D = null
@@ -425,6 +481,10 @@ var _skid_aura: MeshInstance3D = null
 var _listen_beam: MeshInstance3D = null
 var _scan_cone: MeshInstance3D = null
 var _scan_cone_mat: StandardMaterial3D = null
+var _scan_deck_disc: MeshInstance3D = null
+var _prev_pos_y: float = 0.0
+var _catwalk_hatch_fired: bool = false
+var _soot_puff_cd: float = 0.0
 
 var _base_brass_color := Color(0.84, 0.65, 0.28)
 var _base_dish_color := Color(0.93, 0.95, 0.94)
@@ -448,6 +508,18 @@ func set_player_ref(p: Node3D) -> void:
 
 func set_arena_controller(ctrl: Node) -> void:
 	_arena_ctrl = ctrl
+
+
+## D-85 / D-92：按舱室重力倍率缩放铁鹭滞空物理（默认 1.0g 不变）
+func set_chamber_gravity(gravity_g: float) -> void:
+	gravity_scale = clampf(gravity_g, 0.0, 2.0)
+
+
+## 铁鹭被自己引爆的蒸汽管炸花瓷盘脸（滑稽记忆点！）
+func trigger_soot_face(duration: float = 2.2) -> void:
+	soot_face_timer = maxf(soot_face_timer, duration)
+	_soot_puff_cd = 0.0
+	_spawn_boss_popup("咳咳! 炸花脸!", Color(0.84, 0.88, 0.90))
 
 
 func get_attack_weight() -> StringName:
@@ -806,13 +878,13 @@ func _build_collision_and_model() -> void:
 	_listen_beam.visible = false
 	_model_root.add_child(_listen_beam)
 
-	# 5. 听诊声波扇扫光锥（top_level 世界坐标连接瓷盘头与甲板扫描点！）
+	# 5. 听诊声波扇扫光锥（top_level 世界坐标连接瓷盘头与甲板扫描点！半径贴合实际判定 ±0.92m）
 	_scan_cone = MeshInstance3D.new()
 	_scan_cone.name = "StethoscopeScanCone"
 	_scan_cone.top_level = true
 	var sc_mesh := CylinderMesh.new()
 	sc_mesh.top_radius = 0.22
-	sc_mesh.bottom_radius = 1.65
+	sc_mesh.bottom_radius = 1.12
 	sc_mesh.height = 1.0
 	_scan_cone.mesh = sc_mesh
 	_scan_cone_mat = StandardMaterial3D.new()
@@ -822,6 +894,23 @@ func _build_collision_and_model() -> void:
 	_scan_cone.set_surface_override_material(0, _scan_cone_mat)
 	_scan_cone.visible = false
 	add_child(_scan_cone)
+
+	# 地面精确扫击接触圈（与玩家受击半径 ±0.92m 严丝合缝！）
+	_scan_deck_disc = MeshInstance3D.new()
+	_scan_deck_disc.name = "ScanDeckDisc"
+	_scan_deck_disc.top_level = true
+	var sd_mesh := TorusMesh.new()
+	sd_mesh.inner_radius = 0.68
+	sd_mesh.outer_radius = 0.96
+	_scan_deck_disc.mesh = sd_mesh
+	_scan_deck_disc.rotation.x = deg_to_rad(90.0)
+	var sd_mat := StandardMaterial3D.new()
+	sd_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	sd_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	sd_mat.albedo_color = Color(0.42, 0.98, 1.0, 0.92)
+	_scan_deck_disc.set_surface_override_material(0, sd_mat)
+	_scan_deck_disc.visible = false
+	add_child(_scan_deck_disc)
 
 	# 6. D-83 红色激光锁定线
 	_red_laser = MeshInstance3D.new()
@@ -890,6 +979,12 @@ func _physics_process(delta: float) -> void:
 	_hurt_flash_timer = maxf(0.0, _hurt_flash_timer - delta)
 	_skid_wall_bounce_cd = maxf(0.0, _skid_wall_bounce_cd - delta)
 	stun_timer = maxf(0.0, stun_timer - delta)
+	if soot_face_timer > 0.0:
+		soot_face_timer = maxf(0.0, soot_face_timer - delta)
+		_soot_puff_cd -= delta
+		if _soot_puff_cd <= 0.0 and _arena_ctrl != null and _arena_ctrl.has_method("_spawn_soot_cloud_vfx"):
+			_soot_puff_cd = 0.48
+			_arena_ctrl.call("_spawn_soot_cloud_vfx", get_hit_center() + Vector3(_facing * 0.65, 1.35, 0.2))
 
 	if state == BossState.DEFEATED:
 		velocity = velocity.move_toward(Vector3.ZERO, 16.0 * delta)
@@ -976,6 +1071,12 @@ func _tick_patrol(delta: float) -> void:
 
 
 func _choose_next_move() -> void:
+	# 场上真漏口几乎耗尽时，主动补埋防止空场拖节奏
+	if _arena_ctrl != null and _arena_ctrl.has_method("get_active_real_lump_count"):
+		if int(_arena_ctrl.call("get_active_real_lump_count")) <= 1:
+			_enter_state(BossState.SEED_SEAM_PRESSURE, 0.72)
+			return
+
 	var cycle: Array[StringName] = MOVE_CYCLE_P2 if phase == 2 else MOVE_CYCLE_P1
 	var move_name: StringName = cycle[_move_idx % cycle.size()]
 	_move_idx += 1
@@ -1052,8 +1153,8 @@ func start_stethoscope_scan_sweep() -> void:
 		_sweep_start_x = clampf(global_position.x + _facing * 2.0, -13.0, 13.0)
 		_sweep_end_x = clampf(global_position.x + _facing * 14.0, -13.5, 13.5)
 	_sweep_current_x = _sweep_start_x
-	_enter_state(BossState.STETHOSCOPE_SCAN_SWEEP, 0.50)
-	boss_feedback.emit("铁鹭倾斜听诊盘扫声波！预热过的鼓包会被扫爆！", Color(0.38, 0.96, 1.0))
+	_enter_state(BossState.STETHOSCOPE_SCAN_SWEEP, 0.60)
+	boss_feedback.emit("铁鹭倾斜听诊盘扫声波！跳躲青圈 · 预热漏口会被扫爆！", Color(0.38, 0.96, 1.0))
 	if audio_chime != null:
 		audio_chime.play_beetle_bell_ring()
 
@@ -1075,6 +1176,8 @@ func start_catwalk_stalk_snipe() -> void:
 	_snipe_shots_left = 3 if phase == 2 else 2
 	_snipe_shot_cd = 0.35
 	last_snipe_shots_fired = 0
+	last_snipe_did_aim = false
+	_catwalk_hatch_fired = false
 	_overhead_target_x = clampf(global_position.x * 0.4, -5.5, 5.5)
 	_snipe_stalk_dir = 1.0 if _overhead_target_x < 0.0 else -1.0
 	velocity = Vector3(0.0, 19.5, 0.0)
@@ -1106,8 +1209,8 @@ func _begin_listen_nearest_lump() -> bool:
 	_target_lump_id = int(info.get("id", -1))
 	_target_lump_x = float(info.get("x", 0.0))
 	_facing = 1.0 if _target_lump_x >= global_position.x else -1.0
-	_enter_state(BossState.LISTEN_LUMP, 0.90)
-	boss_feedback.emit("铁鹭伏头测听鼓包！趁机按 Y 预热实包骗它自爆！", Color(1.0, 0.86, 0.34))
+	_enter_state(BossState.LISTEN_LUMP, 1.15)
+	boss_feedback.emit("铁鹭伏头测听漏口！快按 Y 预热金圈骗它自爆！", Color(1.0, 0.86, 0.34))
 	return true
 
 
@@ -1210,20 +1313,33 @@ func _tick_catwalk_stalk_snipe(delta: float) -> void:
 
 		_state_timer -= delta
 		if _state_timer <= 0.0:
-			_snipe_subphase = &"dive"
+			_snipe_subphase = &"dive_aim"
+			last_snipe_did_aim = true
 			_snipe_dive_x = global_position.x
 			if _arena_ctrl != null and _arena_ctrl.has_method("pick_lump_for_heron_listen"):
 				var linfo: Dictionary = _arena_ctrl.call("pick_lump_for_heron_listen", global_position.x) as Dictionary
 				if not linfo.is_empty():
-					_snipe_dive_x = clampf(float(linfo["x"]), -12.5, 12.5)
+					_snipe_dive_x = clampf(float(linfo["x"]), -9.2, 9.2)
 			elif _player_ref != null and is_instance_valid(_player_ref):
-				_snipe_dive_x = clampf(_player_ref.global_position.x, -12.5, 12.5)
-			velocity = Vector3(clampf((_snipe_dive_x - global_position.x) * 3.0, -9.0, 9.0), -22.0, 0.0)
+				_snipe_dive_x = clampf(_player_ref.global_position.x, -9.2, 9.2)
+			_catwalk_hatch_fired = false
+			_state_timer = 0.38
+			if audio_chime != null:
+				audio_chime.play_beetle_bell_ring()
+		return
+
+	if _snipe_subphase == &"dive_aim":
+		global_position.y = CATWALK_Y
+		global_position.x = move_toward(global_position.x, _snipe_dive_x, 8.5 * delta)
+		velocity = Vector3.ZERO
+		_state_timer -= delta
+		if _state_timer <= 0.0:
+			_snipe_subphase = &"dive"
+			velocity = Vector3(clampf((_snipe_dive_x - global_position.x) * 3.0, -9.0, 9.0), -18.5, 0.0)
 			_state_timer = 0.90
 		return
 
-	# dive
-	velocity.y -= 24.0 * delta
+	# dive（重力由 _apply_arena_motion 统一结算，杜绝双倍加速度闪现！）
 	_state_timer -= delta
 	if global_position.y <= ARENA_MIN_Y + 0.05 or _state_timer <= 0.0:
 		global_position.y = ARENA_MIN_Y
@@ -1513,9 +1629,9 @@ func _tick_overhead_aim(delta: float) -> void:
 
 
 func _tick_overhead_drop(delta: float) -> void:
-	velocity.y -= 28.0 * delta
+	# 重力由 _apply_arena_motion 统一结算，杜绝双倍下坠加速度
 	_state_timer -= delta
-	if global_position.y <= ARENA_MIN_Y + 0.05:
+	if global_position.y <= ARENA_MIN_Y + 0.05 or _state_timer <= 0.0:
 		global_position.y = ARENA_MIN_Y
 		velocity = Vector3.ZERO
 		camera_shake_requested.emit(0.32, 0.22)
@@ -1558,15 +1674,28 @@ func _tick_vacuum_alarm(delta: float) -> void:
 
 
 func _apply_arena_motion(delta: float) -> void:
-	var on_catwalk_hold: bool = (state == BossState.OVERHEAD_AIM) or (state == BossState.CATWALK_STALK_SNIPE and _snipe_subphase == &"stalk")
+	_prev_pos_y = global_position.y
+	var on_catwalk_hold: bool = (state == BossState.OVERHEAD_AIM) or (state == BossState.CATWALK_STALK_SNIPE and (_snipe_subphase == &"stalk" or _snipe_subphase == &"dive_aim"))
 	if not on_catwalk_hold:
-		if global_position.y > ARENA_MIN_Y:
-			velocity.y -= NORMAL_GRAVITY * delta
-		elif velocity.y < 0.0:
-			velocity.y = 0.0
+		if gravity_scale > 0.05:
+			if global_position.y > ARENA_MIN_Y:
+				velocity.y -= NORMAL_GRAVITY * gravity_scale * delta
+			elif velocity.y < 0.0:
+				velocity.y = 0.0
+		elif state in [BossState.PATROL, BossState.STUNNED, BossState.LISTEN_LUMP, BossState.PECK_LUMP, BossState.STEAM_GEYSER_RING, BossState.TRIPLE_LEG_DRUMMING, BossState.VACUUM_ALARM]:
+			# 0.0g 舱室稳态阻尼：受击弹起后不至于永久死贴天花板
+			var return_vy: float = -3.2 if (state == BossState.PATROL and global_position.y > 1.2) else 0.0
+			velocity.y = move_toward(velocity.y, return_vy, 12.0 * delta)
 
 	global_position += velocity * delta
 	global_position.z = 0.0
+
+	# 从 y=5.0m 钢栅廊道穿落时触发钢格板活门开合闪光（避免穿模感）
+	if not _catwalk_hatch_fired and _prev_pos_y >= CATWALK_Y - 0.1 and global_position.y < CATWALK_Y - 0.15 and absf(global_position.x) <= 7.1:
+		if state == BossState.OVERHEAD_DROP or (state == BossState.CATWALK_STALK_SNIPE and _snipe_subphase == &"dive"):
+			_catwalk_hatch_fired = true
+			if _arena_ctrl != null and _arena_ctrl.has_method("on_heron_cross_catwalk"):
+				_arena_ctrl.call("on_heron_cross_catwalk", global_position.x)
 
 	if global_position.x <= ARENA_MIN_X:
 		global_position.x = ARENA_MIN_X
@@ -1625,6 +1754,17 @@ func _enter_state(next_state: BossState, duration: float) -> void:
 		_skid_wall_bounces = 0
 		_skid_pipe_damage_dealt = 0
 		_skid_wall_bounce_cd = 0.0
+	elif next_state == BossState.VACUUM_ALARM:
+		is_telegraphing = false
+		is_parryable = false
+		player_launched = false
+		is_flung = false
+		attack_weight = &"light"
+	elif next_state == BossState.OVERHEAD_DROP:
+		_catwalk_hatch_fired = false
+		is_telegraphing = false
+		is_parryable = false
+		attack_weight = &"light"
 	elif next_state not in [
 		BossState.CALIPER_JAB_TELEGRAPH,
 		BossState.CALIPER_JAB_ACTIVE,
@@ -1638,6 +1778,11 @@ func _enter_state(next_state: BossState, duration: float) -> void:
 
 func on_heavy_parried(player_pos: Vector3, aim_dir: Vector3 = Vector3.RIGHT) -> void:
 	if is_defeated or permanently_defeated:
+		return
+	# 轻啄锤喙只走普通弹反晕 1.1s，把重钟滑撞留给 D-83 红激光活塞重冲
+	if state == BossState.CALIPER_JAB_TELEGRAPH or state == BossState.CALIPER_JAB_ACTIVE:
+		on_parried(player_pos, &"light")
+		boss_feedback.emit("轻啄只需单按 [LB] 即可弹反（[B+LB] 重滑留给红激光重冲！）", Color(0.55, 0.96, 1.0))
 		return
 	var dir_x: float = signf(aim_dir.x)
 	if absf(dir_x) < 0.1:
@@ -1809,7 +1954,10 @@ func full_retry_reset() -> void:
 	last_sweep_ignited_lumps = 0
 	last_geyser_wave_count = 0
 	last_snipe_shots_fired = 0
+	last_snipe_did_aim = false
 	last_drum_beats_done = 0
+	soot_face_timer = 0.0
+	_catwalk_hatch_fired = false
 	completed_moves.clear()
 	_enter_state(BossState.PATROL, 1.25)
 	hp_changed.emit(hp, max_hp, phase)
@@ -1852,6 +2000,14 @@ func _refresh_visual_state(delta: float) -> void:
 		else:
 			_brass_mat.albedo_color = _base_brass_color
 			_brass_mat.emission_enabled = false
+
+	# 自爆后瓷盘头被熏黑的滑稽表情（2.2s 内渐渐恢复白净）
+	if _dish_mat != null:
+		if soot_face_timer > 0.0:
+			var t_soot: float = clampf(soot_face_timer / 2.2, 0.0, 1.0)
+			_dish_mat.albedo_color = _base_dish_color.lerp(Color(0.20, 0.21, 0.22), t_soot * 0.92)
+		else:
+			_dish_mat.albedo_color = _base_dish_color
 
 	# 琥珀单眼在扇扫与高台狙击时高亮闪烁！
 	if _dish_eye_mat != null:
@@ -1954,6 +2110,8 @@ func _refresh_visual_state(delta: float) -> void:
 				target_body_y = 1.42
 				target_body_rot = deg_to_rad(10.0) + sin(_anim_time * 16.0) * 0.08
 				target_neck_rot = deg_to_rad(18.0)
+				if soot_face_timer > 0.0:
+					target_head_rot = deg_to_rad(28.0) + sin(_anim_time * 24.0) * 0.22
 			BossState.DEFEATED:
 				target_body_y = 1.30
 				target_body_rot = deg_to_rad(-26.0)
@@ -2007,6 +2165,13 @@ func _refresh_visual_state(delta: float) -> void:
 			else:
 				_scan_cone_mat.albedo_color = Color(0.32, 0.98, 1.0, 0.56)
 
+	if _scan_deck_disc != null:
+		_scan_deck_disc.visible = (state == BossState.STETHOSCOPE_SCAN_SWEEP)
+		if _scan_deck_disc.visible:
+			_scan_deck_disc.global_position = Vector3(_sweep_current_x, 0.08, 0.48)
+			var disc_s: float = 0.92 + 0.14 * sin(_anim_time * 28.0)
+			_scan_deck_disc.scale = Vector3(disc_s, disc_s, 1.0)
+
 	if _red_laser != null:
 		var show_laser: bool = (state == BossState.PISTON_DASH_TELEGRAPH)
 		_red_laser.visible = show_laser
@@ -2018,7 +2183,7 @@ func _refresh_visual_state(delta: float) -> void:
 			_red_laser.global_position = Vector3((start_x + end_x) * 0.5, global_position.y + 1.05, 0.45)
 
 	if _drop_laser != null:
-		var show_drop: bool = (state == BossState.OVERHEAD_AIM) or (state == BossState.CATWALK_STALK_SNIPE and _snipe_subphase == &"dive")
+		var show_drop: bool = (state == BossState.OVERHEAD_AIM) or (state == BossState.CATWALK_STALK_SNIPE and (_snipe_subphase == &"dive_aim" or _snipe_subphase == &"dive"))
 		_drop_laser.visible = show_drop
 		if show_drop:
 			_drop_laser.global_position = Vector3(_snipe_dive_x if state == BossState.CATWALK_STALK_SNIPE else global_position.x, CATWALK_Y * 0.5, 0.35)
@@ -2032,13 +2197,13 @@ func _refresh_visual_state(delta: float) -> void:
 				_telegraph_crest.text = "[LB] 轻弹反!"
 				_telegraph_crest.modulate = Color(1.0, 0.92, 0.32)
 			BossState.STETHOSCOPE_SCAN_SWEEP:
-				_telegraph_crest.text = "听诊声波扇扫!"
+				_telegraph_crest.text = "声波扇扫 · 跳躲青圈!"
 				_telegraph_crest.modulate = Color(0.36, 0.96, 1.0)
 			BossState.STEAM_GEYSER_RING:
 				_telegraph_crest.text = "泄压喷泉 · 走位穿缝!"
 				_telegraph_crest.modulate = Color(1.0, 0.68, 0.24)
 			BossState.CATWALK_STALK_SNIPE:
-				_telegraph_crest.text = "高台狙击 · [LB] 吞罐!" if _snipe_subphase == &"stalk" else "俯冲预警!"
+				_telegraph_crest.text = "高台狙击 · [LB] 吞罐!" if _snipe_subphase == &"stalk" else "俯冲预警! 诱砸漏口!"
 				_telegraph_crest.modulate = Color(1.0, 0.84, 0.28)
 			BossState.TRIPLE_LEG_DRUMMING:
 				_telegraph_crest.text = "三足连踏 · 跳躲涟漪!"
