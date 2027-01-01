@@ -1,0 +1,713 @@
+[gd_scene load_steps=40 format=3]
+
+[ext_resource type="Script" path="res://scripts/proto_boss_billiards.gd" id="1_ctrl"]
+[ext_resource type="Script" path="res://scripts/audio_chime.gd" id="2_audio"]
+[ext_resource type="Script" path="res://scripts/eevo_player.gd" id="3_player"]
+[ext_resource type="Script" path="res://scripts/wall_surface.gd" id="4_wall"]
+[ext_resource type="Script" path="res://scripts/boss_billiards.gd" id="5_boss"]
+
+[sub_resource type="Environment" id="Env_billiards"]
+background_mode = 1
+background_color = Color(0.018, 0.044, 0.056, 1)
+ambient_light_source = 2
+ambient_light_color = Color(0.32, 0.44, 0.42, 1)
+ambient_light_energy = 1.08
+
+[sub_resource type="StandardMaterial3D" id="Mat_outer_bg"]
+albedo_color = Color(0.016, 0.040, 0.052, 1)
+roughness = 0.95
+
+[sub_resource type="StandardMaterial3D" id="Mat_emerald_felt"]
+albedo_color = Color(0.032, 0.148, 0.120, 1)
+roughness = 0.92
+
+[sub_resource type="StandardMaterial3D" id="Mat_brass_rail"]
+albedo_color = Color(0.42, 0.33, 0.19, 1)
+metallic = 0.72
+roughness = 0.36
+
+[sub_resource type="StandardMaterial3D" id="Mat_brass_trim"]
+albedo_color = Color(0.84, 0.68, 0.34, 1)
+metallic = 0.78
+roughness = 0.28
+emission_enabled = true
+emission = Color(0.86, 0.68, 0.28, 1)
+emission_energy_multiplier = 0.18
+
+[sub_resource type="StandardMaterial3D" id="Mat_escape_door"]
+transparency = 1
+albedo_color = Color(0.40, 0.96, 0.88, 0.48)
+emission_enabled = true
+emission = Color(0.38, 0.95, 0.86, 1)
+emission_energy_multiplier = 1.05
+
+[sub_resource type="StandardMaterial3D" id="Mat_porcelain"]
+albedo_color = Color(0.94, 0.96, 0.98, 1)
+roughness = 0.34
+
+[sub_resource type="StandardMaterial3D" id="Mat_trim_gold"]
+albedo_color = Color(0.84, 0.66, 0.31, 1)
+metallic = 0.65
+roughness = 0.35
+emission_enabled = true
+emission = Color(0.86, 0.66, 0.26, 1)
+emission_energy_multiplier = 0.22
+
+[sub_resource type="StandardMaterial3D" id="Mat_kintsugi"]
+albedo_color = Color(0.95, 0.78, 0.30, 1)
+metallic = 0.7
+roughness = 0.25
+emission_enabled = true
+emission = Color(0.38, 0.96, 0.88, 1)
+emission_energy_multiplier = 1.2
+
+[sub_resource type="StandardMaterial3D" id="Mat_gold_eye"]
+albedo_color = Color(0.96, 0.76, 0.26, 1)
+roughness = 0.3
+emission_enabled = true
+emission = Color(0.98, 0.74, 0.24, 1)
+emission_energy_multiplier = 1.2
+
+[sub_resource type="StandardMaterial3D" id="Mat_charcoal"]
+albedo_color = Color(0.11, 0.12, 0.15, 1)
+roughness = 0.75
+
+[sub_resource type="StandardMaterial3D" id="Mat_cinnabar"]
+albedo_color = Color(0.79, 0.27, 0.19, 1)
+roughness = 0.72
+
+[sub_resource type="StandardMaterial3D" id="Mat_iron_ball"]
+albedo_color = Color(0.16, 0.18, 0.22, 1)
+metallic = 0.86
+roughness = 0.26
+
+[sub_resource type="StandardMaterial3D" id="Mat_ring_gold"]
+transparency = 1
+albedo_color = Color(1.0, 0.84, 0.28, 0.85)
+emission_enabled = true
+emission = Color(1.0, 0.80, 0.24, 1)
+emission_energy_multiplier = 2.0
+
+[sub_resource type="StandardMaterial3D" id="Mat_ring_gold_2"]
+transparency = 1
+albedo_color = Color(1.0, 0.84, 0.28, 0.7)
+emission_enabled = true
+emission = Color(1.0, 0.80, 0.24, 1)
+emission_energy_multiplier = 1.8
+
+[sub_resource type="StandardMaterial3D" id="Mat_ring_parry"]
+transparency = 1
+albedo_color = Color(1.0, 0.86, 0.26, 0.85)
+emission_enabled = true
+emission = Color(1.0, 0.84, 0.22, 1)
+emission_energy_multiplier = 2.6
+
+[sub_resource type="StandardMaterial3D" id="Mat_ring_jelly"]
+transparency = 1
+albedo_color = Color(0.94, 0.98, 1.0, 0.9)
+emission_enabled = true
+emission = Color(0.88, 0.96, 1.0, 1)
+emission_energy_multiplier = 2.4
+
+[sub_resource type="StandardMaterial3D" id="Mat_jet_cone"]
+transparency = 1
+albedo_color = Color(1.0, 0.62, 0.16, 0.85)
+emission_enabled = true
+emission = Color(1.0, 0.56, 0.12, 1)
+emission_energy_multiplier = 2.8
+
+[sub_resource type="BoxMesh" id="Mesh_outer_bg"]
+size = Vector3(46.0, 30.0, 0.3)
+
+[sub_resource type="BoxMesh" id="Mesh_emerald_felt"]
+size = Vector3(26.4, 14.4, 0.3)
+
+[sub_resource type="BoxShape3D" id="Shape_h_rail"]
+size = Vector3(29.0, 1.5, 4.0)
+
+[sub_resource type="BoxMesh" id="Mesh_h_rail"]
+size = Vector3(29.0, 1.5, 4.0)
+
+[sub_resource type="BoxShape3D" id="Shape_v_rail"]
+size = Vector3(1.5, 17.0, 4.0)
+
+[sub_resource type="BoxMesh" id="Mesh_v_rail"]
+size = Vector3(1.5, 17.0, 4.0)
+
+[sub_resource type="BoxShape3D" id="Shape_escape_zone"]
+size = Vector3(1.4, 1.6, 2.6)
+
+[sub_resource type="BoxMesh" id="Mesh_escape_door"]
+size = Vector3(1.2, 1.5, 0.28)
+
+[sub_resource type="BoxShape3D" id="Shape_escape_sill"]
+size = Vector3(2.1, 0.28, 2.4)
+
+[sub_resource type="BoxMesh" id="Mesh_escape_sill"]
+size = Vector3(2.1, 0.28, 2.4)
+
+[sub_resource type="BoxShape3D" id="Shape_escape_curb"]
+size = Vector3(0.24, 0.72, 2.4)
+
+[sub_resource type="BoxMesh" id="Mesh_escape_curb"]
+size = Vector3(0.24, 0.72, 2.4)
+
+[sub_resource type="CapsuleShape3D" id="Shape_player_normal"]
+radius = 0.34
+height = 1.24
+
+[sub_resource type="SphereShape3D" id="Shape_player_iron"]
+radius = 0.46
+
+[sub_resource type="CylinderMesh" id="Mesh_bell_head"]
+top_radius = 0.22
+bottom_radius = 0.46
+height = 0.66
+radial_segments = 24
+
+[sub_resource type="TorusMesh" id="Mesh_torus_thin"]
+inner_radius = 0.34
+outer_radius = 0.40
+rings = 24
+ring_segments = 12
+
+[sub_resource type="TorusMesh" id="Mesh_torus_ring"]
+inner_radius = 0.42
+outer_radius = 0.48
+rings = 28
+ring_segments = 10
+
+[sub_resource type="SphereMesh" id="Mesh_eye"]
+radius = 0.13
+height = 0.26
+
+[sub_resource type="CapsuleMesh" id="Mesh_body_drop"]
+radius = 0.14
+height = 0.52
+
+[sub_resource type="CylinderMesh" id="Mesh_leg"]
+top_radius = 0.045
+bottom_radius = 0.035
+height = 0.34
+
+[sub_resource type="BoxMesh" id="Mesh_scarf_wing"]
+size = Vector3(0.95, 0.11, 0.08)
+
+[sub_resource type="SphereMesh" id="Mesh_iron_ball"]
+radius = 0.46
+height = 0.92
+radial_segments = 24
+rings = 14
+
+[sub_resource type="CylinderMesh" id="Mesh_cone"]
+top_radius = 0.0
+bottom_radius = 0.28
+height = 0.85
+radial_segments = 16
+
+[sub_resource type="StyleBoxFlat" id="Style_hud_panel"]
+content_margin_left = 14.0
+content_margin_top = 10.0
+content_margin_right = 14.0
+content_margin_bottom = 10.0
+bg_color = Color(0.028, 0.086, 0.082, 0.86)
+border_width_left = 1
+border_width_top = 1
+border_width_right = 1
+border_width_bottom = 1
+border_color = Color(0.46, 0.94, 0.84, 0.55)
+corner_radius_top_left = 10
+corner_radius_top_right = 10
+corner_radius_bottom_right = 10
+corner_radius_bottom_left = 10
+
+[sub_resource type="StyleBoxFlat" id="Style_boss_panel"]
+content_margin_left = 16.0
+content_margin_top = 8.0
+content_margin_right = 16.0
+content_margin_bottom = 8.0
+bg_color = Color(0.032, 0.078, 0.072, 0.90)
+border_width_left = 2
+border_width_top = 2
+border_width_right = 2
+border_width_bottom = 2
+border_color = Color(0.88, 0.72, 0.34, 0.85)
+corner_radius_top_left = 10
+corner_radius_top_right = 10
+corner_radius_bottom_right = 10
+corner_radius_bottom_left = 10
+
+[sub_resource type="StyleBoxFlat" id="Style_bar_bg"]
+bg_color = Color(0.05, 0.12, 0.11, 0.92)
+corner_radius_top_left = 4
+corner_radius_top_right = 4
+corner_radius_bottom_right = 4
+corner_radius_bottom_left = 4
+
+[sub_resource type="StyleBoxFlat" id="Style_energy_fill"]
+bg_color = Color(0.36, 0.96, 0.88, 1)
+corner_radius_top_left = 4
+corner_radius_top_right = 4
+corner_radius_bottom_right = 4
+corner_radius_bottom_left = 4
+
+[sub_resource type="StyleBoxFlat" id="Style_boss_fill"]
+bg_color = Color(0.24, 0.88, 0.70, 1)
+corner_radius_top_left = 4
+corner_radius_top_right = 4
+corner_radius_bottom_right = 4
+corner_radius_bottom_left = 4
+
+[node name="ProtoBossBilliards" type="Node3D"]
+script = ExtResource("1_ctrl")
+
+[node name="WorldEnvironment" type="WorldEnvironment" parent="."]
+environment = SubResource("Env_billiards")
+
+[node name="DirectionalLight3D" type="DirectionalLight3D" parent="."]
+transform = Transform3D(0.95, -0.14, 0.28, 0, 0.89, 0.45, -0.31, -0.43, 0.85, 0, 18, 20)
+light_color = Color(0.96, 0.98, 0.94, 1)
+light_energy = 1.18
+shadow_enabled = false
+
+[node name="WarmLampL" type="OmniLight3D" parent="."]
+position = Vector3(-7.0, 9.5, 5.8)
+light_color = Color(1.0, 0.92, 0.76, 1)
+light_energy = 1.15
+omni_range = 20.0
+
+[node name="CoolLampR" type="OmniLight3D" parent="."]
+position = Vector3(7.0, 4.5, 5.8)
+light_color = Color(0.62, 0.96, 0.90, 1)
+light_energy = 1.05
+omni_range = 20.0
+
+[node name="Camera3D" type="Camera3D" parent="."]
+position = Vector3(0.0, 7.0, 22.8)
+fov = 42.0
+current = true
+
+[node name="AudioChime" type="Node" parent="."]
+script = ExtResource("2_audio")
+
+[node name="Arena" type="Node3D" parent="."]
+
+[node name="OuterSpaceWall" type="MeshInstance3D" parent="Arena"]
+position = Vector3(0.0, 7.0, -3.8)
+mesh = SubResource("Mesh_outer_bg")
+surface_material_override/0 = SubResource("Mat_outer_bg")
+
+[node name="EmeraldFelt" type="MeshInstance3D" parent="Arena"]
+position = Vector3(0.0, 7.0, -1.8)
+mesh = SubResource("Mesh_emerald_felt")
+surface_material_override/0 = SubResource("Mat_emerald_felt")
+
+[node name="Floor" type="StaticBody3D" parent="Arena"]
+position = Vector3(0.0, -0.75, 0.0)
+script = ExtResource("4_wall")
+surface_kind = 0
+
+[node name="CollisionShape3D" type="CollisionShape3D" parent="Arena/Floor"]
+shape = SubResource("Shape_h_rail")
+
+[node name="Mesh" type="MeshInstance3D" parent="Arena/Floor"]
+mesh = SubResource("Mesh_h_rail")
+surface_material_override/0 = SubResource("Mat_brass_rail")
+
+[node name="Ceiling" type="StaticBody3D" parent="Arena"]
+position = Vector3(0.0, 14.75, 0.0)
+script = ExtResource("4_wall")
+surface_kind = 0
+
+[node name="CollisionShape3D" type="CollisionShape3D" parent="Arena/Ceiling"]
+shape = SubResource("Shape_h_rail")
+
+[node name="Mesh" type="MeshInstance3D" parent="Arena/Ceiling"]
+mesh = SubResource("Mesh_h_rail")
+surface_material_override/0 = SubResource("Mat_brass_rail")
+
+[node name="LeftWall" type="StaticBody3D" parent="Arena"]
+position = Vector3(-13.75, 7.0, 0.0)
+script = ExtResource("4_wall")
+surface_kind = 0
+
+[node name="CollisionShape3D" type="CollisionShape3D" parent="Arena/LeftWall"]
+shape = SubResource("Shape_v_rail")
+
+[node name="Mesh" type="MeshInstance3D" parent="Arena/LeftWall"]
+mesh = SubResource("Mesh_v_rail")
+surface_material_override/0 = SubResource("Mat_brass_rail")
+
+[node name="RightWall" type="StaticBody3D" parent="Arena"]
+position = Vector3(13.75, 7.0, 0.0)
+script = ExtResource("4_wall")
+surface_kind = 0
+
+[node name="CollisionShape3D" type="CollisionShape3D" parent="Arena/RightWall"]
+shape = SubResource("Shape_v_rail")
+
+[node name="Mesh" type="MeshInstance3D" parent="Arena/RightWall"]
+mesh = SubResource("Mesh_v_rail")
+surface_material_override/0 = SubResource("Mat_brass_rail")
+
+[node name="EscapeZone" type="Area3D" parent="Arena"]
+position = Vector3(-11.8, 12.2, 0.0)
+
+[node name="CollisionShape3D" type="CollisionShape3D" parent="Arena/EscapeZone"]
+shape = SubResource("Shape_escape_zone")
+
+[node name="DoorGlow" type="MeshInstance3D" parent="Arena/EscapeZone"]
+position = Vector3(0.0, 0.0, -0.75)
+mesh = SubResource("Mesh_escape_door")
+surface_material_override/0 = SubResource("Mat_escape_door")
+
+[node name="EscapeText" type="Label3D" parent="Arena/EscapeZone" groups=["cjk_label3d"]]
+position = Vector3(0.0, 1.05, 0.25)
+billboard = 1
+no_depth_test = true
+modulate = Color(0.46, 0.96, 0.88, 1)
+outline_modulate = Color(0.03, 0.06, 0.06, 0.95)
+outline_size = 6
+text = "退门(T)"
+font_size = 28
+pixel_size = 0.01
+
+[node name="EscapeSafetyLedge" type="StaticBody3D" parent="Arena"]
+position = Vector3(-11.8, 11.12, 0.0)
+script = ExtResource("4_wall")
+surface_kind = 0
+
+[node name="CollisionShape3D" type="CollisionShape3D" parent="Arena/EscapeSafetyLedge"]
+shape = SubResource("Shape_escape_sill")
+
+[node name="Mesh" type="MeshInstance3D" parent="Arena/EscapeSafetyLedge"]
+mesh = SubResource("Mesh_escape_sill")
+surface_material_override/0 = SubResource("Mat_brass_trim")
+
+[node name="EscapeGuardCurb" type="StaticBody3D" parent="Arena"]
+position = Vector3(-10.85, 11.55, 0.0)
+script = ExtResource("4_wall")
+surface_kind = 0
+
+[node name="CollisionShape3D" type="CollisionShape3D" parent="Arena/EscapeGuardCurb"]
+shape = SubResource("Shape_escape_curb")
+
+[node name="Mesh" type="MeshInstance3D" parent="Arena/EscapeGuardCurb"]
+mesh = SubResource("Mesh_escape_curb")
+surface_material_override/0 = SubResource("Mat_brass_trim")
+
+[node name="TableDecor" type="Node3D" parent="."]
+
+[node name="Pockets" type="Node3D" parent="."]
+
+[node name="Balls" type="Node3D" parent="."]
+
+[node name="TrajectoryVFX" type="Node3D" parent="."]
+
+[node name="BossBilliards" type="CharacterBody3D" parent="."]
+position = Vector3(7.6, 7.0, 0.0)
+script = ExtResource("5_boss")
+
+[node name="EevoPlayer" type="CharacterBody3D" parent="."]
+position = Vector3(-9.6, 7.0, 0.0)
+script = ExtResource("3_player")
+gravity_strength = 0.0
+gravity_dir = Vector3(0, 0, 0)
+
+[node name="NormalCollider" type="CollisionShape3D" parent="EevoPlayer"]
+shape = SubResource("Shape_player_normal")
+
+[node name="IronBallCollider" type="CollisionShape3D" parent="EevoPlayer"]
+position = Vector3(0.0, -0.16, 0.0)
+shape = SubResource("Shape_player_iron")
+disabled = true
+
+[node name="VisualRoot" type="Node3D" parent="EevoPlayer"]
+
+[node name="NormalRig" type="Node3D" parent="EevoPlayer/VisualRoot"]
+
+[node name="BellHead" type="MeshInstance3D" parent="EevoPlayer/VisualRoot/NormalRig"]
+position = Vector3(0.0, 0.26, 0.0)
+mesh = SubResource("Mesh_bell_head")
+surface_material_override/0 = SubResource("Mat_porcelain")
+
+[node name="TopLoop" type="MeshInstance3D" parent="EevoPlayer/VisualRoot/NormalRig/BellHead"]
+position = Vector3(0.0, 0.36, 0.0)
+scale = Vector3(0.28, 0.28, 0.28)
+mesh = SubResource("Mesh_torus_thin")
+surface_material_override/0 = SubResource("Mat_trim_gold")
+
+[node name="KintsugiRing" type="MeshInstance3D" parent="EevoPlayer/VisualRoot/NormalRig/BellHead"]
+position = Vector3(0.0, -0.10, 0.0)
+scale = Vector3(1.06, 0.5, 1.06)
+mesh = SubResource("Mesh_torus_thin")
+surface_material_override/0 = SubResource("Mat_kintsugi")
+
+[node name="PendulumPivot" type="Node3D" parent="EevoPlayer/VisualRoot/NormalRig"]
+position = Vector3(0.0, 0.24, 0.24)
+
+[node name="PendulumEye" type="MeshInstance3D" parent="EevoPlayer/VisualRoot/NormalRig/PendulumPivot"]
+position = Vector3(0.0, -0.26, 0.0)
+mesh = SubResource("Mesh_eye")
+surface_material_override/0 = SubResource("Mat_gold_eye")
+
+[node name="BodyDrop" type="MeshInstance3D" parent="EevoPlayer/VisualRoot/NormalRig"]
+position = Vector3(0.0, -0.24, 0.0)
+mesh = SubResource("Mesh_body_drop")
+surface_material_override/0 = SubResource("Mat_charcoal")
+
+[node name="LeftLeg" type="MeshInstance3D" parent="EevoPlayer/VisualRoot/NormalRig"]
+position = Vector3(-0.09, -0.45, 0.0)
+mesh = SubResource("Mesh_leg")
+surface_material_override/0 = SubResource("Mat_charcoal")
+
+[node name="RightLeg" type="MeshInstance3D" parent="EevoPlayer/VisualRoot/NormalRig"]
+position = Vector3(0.09, -0.45, 0.0)
+mesh = SubResource("Mesh_leg")
+surface_material_override/0 = SubResource("Mat_charcoal")
+
+[node name="ScarfRoot" type="Node3D" parent="EevoPlayer/VisualRoot/NormalRig"]
+position = Vector3(0.0, -0.04, 0.08)
+
+[node name="Collar" type="MeshInstance3D" parent="EevoPlayer/VisualRoot/NormalRig/ScarfRoot"]
+scale = Vector3(0.55, 0.9, 0.55)
+mesh = SubResource("Mesh_torus_thin")
+surface_material_override/0 = SubResource("Mat_cinnabar")
+
+[node name="WingLeft" type="MeshInstance3D" parent="EevoPlayer/VisualRoot/NormalRig/ScarfRoot"]
+position = Vector3(-0.42, 0.0, -0.04)
+mesh = SubResource("Mesh_scarf_wing")
+surface_material_override/0 = SubResource("Mat_cinnabar")
+
+[node name="WingRight" type="MeshInstance3D" parent="EevoPlayer/VisualRoot/NormalRig/ScarfRoot"]
+position = Vector3(-0.62, -0.08, -0.06)
+mesh = SubResource("Mesh_scarf_wing")
+surface_material_override/0 = SubResource("Mat_cinnabar")
+
+[node name="IronBallRoot" type="Node3D" parent="EevoPlayer/VisualRoot"]
+position = Vector3(0.0, -0.16, 0.0)
+
+[node name="WobblePivot" type="Node3D" parent="EevoPlayer/VisualRoot/IronBallRoot"]
+
+[node name="Sphere" type="MeshInstance3D" parent="EevoPlayer/VisualRoot/IronBallRoot/WobblePivot"]
+mesh = SubResource("Mesh_iron_ball")
+surface_material_override/0 = SubResource("Mat_iron_ball")
+
+[node name="PorcelainCap" type="MeshInstance3D" parent="EevoPlayer/VisualRoot/IronBallRoot/WobblePivot"]
+position = Vector3(0.0, 0.30, 0.0)
+scale = Vector3(0.95, 0.34, 0.95)
+mesh = SubResource("Mesh_bell_head")
+surface_material_override/0 = SubResource("Mat_porcelain")
+
+[node name="TightRedBand" type="MeshInstance3D" parent="EevoPlayer/VisualRoot/IronBallRoot/WobblePivot"]
+position = Vector3(0.0, 0.16, 0.0)
+scale = Vector3(1.25, 1.15, 1.25)
+mesh = SubResource("Mesh_torus_thin")
+surface_material_override/0 = SubResource("Mat_cinnabar")
+
+[node name="LanternGlow" type="OmniLight3D" parent="EevoPlayer"]
+position = Vector3(0.0, 0.06, 0.7)
+light_color = Color(0.50, 0.98, 0.92, 1)
+light_energy = 1.2
+omni_range = 6.8
+
+[node name="VFX" type="Node3D" parent="EevoPlayer"]
+
+[node name="ParryRing" type="MeshInstance3D" parent="EevoPlayer/VFX"]
+rotation = Vector3(1.5708, 0.0, 0.0)
+mesh = SubResource("Mesh_torus_ring")
+surface_material_override/0 = SubResource("Mat_ring_parry")
+
+[node name="JellyRing" type="MeshInstance3D" parent="EevoPlayer/VFX"]
+rotation = Vector3(1.5708, 0.0, 0.0)
+mesh = SubResource("Mesh_torus_ring")
+surface_material_override/0 = SubResource("Mat_ring_jelly")
+
+[node name="ChimeRing" type="MeshInstance3D" parent="EevoPlayer/VFX"]
+rotation = Vector3(1.5708, 0.0, 0.0)
+mesh = SubResource("Mesh_torus_ring")
+surface_material_override/0 = SubResource("Mat_ring_gold")
+
+[node name="ChimeRing2" type="MeshInstance3D" parent="EevoPlayer/VFX"]
+rotation = Vector3(1.5708, 0.0, 0.0)
+mesh = SubResource("Mesh_torus_ring")
+surface_material_override/0 = SubResource("Mat_ring_gold_2")
+
+[node name="JetCone" type="MeshInstance3D" parent="EevoPlayer/VFX"]
+scale = Vector3(1.2, 1.2, 1.2)
+mesh = SubResource("Mesh_cone")
+surface_material_override/0 = SubResource("Mat_jet_cone")
+
+[node name="HUD" type="CanvasLayer" parent="."]
+
+[node name="FlashOverlay" type="ColorRect" parent="HUD"]
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+mouse_filter = 2
+color = Color(0.92, 0.98, 0.96, 0.0)
+
+[node name="TopLeft" type="MarginContainer" parent="HUD"]
+offset_left = 14.0
+offset_top = 12.0
+offset_right = 510.0
+offset_bottom = 154.0
+
+[node name="Panel" type="PanelContainer" parent="HUD/TopLeft"]
+layout_mode = 2
+theme_override_styles/panel = SubResource("Style_hud_panel")
+
+[node name="VBox" type="VBoxContainer" parent="HUD/TopLeft/Panel"]
+layout_mode = 2
+theme_override_constants/separation = 5
+
+[node name="HpRow" type="HBoxContainer" parent="HUD/TopLeft/Panel/VBox"]
+layout_mode = 2
+theme_override_constants/separation = 6
+
+[node name="EnergyRow" type="HBoxContainer" parent="HUD/TopLeft/Panel/VBox"]
+layout_mode = 2
+theme_override_constants/separation = 8
+
+[node name="EnergyBar" type="ProgressBar" parent="HUD/TopLeft/Panel/VBox/EnergyRow"]
+custom_minimum_size = Vector2(210, 14)
+layout_mode = 2
+size_flags_vertical = 4
+theme_override_styles/background = SubResource("Style_bar_bg")
+theme_override_styles/fill = SubResource("Style_energy_fill")
+value = 100.0
+show_percentage = false
+
+[node name="EnergyValue" type="Label" parent="HUD/TopLeft/Panel/VBox/EnergyRow"]
+layout_mode = 2
+theme_override_colors/font_color = Color(0.46, 0.96, 0.88, 1)
+theme_override_font_size = 14
+text = "100"
+
+[node name="OverchargeText" type="Label" parent="HUD/TopLeft/Panel/VBox"]
+layout_mode = 2
+theme_override_colors/font_color = Color(1.0, 0.88, 0.30, 1)
+theme_override_font_size = 13
+text = "爆槽 0.0 / 1"
+
+[node name="StateLabel" type="Label" parent="HUD/TopLeft/Panel/VBox"]
+layout_mode = 2
+theme_override_colors/font_color = Color(0.86, 0.94, 0.92, 1)
+theme_override_font_size = 13
+text = "状态：0.0g 失重浮游"
+
+[node name="ToastLabel" type="Label" parent="HUD/TopLeft/Panel/VBox"]
+layout_mode = 2
+theme_override_colors/font_color = Color(0.46, 0.96, 0.88, 1)
+theme_override_font_size = 13
+text = ""
+
+[node name="BossBarWrap" type="CenterContainer" parent="HUD"]
+anchors_preset = 12
+anchor_top = 1.0
+anchor_right = 1.0
+anchor_bottom = 1.0
+offset_top = -102.0
+offset_bottom = -12.0
+grow_horizontal = 2
+grow_vertical = 0
+
+[node name="Panel" type="PanelContainer" parent="HUD/BossBarWrap"]
+custom_minimum_size = Vector2(860, 0)
+layout_mode = 2
+theme_override_styles/panel = SubResource("Style_boss_panel")
+
+[node name="VBox" type="VBoxContainer" parent="HUD/BossBarWrap/Panel"]
+layout_mode = 2
+theme_override_constants/separation = 5
+
+[node name="Header" type="HBoxContainer" parent="HUD/BossBarWrap/Panel/VBox"]
+layout_mode = 2
+
+[node name="NameLabel" type="Label" parent="HUD/BossBarWrap/Panel/VBox/Header"]
+layout_mode = 2
+size_flags_horizontal = 3
+theme_override_colors/font_color = Color(0.96, 0.90, 0.68, 1)
+theme_override_font_size = 16
+text = "F7 · 深碧绒石星盘球台厅 · 星盘司球翁（0.0g 斯诺克）"
+
+[node name="PhaseLabel" type="Label" parent="HUD/BossBarWrap/Panel/VBox/Header"]
+layout_mode = 2
+theme_override_colors/font_color = Color(0.46, 0.96, 0.86, 1)
+theme_override_font_size = 14
+text = "P1 · 星盘开局"
+
+[node name="HpBarWrap" type="HBoxContainer" parent="HUD/BossBarWrap/Panel/VBox"]
+layout_mode = 2
+theme_override_constants/separation = 10
+
+[node name="BossHpBar" type="ProgressBar" parent="HUD/BossBarWrap/Panel/VBox/HpBarWrap"]
+custom_minimum_size = Vector2(700, 16)
+layout_mode = 2
+size_flags_horizontal = 3
+size_flags_vertical = 4
+theme_override_styles/background = SubResource("Style_bar_bg")
+theme_override_styles/fill = SubResource("Style_boss_fill")
+max_value = 72.0
+value = 72.0
+show_percentage = false
+
+[node name="BossHpText" type="Label" parent="HUD/BossBarWrap/Panel/VBox/HpBarWrap"]
+custom_minimum_size = Vector2(76, 0)
+layout_mode = 2
+theme_override_colors/font_color = Color(0.96, 0.96, 0.92, 1)
+theme_override_font_size = 14
+text = "72 / 72"
+horizontal_alignment = 2
+
+[node name="MetaRow" type="HBoxContainer" parent="HUD/BossBarWrap/Panel/VBox"]
+layout_mode = 2
+theme_override_constants/separation = 16
+
+[node name="BallsLabel" type="Label" parent="HUD/BossBarWrap/Panel/VBox/MetaRow"]
+layout_mode = 2
+theme_override_colors/font_color = Color(0.46, 0.96, 0.86, 1)
+theme_override_font_size = 13
+text = "彩玉剩 6 颗"
+
+[node name="Black8Label" type="Label" parent="HUD/BossBarWrap/Panel/VBox/MetaRow"]
+layout_mode = 2
+theme_override_colors/font_color = Color(0.68, 0.86, 0.94, 1)
+theme_override_font_size = 13
+text = "黑8 封锁(清彩球后解)"
+
+[node name="ComboLabel" type="Label" parent="HUD/BossBarWrap/Panel/VBox/MetaRow"]
+layout_mode = 2
+theme_override_colors/font_color = Color(0.76, 0.90, 0.88, 1)
+theme_override_font_size = 13
+text = "杆数 0"
+
+[node name="BossStateLabel" type="Label" parent="HUD/BossBarWrap/Panel/VBox/MetaRow"]
+layout_mode = 2
+size_flags_horizontal = 3
+theme_override_colors/font_color = Color(0.96, 0.88, 0.62, 1)
+theme_override_font_size = 13
+text = "星盘踱步（X/J 可打 · 靠近球瞄准）"
+horizontal_alignment = 2
+
+[node name="TopRight" type="VBoxContainer" parent="HUD"]
+anchors_preset = 1
+anchor_left = 1.0
+anchor_right = 1.0
+offset_left = -430.0
+offset_top = 12.0
+offset_right = -14.0
+offset_bottom = 112.0
+grow_horizontal = 0
+theme_override_constants/separation = 6
+
+[node name="RetryButton" type="Button" parent="HUD/TopRight"]
+layout_mode = 2
+text = "R 秒重打 (72/72)"
+
+[node name="HintLabel" type="Label" parent="HUD/TopRight"]
+layout_mode = 2
+theme_override_colors/font_color = Color(0.80, 0.92, 0.90, 0.92)
+theme_override_font_size = 13
+text = "0.0g 失重浮游 · LB/X/B 瞄准2次反库 · 彩玉8/连袋12 · 黑8=20清台 · T退门"
+horizontal_alignment = 2
