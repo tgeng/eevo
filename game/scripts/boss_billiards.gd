@@ -13,7 +13,7 @@ extends CharacterBody3D
 ## 2. PRISM_BOLT：金琥珀主星核棱弹（can_swallow=true → 触发 1.6s 真时停 D-60 穿晶折射狙击！4/9/14/18 HP + 2.0s 晕）
 ## 3. SHARD_SPIRAL：缓慢展开的青白螺旋星雨（同样可连弹）
 ## 4. ANCHOR_HEAVY：D-83 红色激光锁定黑曜重锚核（B+LB 反轰 28 m/s → 10 HP + 碎盾 + 2.2s 大晕！）
-## 5. BEAM_SWEEP：120° 聚光扫射幕（与玩家棱弹共用 trace_optical_ray，同样借四角 45° 铜镜折返！）
+## 5. BEAM_SWEEP：36° 聚光扫射幕（整片扇区提前预警 + 慢速扫过 + 限 1 次角镜折返防满屏乱射）
 ## 6. OVERHEAT_REST：散热停机 1.6s（X/J 砍胸镜 2 HP/刀！）
 
 signal hp_changed(hp_left: int, max_hp_val: int, phase_val: int)
@@ -61,10 +61,10 @@ const PRISM_3PLUS_STUN: float = 2.0
 const AIR_GUST_STAGGER: float = 1.1
 const OVERHEAT_REST_DURATION: float = 1.6
 
-const BEAM_SWEEP_ARC_DEG: float = 120.0
-const BEAM_TELEGRAPH_DUR: float = 0.85
-const BEAM_SWEEP_DUR_P1: float = 2.15
-const BEAM_SWEEP_DUR_P2: float = 1.85
+const BEAM_SWEEP_ARC_DEG: float = 36.0
+const BEAM_TELEGRAPH_DUR: float = 1.35
+const BEAM_SWEEP_DUR_P1: float = 2.80
+const BEAM_SWEEP_DUR_P2: float = 2.30
 
 const FLOAT_MIN_X: float = -9.6
 const FLOAT_MAX_X: float = 9.6
@@ -110,6 +110,9 @@ var beam_sweeps_performed: int = 0
 var beam_sweep_active: bool = false
 var beam_sweep_telegraph: bool = false
 var beam_current_dir: Vector2 = Vector2.LEFT
+var beam_start_angle: float = PI
+var beam_end_angle: float = PI
+var beam_telegraph_progress: float = 0.0
 
 # 外部注入的互斥查询回调（由主控脚本提供，杜绝 PRISM_BOLT 与 SHARD_FAN 抢 LB）
 var _has_active_prism_bolt_cb: Callable = Callable()
@@ -128,8 +131,6 @@ var _next_action_idx: int = 0
 var _spiral_remaining: int = 0
 var _spiral_cd: float = 0.0
 var _spiral_angle: float = 0.0
-var _beam_start_angle: float = PI
-var _beam_end_angle: float = PI
 var _anchor_dir: Vector3 = Vector3.LEFT
 var _pending_p2_shield: bool = false
 var _sys_font: SystemFont = null
@@ -191,16 +192,16 @@ func get_heavy_impact_response() -> Dictionary:
 func get_state_label() -> String:
 	match state:
 		BossState.DORMANT: return "星舱静候"
-		BossState.IDLE_HOVER: return "棱翼巡游（X/J 可斩 · 等招反制）"
+		BossState.IDLE_HOVER: return "棱翼巡游（★ 主打：等金球 [LB] 时停穿晶狙击！）"
 		BossState.SHARD_FAN_TELEGRAPH: return "青白碎星扇蓄力！（LB 容错连弹）"
 		BossState.SHARD_FAN_FIRE: return "青白碎星扇！（LB 顺滑连弹 *叮叮叮*）"
-		BossState.PRISM_BOLT_TELEGRAPH: return "主星核棱弹凝聚！（LB 1.6s 穿晶狙击）"
-		BossState.PRISM_BOLT_FIRE: return "金琥珀主星核在空！（禁碎星 · LB 必接）"
+		BossState.PRISM_BOLT_TELEGRAPH: return "★ 主反击！金琥珀棱弹凝聚！（LB 接球穿晶 4/9/14/18 HP）"
+		BossState.PRISM_BOLT_FIRE: return "★ 主反击！金球在空！（按 LB 接住 → 穿晶狙击！）"
 		BossState.SHARD_SPIRAL_ACTIVE: return "青白螺旋星雨！（LB 连弹 / 撞晶核清弹）"
-		BossState.ANCHOR_TELEGRAPH: return "⚠ D-83 红激光黑曜重锚！（B+LB 反轰10伤 / 喷气脱锁）"
+		BossState.ANCHOR_TELEGRAPH: return "⚠ 红激光黑曜重锚！（B+LB 反轰10伤 / 喷气脱锁）"
 		BossState.ANCHOR_FIRE: return "黑曜重锚飞来！（按住 B+LB 28m/s 轰回！）"
-		BossState.BEAM_TELEGRAPH: return "120° 聚光扫射预警（借 45° 铜镜折返）"
-		BossState.BEAM_SWEEP: return "120° 聚光折返扫射！（RT 锚柱 / 0g 规避）"
+		BossState.BEAM_TELEGRAPH: return "⚠ 36° 聚光扇区预警（快离开闪烁区域！）"
+		BossState.BEAM_SWEEP: return "36° 聚光慢速扫射！（RT 锚柱 / 0g 规避）"
 		BossState.OVERHEAT_REST: return "散热停机 1.6s！（X/J 砍胸镜 2 HP/刀！）"
 		BossState.STUNNED: return "重创失衡！（X/J 砍胸镜 2 HP/刀！）"
 		BossState.AIR_STAGGERED: return "气流掀翼硬直 1.1s！（X/J 2 HP/刀！）"
@@ -351,7 +352,7 @@ func start_prism_bolt() -> void:
 	is_telegraphing = true
 	is_parryable = false
 	_enter_state(BossState.PRISM_BOLT_TELEGRAPH, 0.62 if phase >= 2 else 0.72)
-	_show_prompt("主星核棱弹 · LB 1.6s 穿晶狙击!", Color(1.0, 0.86, 0.28))
+	_show_prompt("★ 主反击！[LB] 接金球 → 穿晶 4/9/14/18 HP!", Color(1.0, 0.86, 0.28))
 
 
 func _process_prism_bolt_telegraph(_delta: float) -> void:
@@ -446,24 +447,27 @@ func start_beam_sweep() -> void:
 	var center_ang: float = atan2(aim2.y, aim2.x)
 	var half_arc: float = deg_to_rad(BEAM_SWEEP_ARC_DEG * 0.5)
 	var sweep_sign: float = 1.0 if (beam_sweeps_performed % 2 == 1) else -1.0
-	_beam_start_angle = center_ang - half_arc * sweep_sign
-	_beam_end_angle = center_ang + half_arc * sweep_sign
-	beam_current_dir = Vector2(cos(_beam_start_angle), sin(_beam_start_angle))
+	beam_start_angle = center_ang - half_arc * sweep_sign
+	beam_end_angle = center_ang + half_arc * sweep_sign
+	beam_current_dir = Vector2(cos(beam_start_angle), sin(beam_start_angle))
 	beam_sweep_telegraph = true
 	beam_sweep_active = false
+	beam_telegraph_progress = 0.0
 	attack_weight = &"light"
 	is_telegraphing = true
 	is_parryable = false
 	_enter_state(BossState.BEAM_TELEGRAPH, BEAM_TELEGRAPH_DUR)
-	_show_prompt("120° 聚光折返扫射！(借 45° 铜镜)", Color(1.0, 0.88, 0.34))
+	_show_prompt("⚠ 36° 聚光扇区预警！", Color(1.0, 0.88, 0.34))
 	beam_sweep_updated.emit(false, true, Vector2(global_position.x, global_position.y), beam_current_dir)
 
 
 func _process_beam_telegraph(_delta: float) -> void:
+	beam_telegraph_progress = clampf(1.0 - (_state_timer / maxf(0.01, _state_duration)), 0.0, 1.0)
 	beam_sweep_updated.emit(false, true, Vector2(global_position.x, global_position.y), beam_current_dir)
 	if _state_timer <= 0.0:
 		beam_sweep_telegraph = false
 		beam_sweep_active = true
+		beam_telegraph_progress = 1.0
 		is_telegraphing = false
 		var dur: float = BEAM_SWEEP_DUR_P2 if phase >= 2 else BEAM_SWEEP_DUR_P1
 		_enter_state(BossState.BEAM_SWEEP, dur)
@@ -471,7 +475,7 @@ func _process_beam_telegraph(_delta: float) -> void:
 
 func _process_beam_sweep(_delta: float) -> void:
 	var progress: float = clampf(1.0 - (_state_timer / maxf(0.01, _state_duration)), 0.0, 1.0)
-	var ang: float = lerpf(_beam_start_angle, _beam_end_angle, progress)
+	var ang: float = lerpf(beam_start_angle, beam_end_angle, progress)
 	beam_current_dir = Vector2(cos(ang), sin(ang)).normalized()
 	beam_sweep_updated.emit(true, false, Vector2(global_position.x, global_position.y), beam_current_dir)
 	if _state_timer <= 0.0:
@@ -482,6 +486,7 @@ func _process_beam_sweep(_delta: float) -> void:
 func _stop_beam_sweep() -> void:
 	beam_sweep_active = false
 	beam_sweep_telegraph = false
+	beam_telegraph_progress = 0.0
 	beam_sweep_updated.emit(false, false, Vector2(global_position.x, global_position.y), beam_current_dir)
 
 

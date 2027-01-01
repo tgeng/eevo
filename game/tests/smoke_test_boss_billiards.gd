@@ -3,7 +3,7 @@ extends SceneTree
 ## 06 / F7「镜子飞蛾 Boss · 司镜棱翁（D-75 去皮重写）」Headless 冒烟测试
 ## 覆盖：
 ## 1. 零台球残渣（无绿呢台面/6球袋/编号球/黑8/球杆）、28×16m 八角 SOLID(0) 零 BRITTLE 零尖刺、0.0g 重力
-## 2. 4 面 45° 银铜角镜双向折返（玩家 D-60 棱弹 & Boss 120° 聚光扫射幕共用 trace_optical_ray！）
+## 2. 4 面 45° 银铜角镜双向折返（玩家 D-60 棱弹 & Boss 54° 聚光扫射幕共用 trace_optical_ray！）
 ## 3. 1.6s 真时停穿晶狙击：动态延伸预览 + 4 / 9 / 14 / 18 HP (+ 3+晶核 2.0s 晕!) + time_scale 恢复 1.0
 ## 4. 招式互斥（PRISM_BOLT 与 SHARD_FAN 不抢 LB）+ 碎星连弹忽略 0.16s 空挥后摇 + 直击 1 / 穿晶 4 HP
 ## 5. B+RB 铁球喷气撞晶核：炸 6 HP + 清周围碎星 + 返还 50% 普通能量！
@@ -91,7 +91,7 @@ func _run_checks() -> void:
 		var ws := scene.get_node_or_null("Arena/" + wname) as WallSurface
 		_assert(ws != null and ws.surface_kind == WallSurface.SurfaceKind.SOLID, wname + " must be SOLID(0)")
 
-	# 2. 4 面 45° 银铜角镜双向折返（玩家棱弹 + Boss 120° 扫射光束均借角镜 90° 折返！）
+	# 2. 4 面 45° 银铜角镜双向折返（玩家棱弹 + Boss 54° 扫射光束均借角镜 90° 折返！）
 	boss._enter_state(BossBilliards.BossState.DORMANT, 0.0)
 	var ray_tr: Dictionary = scene.call("trace_optical_ray", Vector2(2.0, 13.8), Vector2.RIGHT, 1, 24.0, false)
 	_assert(int(ray_tr["mirror_bounces"]) >= 1, "Horizontal ray at y=13.8 must reflect off MirrorTR")
@@ -100,9 +100,18 @@ func _run_checks() -> void:
 		var reflected_dir: Vector2 = ((pts_tr[2] as Vector2) - (pts_tr[1] as Vector2)).normalized()
 		_assert(reflected_dir.y < -0.95 and absf(reflected_dir.x) < 0.1, "MirrorTR 45-deg bounce must redirect +X ray to -Y (got %s)" % str(reflected_dir))
 
-	# Boss 扫射光束同样调用 trace_optical_ray 折返四角镜！
+	# Boss 扫射光束同样调用 trace_optical_ray 折返四角镜，且扇区收紧至 <= 40° + 限 1 次折返 + 提前整片扇区预警 + 慢速扫过！
+	_assert(BossBilliards.BEAM_SWEEP_ARC_DEG <= 40.0, "BEAM_SWEEP_ARC_DEG must be tight (<= 40 deg, got %.1f)" % BossBilliards.BEAM_SWEEP_ARC_DEG)
+	_assert(BossBilliards.BEAM_TELEGRAPH_DUR >= 1.2, "BEAM_TELEGRAPH_DUR must give generous warning (>= 1.2s, got %.2f)" % BossBilliards.BEAM_TELEGRAPH_DUR)
+	_assert(BossBilliards.BEAM_SWEEP_ARC_DEG / BossBilliards.BEAM_SWEEP_DUR_P1 <= 16.0, "P1 beam angular speed must be <= 16 deg/s")
+	boss.start_beam_sweep()
+	_assert(scene._beam_sector_mesh != null and scene._beam_sector_mesh.visible, "Full beam sweep sector mesh must be visible during BEAM_TELEGRAPH")
+	_assert(scene._beam_edge_start != null and scene._beam_edge_start.visible and scene._beam_edge_end != null and scene._beam_edge_end.visible, "Sector boundary edge lines must be visible during BEAM_TELEGRAPH")
+	boss._stop_beam_sweep()
+	_assert(not scene._beam_sector_mesh.visible and not scene._beam_edge_start.visible and not scene._beam_edge_end.visible, "Sector warning visuals must hide when sweep stops")
+	boss._enter_state(BossBilliards.BossState.DORMANT, 0.0)
 	scene.call("_on_beam_sweep_updated", true, false, Vector2(2.0, 13.8), Vector2.RIGHT)
-	_assert(scene._current_beam_segments.size() >= 2, "Boss BEAM_SWEEP must produce reflected segments off 45-deg corner mirrors")
+	_assert(scene._current_beam_segments.size() == 2, "Boss BEAM_SWEEP must cap to 1 mirror bounce (2 segments, got %d)" % scene._current_beam_segments.size())
 	scene.call("_on_beam_sweep_updated", false, false, Vector2.ZERO, Vector2.RIGHT)
 
 	# 3. 1.6s 真时停 + 线性缩减箭头 + 穿晶动态延伸预览与 4 / 9 / 14 / 18 HP 实打验证！

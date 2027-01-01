@@ -62,8 +62,8 @@ const ORANGE_BOUNCE_MIN_NORMAL_SPEED: float = 0.8
 const ZERO_G_UP := Vector2(0.0, 1.0)
 const ZERO_G_AIM_TURN_SPEED: float = 16.0
 const ZERO_G_AIR_BRAKE_DECEL: float = 28.0 # 有空气 0g 按住 A 张伞高阻力快刹车（0.35s 内 11.4 -> ~2.0 m/s）
-const ZERO_G_AIR_COAST_DECEL: float = 2.4 # 有空气 0g 松开 A 收伞极低阻力远滑（滑停 ~27m）
-const ZERO_G_VACUUM_DAMP: float = 0.5 # 真空 0g 近乎惯性的极低漂浮微阻尼
+const ZERO_G_AIR_COAST_DECEL: float = 2.4 # 有空气 0g 松开 A 收伞空气阻力自然减速（~4.7s 停稳）
+const ZERO_G_VACUUM_DAMP: float = 0.0 # 真空 0g 完全无空气阻力，零减速纯惯性漂浮
 
 # 移动与跳跃参数（参考 Ori：起步急刹干脆，空中灵活不发飘）
 @export var gravity_dir: Vector3 = Vector3(0.0, -1.0, 0.0)
@@ -1088,9 +1088,10 @@ func _process_normal_air_ground(delta: float, move_x: float, just_jump: bool, ho
 
 
 ## D-76 / D-79：0.0g 失重双态物理
-## - 有空气（not in_vacuum）：点按 A 水母沿铃铛朝向推进；按住 A 张伞高阻力快刹车；松开 A 收伞低阻力远滑
-## - 真空（in_vacuum）：水母失效不扣蓝，按住/松开 A 均保持极低漂浮阻力，只能靠 RB 喷气或外力前进
-func _process_zero_g(delta: float, move_x: float, just_jump: bool, holding_jump: bool) -> void:
+## - 方向键只改变玩家自身朝向（_zero_g_aim_dir），绝不直接改变移动方向/速度
+## - 有空气（not in_vacuum）：点按 A 水母沿朝向推进；按住 A 张伞高阻力快刹车；松开 A 受空气阻力自然减速
+## - 真空（in_vacuum）：水母失效不扣蓝，完全无阻力（零减速纯惯性），只能靠 RB 喷气或外力改变速度
+func _process_zero_g(delta: float, _move_x: float, just_jump: bool, holding_jump: bool) -> void:
 	floor_snap_length = 0.0
 	var is_gliding: bool = false
 
@@ -1101,7 +1102,8 @@ func _process_zero_g(delta: float, move_x: float, just_jump: bool, holding_jump:
 			state_feedback.emit("真空中无空气，水母无法推进（请用 RB 喷气）", Color(0.84, 0.88, 0.96))
 		_jelly_pulse_timer = 0.0
 		current_state = MoveState.NORMAL
-		velocity = velocity.move_toward(Vector3.ZERO, ZERO_G_VACUUM_DAMP * delta)
+		if ZERO_G_VACUUM_DAMP > 0.0:
+			velocity = velocity.move_toward(Vector3.ZERO, ZERO_G_VACUUM_DAMP * delta)
 		_was_gliding = false
 		return
 
@@ -1133,12 +1135,8 @@ func _process_zero_g(delta: float, move_x: float, just_jump: bool, holding_jump:
 		current_state = MoveState.GLIDE
 		velocity = velocity.move_toward(Vector3.ZERO, ZERO_G_AIR_BRAKE_DECEL * delta)
 	else:
-		# 松开 A 收拢伞灯：低阻力远滑；速度低于 run_speed 时允许轻推左右微调漂移
-		if absf(move_x) > 0.05 and velocity.length() <= run_speed:
-			velocity.x = move_toward(velocity.x, move_x * run_speed, air_accel * delta)
-			velocity.y = move_toward(velocity.y, 0.0, ZERO_G_AIR_COAST_DECEL * delta)
-		else:
-			velocity = velocity.move_toward(Vector3.ZERO, ZERO_G_AIR_COAST_DECEL * delta)
+		# 松开 A 收拢伞灯：仅受空气阻力自然减速；方向键只转朝向，不影响移动方向
+		velocity = velocity.move_toward(Vector3.ZERO, ZERO_G_AIR_COAST_DECEL * delta)
 		current_state = MoveState.JELLY if _jelly_pulse_timer > 0.0 else MoveState.NORMAL
 
 	if _was_gliding and not is_gliding:

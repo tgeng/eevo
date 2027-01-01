@@ -37,8 +37,8 @@ const MAX_NORMAL_ENERGY: float = 100.0
 const ZERO_G_UP := Vector2(0.0, 1.0)
 const ZERO_G_AIM_TURN_SPEED: float = 16.0
 const ZERO_G_AIR_BRAKE_DECEL: float = 28.0 # 有空气 0g 按住 A 张伞高阻力快刹车（0.35s 内 11.2 -> ~1.9 m/s）
-const ZERO_G_AIR_COAST_DECEL: float = 2.4 # 有空气 0g 松开 A 收伞极低阻力远滑（滑停 ~26m）
-const ZERO_G_VACUUM_DAMP: float = 0.5 # 真空 0g 近乎惯性的极低漂浮微阻尼
+const ZERO_G_AIR_COAST_DECEL: float = 2.4 # 有空气 0g 松开 A 收伞空气阻力自然减速（~4.7s 停稳）
+const ZERO_G_VACUUM_DAMP: float = 0.0 # 真空 0g 完全无空气阻力，零减速纯惯性漂浮
 
 # D-79：真空标志（默认 false = 有空气增压态；兼容外部 air_zone.gd 调用 set_in_vacuum）
 @export var in_vacuum: bool = false
@@ -684,11 +684,12 @@ func set_in_vacuum(vacuum: bool) -> void:
 
 
 ## D-76 / D-79：0.0g 失重双态物理
-## - 有空气（not in_vacuum）：点按 A 水母沿铃铛朝向推进；按住 A 张伞高阻力快刹车；松开 A 收伞低阻力远滑
-## - 真空（in_vacuum）：水母失效不扣蓝，按住/松开 A 均保持极低漂浮阻力，只能靠 RB 喷气或外力前进
+## - 方向键只改变玩家自身朝向（_zero_g_aim_dir），绝不直接改变移动方向/速度
+## - 有空气（not in_vacuum）：点按 A 水母沿朝向推进；按住 A 张伞高阻力快刹车；松开 A 受空气阻力自然减速
+## - 真空（in_vacuum）：水母失效不扣蓝，完全无阻力（零减速纯惯性），只能靠 RB 喷气或外力改变速度
 func _process_zero_g(
 	delta: float,
-	aim_world: Vector3,
+	_aim_world: Vector3,
 	screen_right: Vector3,
 	screen_up: Vector3,
 	just_jump: bool,
@@ -703,7 +704,8 @@ func _process_zero_g(
 			state_feedback.emit("真空中无空气，水母无法推进（请用 RB 喷气）", Color(0.84, 0.88, 0.96))
 		_jelly_pulse_timer = 0.0
 		current_state = MoveState.ZERO_G_DRIFT
-		velocity = velocity.move_toward(Vector3.ZERO, ZERO_G_VACUUM_DAMP * delta)
+		if ZERO_G_VACUUM_DAMP > 0.0:
+			velocity = velocity.move_toward(Vector3.ZERO, ZERO_G_VACUUM_DAMP * delta)
 		return
 
 	# 点按 A / Space：沿瓷铃铛朝向 360° 注入水母推进速度（初帧直接 return，不被同帧张伞刹车吃掉）
@@ -725,13 +727,9 @@ func _process_zero_g(
 		velocity = velocity.move_toward(Vector3.ZERO, ZERO_G_AIR_BRAKE_DECEL * delta)
 		return
 
-	# 松开 A / Space：收拢伞灯，极低阻力远滑（低速时仍允许轻推方向键微漂）
+	# 松开 A / Space：仅受空气阻力自然减速；方向键只转朝向，不影响移动方向
 	current_state = MoveState.JELLY if _jelly_pulse_timer > 0.0 else MoveState.ZERO_G_DRIFT
-	if aim_world.length_squared() > 0.01 and velocity.length() <= zero_g_drift_speed:
-		var target_vel: Vector3 = aim_world.normalized() * zero_g_drift_speed
-		velocity = velocity.move_toward(target_vel, zero_g_accel * delta)
-	else:
-		velocity = velocity.move_toward(Vector3.ZERO, ZERO_G_AIR_COAST_DECEL * delta)
+	velocity = velocity.move_toward(Vector3.ZERO, ZERO_G_AIR_COAST_DECEL * delta)
 
 
 func _process_gravity_normal(

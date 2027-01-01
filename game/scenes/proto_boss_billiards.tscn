@@ -747,7 +747,7 @@ layout_mode = 2
 size_flags_horizontal = 3
 theme_override_colors/font_color = Color(0.96, 0.88, 0.62, 1)
 theme_override_font_size = 13
-text = "棱翼巡游（X/J 可斩 · 等招反制）"
+text = "棱翼巡游（★ 主打：等金球 [LB] 时停穿晶狙击！）"
 horizontal_alignment = 2
 
 [node name="TopRight" type="VBoxContainer" parent="HUD"]
@@ -769,5 +769,5 @@ text = "R 秒重打 (108/108)"
 layout_mode = 2
 theme_override_colors/font_color = Color(0.82, 0.90, 0.98, 0.94)
 theme_override_font_size = 12
-text = "LB 连弹/1.6s穿晶狙(4/9/14/18伤) · B+RB 撞晶核6伤返50%蓝 · B+LB 重锚10伤 · 砸阀1.1s · T退门"
+text = "★ 主反击：金球[LB]接 → 穿晶 4/9/14/18伤 ｜ 副：红激光重锚[B+LB] 10伤 · B+RB撞晶 6伤返蓝 · 蓝星[LB]连弹"
 horizontal_alignment = 2

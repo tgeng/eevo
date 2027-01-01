@@ -2,7 +2,7 @@ extends Node3D
 
 ## 06 / F7「镜子飞蛾 Boss · 司镜棱翁」（D-75 去皮重写 · 永久 0.0g 八角星核共振舱）总控脚本
 ## - 28m × 16m 八角星空观测舱（X ∈ [-14, 14], Y ∈ [0, 16]），四周 SOLID(0) 厚 >= 2.0m，零 BRITTLE、零尖刺
-## - 4 面斜切 45° 银铜角镜（双向折返：玩家 D-60 棱弹与 Boss 120° 聚光扫射幕共用同一光学光线追踪函数！）
+## - 4 面斜切 45° 银铜角镜（双向折返：玩家 D-60 棱弹与 Boss 36° 聚光扫射幕共用同一光学光线追踪函数！）
 ## - 5 颗悬浮八面体瓷金共鸣晶核（穿晶升伤 4→9→14→18 HP 并动态延伸下一段预览光线；B+RB 撞碎炸 6 HP 清弹返 50% 蓝！）
 ## - 2 只手动复压手轮阀（共享 22s CD；砸开/激活补满 12s 空气，骤入气流掀翼硬直 Boss 1.1s！）
 ## - 6 根黄铜抓钩锚柱（GrappleAnchor，P2 真空期 RT 飞渡保命！）
@@ -150,6 +150,12 @@ var _aim_dmg_label: Label3D = null
 var _beam_seg_pool: Array[MeshInstance3D] = []
 var _beam_bounce_dots: Array[MeshInstance3D] = []
 var _beam_core_mat: StandardMaterial3D = null
+var _beam_sector_mesh: MeshInstance3D = null
+var _beam_sector_imm: ImmediateMesh = null
+var _beam_sector_mat: StandardMaterial3D = null
+var _beam_edge_start: MeshInstance3D = null
+var _beam_edge_end: MeshInstance3D = null
+var _beam_edge_mat: StandardMaterial3D = null
 var _backdrop_mat: StandardMaterial3D = null
 var _current_beam_segments: Array[Dictionary] = []
 
@@ -470,7 +476,7 @@ func _clamp_player_inside_octagon() -> void:
 	player.global_position = Vector3(p.x, p.y, 0.0)
 
 
-## ── 核心公共光学光线追踪（玩家 D-60 棱弹 & Boss 120° 聚光扫射幕共用！）──
+## ── 核心公共光学光线追踪（玩家 D-60 棱弹 & Boss 36° 聚光扫射幕共用！）──
 func trace_optical_ray(start_pos: Vector2, dir: Vector2, max_bounces: int = 1, max_total_len: float = PRISM_BASE_LEN, extend_through_crystals: bool = true) -> Dictionary:
 	var p: Vector2 = start_pos
 	var d: Vector2 = dir.normalized() if dir.length_squared() > 0.0001 else Vector2.RIGHT
@@ -1090,13 +1096,19 @@ func _step_heavy_anchors(delta: float) -> void:
 			active_heavy_anchors.remove_at(i)
 
 
-## ── Boss 120° 聚光扫射幕（共用 trace_optical_ray 借 4 面 45° 银铜角镜折返！）──
+## ── Boss 36° 聚光扫射幕（整片扇区提前闪烁预警 + 限 1 次 45° 银铜角镜折返，防止满屏乱射无处可躲！）──
 func _on_beam_sweep_updated(active: bool, telegraph: bool, origin: Vector2, dir: Vector2) -> void:
 	if not active and not telegraph:
 		_current_beam_segments.clear()
 		_hide_beam_visuals()
 		return
-	var ray: Dictionary = trace_optical_ray(origin, dir, 3, 56.0, false)
+	var start_ang: float = boss.beam_start_angle if boss != null else atan2(dir.y, dir.x)
+	var end_ang: float = boss.beam_end_angle if boss != null else start_ang
+	var tele_prog: float = boss.beam_telegraph_progress if boss != null else 0.0
+	_update_beam_sector_visuals(origin, start_ang, end_ang, active, telegraph, tele_prog)
+
+	# 仅允许 1 次折返、总长 30m，避免光束来回反射 3~4 道把整个八角厅切成死角
+	var ray: Dictionary = trace_optical_ray(origin, dir, 1, 30.0, false)
 	var pts: Array = ray["points"]
 	_current_beam_segments.clear()
 	for i in range(pts.size() - 1):
@@ -1104,7 +1116,7 @@ func _on_beam_sweep_updated(active: bool, telegraph: bool, origin: Vector2, dir:
 
 	if _beam_core_mat != null:
 		if telegraph:
-			_beam_core_mat.albedo_color = Color(1.0, 0.82, 0.26, 0.42)
+			_beam_core_mat.albedo_color = Color(1.0, 0.86, 0.28, 0.55)
 		else:
 			_beam_core_mat.albedo_color = Color(1.0, 0.94, 0.62, 0.95)
 
@@ -1119,7 +1131,7 @@ func _on_beam_sweep_updated(active: bool, telegraph: bool, origin: Vector2, dir:
 			seg_mesh.visible = true
 			seg_mesh.position = Vector3(mid.x, mid.y, 0.16)
 			seg_mesh.rotation.z = atan2(diff.y, diff.x)
-			seg_mesh.scale = Vector3(len_seg, 0.28 if telegraph else 1.15, 1.0)
+			seg_mesh.scale = Vector3(len_seg, 0.24 if telegraph else 1.10, 1.0)
 		else:
 			_beam_seg_pool[i].visible = false
 
@@ -1130,6 +1142,75 @@ func _on_beam_sweep_updated(active: bool, telegraph: bool, origin: Vector2, dir:
 			_beam_bounce_dots[i].position = Vector3((b_pts[i] as Vector2).x, (b_pts[i] as Vector2).y, 0.22)
 		else:
 			_beam_bounce_dots[i].visible = false
+
+
+func _update_beam_sector_visuals(origin: Vector2, start_ang: float, end_ang: float, active: bool, telegraph: bool, tele_prog: float) -> void:
+	if _beam_sector_mesh == null or _beam_sector_imm == null:
+		return
+	if absf(end_ang - start_ang) < 0.001:
+		_beam_sector_mesh.visible = false
+		if _beam_edge_start != null:
+			_beam_edge_start.visible = false
+		if _beam_edge_end != null:
+			_beam_edge_end.visible = false
+		return
+
+	const SECTOR_STEPS: int = 24
+	var rim_pts: Array[Vector2] = []
+	for i in range(SECTOR_STEPS + 1):
+		var t: float = float(i) / float(SECTOR_STEPS)
+		var ang: float = lerpf(start_ang, end_ang, t)
+		var d := Vector2(cos(ang), sin(ang))
+		var r: Dictionary = trace_optical_ray(origin, d, 0, 30.0, false)
+		var r_pts: Array = r["points"]
+		var end_pt: Vector2 = r_pts[r_pts.size() - 1] if r_pts.size() >= 2 else (origin + d * 24.0)
+		rim_pts.append(end_pt)
+
+	_beam_sector_imm.clear_surfaces()
+	_beam_sector_imm.surface_begin(Mesh.PRIMITIVE_TRIANGLES)
+	var o3 := Vector3(origin.x, origin.y, 0.08)
+	for i in range(rim_pts.size() - 1):
+		var p1: Vector2 = rim_pts[i]
+		var p2: Vector2 = rim_pts[i + 1]
+		_beam_sector_imm.surface_add_vertex(o3)
+		_beam_sector_imm.surface_add_vertex(Vector3(p1.x, p1.y, 0.08))
+		_beam_sector_imm.surface_add_vertex(Vector3(p2.x, p2.y, 0.08))
+	_beam_sector_imm.surface_end()
+	_beam_sector_mesh.visible = true
+
+	if _beam_sector_mat != null:
+		if telegraph:
+			# 预警阶段整片扇区明显闪烁，临近发射逐渐加速闪亮并偏暖橙提醒玩家快避开
+			var pulse_hz: float = lerpf(4.0, 11.0, tele_prog)
+			var pulse: float = 0.5 + 0.5 * sin(Time.get_ticks_msec() * 0.001 * pulse_hz * TAU)
+			var base_col: Color = Color(1.0, 0.78, 0.22).lerp(Color(1.0, 0.36, 0.16), tele_prog)
+			base_col.a = lerpf(0.14, 0.34, pulse) + 0.06 * tele_prog
+			_beam_sector_mat.albedo_color = base_col
+		else:
+			# 扫射中保留淡扇区底影，方便看清扫射终点边界
+			_beam_sector_mat.albedo_color = Color(1.0, 0.68, 0.22, 0.10)
+
+	if _beam_edge_mat != null:
+		if telegraph:
+			var edge_pulse: float = 0.5 + 0.5 * sin(Time.get_ticks_msec() * 0.001 * 8.0 * TAU)
+			_beam_edge_mat.albedo_color = Color(1.0, 0.90, 0.36, lerpf(0.62, 0.96, edge_pulse))
+		else:
+			_beam_edge_mat.albedo_color = Color(1.0, 0.80, 0.34, 0.38)
+
+	_place_sector_edge_mesh(_beam_edge_start, origin, rim_pts[0])
+	_place_sector_edge_mesh(_beam_edge_end, origin, rim_pts[rim_pts.size() - 1])
+
+
+func _place_sector_edge_mesh(edge_mesh: MeshInstance3D, origin: Vector2, tip: Vector2) -> void:
+	if edge_mesh == null:
+		return
+	var diff: Vector2 = tip - origin
+	var seg_len: float = maxf(0.1, diff.length())
+	var mid: Vector2 = (origin + tip) * 0.5
+	edge_mesh.visible = true
+	edge_mesh.position = Vector3(mid.x, mid.y, 0.12)
+	edge_mesh.rotation.z = atan2(diff.y, diff.x)
+	edge_mesh.scale = Vector3(seg_len, 1.0, 1.0)
 
 
 func _check_beam_player_hit() -> void:
@@ -1567,6 +1648,37 @@ func _build_beam_pool() -> void:
 		beam_vfx_root.add_child(d)
 		_beam_bounce_dots.append(d)
 
+	# 整片扫射扇区预警填充 + 两条边界线
+	_beam_sector_imm = ImmediateMesh.new()
+	_beam_sector_mat = StandardMaterial3D.new()
+	_beam_sector_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	_beam_sector_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	_beam_sector_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	_beam_sector_mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+	_beam_sector_mat.albedo_color = Color(1.0, 0.78, 0.22, 0.24)
+	_beam_sector_mesh = MeshInstance3D.new()
+	_beam_sector_mesh.mesh = _beam_sector_imm
+	_beam_sector_mesh.material_override = _beam_sector_mat
+	_beam_sector_mesh.visible = false
+	beam_vfx_root.add_child(_beam_sector_mesh)
+
+	_beam_edge_mat = StandardMaterial3D.new()
+	_beam_edge_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	_beam_edge_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	_beam_edge_mat.albedo_color = Color(1.0, 0.90, 0.36, 0.85)
+	var edge_box := BoxMesh.new()
+	edge_box.size = Vector3(1.0, 0.14, 0.06)
+	_beam_edge_start = MeshInstance3D.new()
+	_beam_edge_start.mesh = edge_box
+	_beam_edge_start.set_surface_override_material(0, _beam_edge_mat)
+	_beam_edge_start.visible = false
+	beam_vfx_root.add_child(_beam_edge_start)
+	_beam_edge_end = MeshInstance3D.new()
+	_beam_edge_end.mesh = edge_box
+	_beam_edge_end.set_surface_override_material(0, _beam_edge_mat)
+	_beam_edge_end.visible = false
+	beam_vfx_root.add_child(_beam_edge_end)
+
 
 func _refresh_aim_preview_visuals() -> void:
 	if not aim_freeze_active or player == null:
@@ -1639,6 +1751,12 @@ func _hide_beam_visuals() -> void:
 		s.visible = false
 	for d in _beam_bounce_dots:
 		d.visible = false
+	if _beam_sector_mesh != null:
+		_beam_sector_mesh.visible = false
+	if _beam_edge_start != null:
+		_beam_edge_start.visible = false
+	if _beam_edge_end != null:
+		_beam_edge_end.visible = false
 
 
 func _color_for_pierce_count(c_cnt: int) -> Color:
