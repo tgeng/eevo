@@ -1,84 +1,80 @@
 extends Node3D
 
-## A4「深碧绒石星盘球台厅 · 0.0g 失重斯诺克台球」（F7 原型）总控脚本
-## 与 F6 弹球大厅（1.0g 狂闹撞柱海）形成彻底“一疯一静”反差：
-## - 永久 0.0g 真空深碧绒石台面（26.0m × 14.0m，四周 1.5m 厚 SOLID(0) 实体黄铜库边，零 BRITTLE 承重墙，零深渊尖刺）
-## - 固定全景稳镜 (0.0, 7.0, 22.8) fov=42°，零晃晕
-## - 6 口星渊球袋（四角 + 上下中），只吸球不吸人（D-40 零死坑）
-## - 1 银白母球 + 6 彩玉球 + 1 压轴黑 8 球（纯解析 2D 多子步弹性圆碰撞，60fps 零穿墙）
-## - 真时停 1.3s（Engine.time_scale = 0.0 + 真实墙钟）+ 缩短金箭头 + 实时 2 次反库虚线轨迹 + 传球目标虚线
-## - 彩玉入袋 8 HP（2.2s 连袋暴击 12 HP）+ 满蓝 + 1 爆槽；清光彩球黑 8 亮金解锁 -> 20 HP 核爆清台！
-## - 未清彩球误进黑 8 安全归位无罚死（D-31）；Boss 失误进球不掉自身血（D-68）
+## 06 / F7「镜子飞蛾 Boss · 司镜棱翁」（D-75 去皮重写 · 永久 0.0g 八角星核共振舱）总控脚本
+## - 28m × 16m 八角星空观测舱（X ∈ [-14, 14], Y ∈ [0, 16]），四周 SOLID(0) 厚 >= 2.0m，零 BRITTLE、零尖刺
+## - 4 面斜切 45° 银铜角镜（双向折返：玩家 D-60 棱弹与 Boss 120° 聚光扫射幕共用同一光学光线追踪函数！）
+## - 5 颗悬浮八面体瓷金共鸣晶核（穿晶升伤 4→9→14→18 HP 并动态延伸下一段预览光线；B+RB 撞碎炸 6 HP 清弹返 50% 蓝！）
+## - 2 只手动复压手轮阀（共享 22s CD；砸开/激活补满 12s 空气，骤入气流掀翼硬直 Boss 1.1s！）
+## - 6 根黄铜抓钩锚柱（GrappleAnchor，P2 真空期 RT 飞渡保命！）
+## - P1 常压 0.0g（A 水母 + 按住 A 刹车）；P2（54 HP）循环「有气 12s ↔ 真空 8s」（in_vacuum=true）
+## - D-60 真时停 1.6s（Engine.time_scale = 0.0 + 真实墙钟 + 线性缩减箭头 + 1 次镜反动态穿晶延伸预览）
 
-const TABLE_MIN_X: float = -13.0
-const TABLE_MAX_X: float = 13.0
-const TABLE_MIN_Y: float = 0.0
-const TABLE_MAX_Y: float = 14.0
+const CHAMBER_MIN_X: float = -14.0
+const CHAMBER_MAX_X: float = 14.0
+const CHAMBER_MIN_Y: float = 0.0
+const CHAMBER_MAX_Y: float = 16.0
+const CORNER_BEVEL: float = 4.2
 
-const CUE_RADIUS: float = 0.42
-const COLOR_RADIUS: float = 0.40
-const BLACK8_RADIUS: float = 0.44
-const POCKET_CAPTURE_RADIUS: float = 0.96
-const POCKET_PULL_RADIUS: float = 1.90
-const VORTEX_PULL_MULT: float = 1.65
+const CRYSTAL_RADIUS: float = 0.72
+const CRYSTAL_RESPAWN_DURATION: float = 6.5
+const CRYSTAL_SMASH_CLEAR_RADIUS: float = 7.5
+const CRYSTAL_SMASH_ENERGY_REFUND_RATIO: float = 0.50
 
-# 6 口星渊球袋：四角 + 上下中
-const POCKET_POSITIONS: Array[Vector2] = [
-	Vector2(-12.35, 13.35),
-	Vector2(0.0, 13.55),
-	Vector2(12.35, 13.35),
-	Vector2(-12.35, 0.65),
-	Vector2(0.0, 0.45),
-	Vector2(12.35, 0.65),
-]
+const VALVE_RADIUS: float = 1.15
+const VALVE_SHARED_COOLDOWN: float = 22.0
+const AIR_PHASE_DURATION: float = 12.0
+const VACUUM_PHASE_DURATION: float = 8.0
 
-const CUE_HOME_POS := Vector2(-7.4, 7.0)
-const BLACK8_HOME_POS := Vector2(3.8, 7.0)
-const BLACK8_CENTER_SPOT := Vector2(0.0, 7.0)
+const PRISM_FREEZE_DURATION: float = 1.60
+const PRISM_BOLT_SPEED: float = 29.0
+const PRISM_BASE_LEN: float = 24.0
+const PRISM_CRYSTAL_LEN_BONUS: float = 14.0
+const PRISM_DAMAGE_TABLE: Array[int] = [4, 9, 14, 18]
 
-# P1 开局 6 颗彩玉球（清晰色盲友好高对比色相 + 整洁几何三角阵）
-const P1_COLOR_BALL_SPECS: Array[Dictionary] = [
-	{"pos": Vector2(1.8, 7.0), "color": Color(0.92, 0.28, 0.26), "name": "绯玉红"},
-	{"pos": Vector2(2.8, 7.6), "color": Color(0.98, 0.78, 0.24), "name": "琥珀金"},
-	{"pos": Vector2(2.8, 6.4), "color": Color(0.24, 0.88, 0.82), "name": "青瓷青"},
-	{"pos": Vector2(3.8, 8.2), "color": Color(0.28, 0.56, 0.96), "name": "湛蓝玉"},
-	{"pos": Vector2(3.8, 5.8), "color": Color(0.76, 0.36, 0.90), "name": "绛紫玉"},
-	{"pos": Vector2(4.8, 7.0), "color": Color(0.32, 0.86, 0.42), "name": "莲翠绿"},
-]
+const HEAVY_ANCHOR_RETURN_SPEED: float = 28.0
+const SHARD_DEFLECT_SPEED: float = 23.0
+const CHAIN_PARRY_BUFFER_DUR: float = 0.24
+const CHAIN_PARRY_SCAN_RADIUS: float = 4.6
 
-# P2「重摆残局」4 颗彩玉球（4×8=32 HP -> 36-32=4 HP，留足压轴黑 8 亮金 20 HP 核爆清台！）
-const P2_RERACK_POSITIONS: Array[Vector2] = [
-	Vector2(-2.2, 8.8),
-	Vector2(2.2, 8.8),
-	Vector2(-2.2, 5.2),
-	Vector2(2.2, 5.2),
-]
-
-const BALL_RESTITUTION: float = 0.96
-const WALL_RESTITUTION: float = 0.94
-const ZERO_G_DRAG: float = 0.42
-const STOP_SPEED_EPS: float = 0.12
-
-const AIM_FREEZE_DURATION: float = 1.30
-const AIM_SHOT_SPEED: float = 24.5
-const HEAVY_BREAK_SPEED: float = 28.0
-const COMBO_WINDOW: float = 2.20
-const MAX_TRAJ_LEN: float = 44.0
-
-const CUE_DASH_POOL: int = 72
-const TARGET_DASH_POOL: int = 18
-const PLAYER_SPAWN_POS := Vector3(-9.6, 7.0, 0.0)
-
+const PLAYER_SPAWN_POS := Vector3(-9.2, 8.0, 0.0)
 const MIX_RATE: float = 44100.0
+
+const CRYSTAL_SPOTS: Array[Vector2] = [
+	Vector2(-5.5, 11.4),
+	Vector2(5.5, 11.4),
+	Vector2(0.0, 8.0),
+	Vector2(-5.5, 4.6),
+	Vector2(5.5, 4.6),
+]
+
+const VALVE_POSITIONS: Array[Vector2] = [
+	Vector2(-13.15, 5.8),
+	Vector2(13.15, 5.8),
+]
+
+const GRAPPLE_ANCHOR_POSITIONS: Array[Vector3] = [
+	Vector3(-8.8, 12.0, 0.0),
+	Vector3(0.0, 13.0, 0.0),
+	Vector3(8.8, 12.0, 0.0),
+	Vector3(-8.8, 4.0, 0.0),
+	Vector3(0.0, 3.0, 0.0),
+	Vector3(8.8, 4.0, 0.0),
+]
+
+# 8 面八角光学边界（4 轴向墙 + 4 斜切 45° 银铜角镜，point 为内壁点，normal 指向舱内）
+var _chamber_planes: Array[Dictionary] = []
 
 @onready var player: EevoPlayer = $EevoPlayer
 @onready var boss: BossBilliards = $BossBilliards
 @onready var camera: Camera3D = $Camera3D
 @onready var audio_chime: AudioChime = $AudioChime
-@onready var table_decor_root: Node3D = $TableDecor
-@onready var balls_root: Node3D = $Balls
-@onready var pockets_root: Node3D = $Pockets
-@onready var trajectory_root: Node3D = $TrajectoryVFX
+@onready var chamber_decor_root: Node3D = $ChamberDecor
+@onready var crystals_root: Node3D = $Crystals
+@onready var valves_root: Node3D = $Valves
+@onready var anchors_root: Node3D = $GrappleAnchors
+@onready var projectiles_root: Node3D = $Projectiles
+@onready var beam_vfx_root: Node3D = $BeamVFX
+@onready var preview_vfx_root: Node3D = $OpticalPreviewVFX
 @onready var escape_door_area: Area3D = $Arena/EscapeZone
 
 # HUD 节点
@@ -91,41 +87,49 @@ const MIX_RATE: float = 44100.0
 @onready var boss_hp_bar: ProgressBar = $HUD/BossBarWrap/Panel/VBox/HpBarWrap/BossHpBar
 @onready var boss_hp_text: Label = $HUD/BossBarWrap/Panel/VBox/HpBarWrap/BossHpText
 @onready var boss_phase_label: Label = $HUD/BossBarWrap/Panel/VBox/Header/PhaseLabel
-@onready var balls_left_label: Label = $HUD/BossBarWrap/Panel/VBox/MetaRow/BallsLabel
-@onready var black8_label: Label = $HUD/BossBarWrap/Panel/VBox/MetaRow/Black8Label
-@onready var combo_label: Label = $HUD/BossBarWrap/Panel/VBox/MetaRow/ComboLabel
+@onready var atmosphere_label: Label = $HUD/BossBarWrap/Panel/VBox/MetaRow/AtmosphereLabel
+@onready var valve_label: Label = $HUD/BossBarWrap/Panel/VBox/MetaRow/ValveLabel
+@onready var crystal_label: Label = $HUD/BossBarWrap/Panel/VBox/MetaRow/CrystalLabel
 @onready var boss_state_label: Label = $HUD/BossBarWrap/Panel/VBox/MetaRow/BossStateLabel
 @onready var retry_button: Button = $HUD/TopRight/RetryButton
 @onready var flash_overlay: ColorRect = $HUD/FlashOverlay
 
-# 台球核心数据与统计（供 HUD 与冒烟测试直接核对）
-var balls: Array[Dictionary] = []
-var black8_unlocked: bool = false
-var combo_timer: float = 0.0
-var combo_count: int = 0
-var vortex_timer: float = 0.0
-var color_balls_pocketed: int = 0
-var black8_foul_resets: int = 0
-var last_pocket_damage: int = 0
-var last_black8_damage: int = 0
-var shot_count: int = 0
+# 机关与投射物状态
+var crystals: Array[Dictionary] = []
+var valves: Array[Dictionary] = []
+var grapple_anchors: Array[GrappleAnchor] = []
+var active_shards: Array[Dictionary] = []
+var active_player_bolts: Array[Dictionary] = []
+var active_heavy_anchors: Array[Dictionary] = []
+var active_incoming_prism_orb: EnemyProjectile = null
 
-# 真时停 2 次反库瞄准运行态
+# 大气循环与手轮阀共享冷却
+var vacuum_cycle_enabled: bool = false
+var vacuum_phase: bool = false
+var atmosphere_timer: float = AIR_PHASE_DURATION
+var valve_cooldown_timer: float = 0.0
+var last_valve_activation_ok: bool = false
+
+# D-60 1.6s 真时停穿晶折射瞄准
 var aim_freeze_active: bool = false
 var aim_timer: float = 0.0
-var aim_ball_idx: int = 0
 var aim_dir: Vector2 = Vector2.RIGHT
 var aim_last_ticks_usec: int = 0
 var aim_require_lb_release: bool = false
-var aim_require_b_release: bool = false
-var aim_reentry_cd: float = 0.0
-var last_trajectory: Dictionary = {}
+var last_preview_ray: Dictionary = {}
+var last_prism_damage: int = 0
+var last_shard_damage: int = 0
+var last_crystal_smash_damage: int = 0
+var last_anchor_return_damage: int = 0
 var _aim_confirm_was_down: Dictionary = {}
 
-# 辅助输入边沿与视觉池
+# 连弹缓冲与输入边沿
+var _chain_parry_buffer: float = 0.0
+var _chain_parry_combo: int = 0
 var _lb_was_down: bool = false
-var _attack_was_down: bool = false
-var _iron_was_down: bool = false
+var _atk_was_down: bool = false
+var _chime_was_down: bool = false
+var _beam_hit_cd: float = 0.0
 var _escape_grace_timer: float = 0.6
 var _quit_confirm_timer: float = 0.0
 var _toast_timer: float = 0.0
@@ -133,41 +137,47 @@ var _shake_timer: float = 0.0
 var _shake_strength: float = 0.0
 var _shake_duration: float = 0.14
 var _hitstop_active: bool = false
-var _orbit_time: float = 0.0
+var _anim_time: float = 0.0
 var _sys_font: SystemFont = null
 var _hp_pips: Array[ColorRect] = []
-var _pocket_rings: Array[Node3D] = []
-var _cue_dash_pool: Array[MeshInstance3D] = []
-var _target_dash_pool: Array[MeshInstance3D] = []
-var _bounce_markers: Array[MeshInstance3D] = []
-var _ghost_ring: MeshInstance3D = null
+
+# 视觉池
+var _preview_dash_pool: Array[MeshInstance3D] = []
+var _preview_bounce_markers: Array[MeshInstance3D] = []
 var _aim_arrow: Node3D = null
 var _aim_arrow_mat: StandardMaterial3D = null
-var _pocket_cd_player: float = 0.0
-var _clack_sound_cd: float = 0.0
+var _aim_dmg_label: Label3D = null
+var _beam_seg_pool: Array[MeshInstance3D] = []
+var _beam_bounce_dots: Array[MeshInstance3D] = []
+var _beam_core_mat: StandardMaterial3D = null
+var _backdrop_mat: StandardMaterial3D = null
+var _current_beam_segments: Array[Dictionary] = []
 
-# 独立轻量玉球清脆 *嗒!* ASMR 合成器（不修改 audio_chime.gd，_exit_tree 安全停播）
-var _clack_player: AudioStreamPlayer = null
-var _clack_playback: AudioStreamGeneratorPlayback = null
-var _clack_voices: Array[Dictionary] = []
+# 独立轻量水晶/棱镜清鸣合成器
+var _sfx_player: AudioStreamPlayer = null
+var _sfx_playback: AudioStreamGeneratorPlayback = null
+var _sfx_voices: Array[Dictionary] = []
 
 
 func _ready() -> void:
 	_sys_font = _create_cjk_system_font()
-	_setup_jade_clack_audio()
+	_init_chamber_planes()
+	_setup_prism_sfx()
 	_build_hp_pips()
-	_build_table_decor()
-	_build_pockets_visuals()
-	_build_trajectory_pool()
-	_init_opening_rack()
+	_build_chamber_decor()
+	_build_crystals()
+	_build_valves()
+	_build_grapple_anchors()
+	_build_preview_pool()
+	_build_beam_pool()
 	_apply_cjk_system_font()
 
-	# 永久 0.0g 真空失重星盘球厅 + 固定全景稳镜（严守 D-18 / D-49）
 	if player != null:
 		player.audio_chime = audio_chime
 		player.gravity_strength = 0.0
 		player.gravity_dir = Vector3.ZERO
 		player.flipper_override_active = false
+		player.set_in_vacuum(false)
 		player.respawn_position = PLAYER_SPAWN_POS
 		player.global_position = PLAYER_SPAWN_POS
 		player.velocity = Vector3.ZERO
@@ -178,16 +188,19 @@ func _ready() -> void:
 		player.respawn_flash_requested.connect(_on_respawn_flash)
 
 	if camera != null:
-		camera.position = Vector3(0.0, 7.0, 22.8)
+		camera.position = Vector3(0.0, 8.0, 25.2)
 		camera.fov = 42.0
 
 	if boss != null:
 		boss.audio_chime = audio_chime
 		boss.set_player_ref(player)
+		boss.set_mutex_callbacks(Callable(self, "has_active_prism_bolt"), Callable(self, "has_active_shards"))
 		boss.hp_changed.connect(_on_boss_hp_changed)
 		boss.phase_changed.connect(_on_boss_phase_changed)
-		boss.re_rack_requested.connect(_on_re_rack_requested)
-		boss.heavy_arc_parried.connect(_on_boss_heavy_arc_parried)
+		boss.shard_volley_requested.connect(_on_shard_volley_requested)
+		boss.prism_bolt_requested.connect(_on_prism_bolt_requested)
+		boss.anchor_heavy_requested.connect(_on_anchor_heavy_requested)
+		boss.beam_sweep_updated.connect(_on_beam_sweep_updated)
 		boss.defeated_signal.connect(_on_boss_defeated)
 		boss.boss_feedback.connect(_show_toast)
 		boss.camera_shake_requested.connect(_on_camera_shake)
@@ -200,30 +213,65 @@ func _ready() -> void:
 
 	_refresh_player_hud()
 	_refresh_boss_hud()
-	_show_toast("0.0g 星盘台球厅！靠近球按 LB / X / B 蓄挥 → 真时停 2 次反库虚线瞄准！", Color(0.46, 0.96, 0.88))
+	_show_toast("06 · 镜子飞蛾！接金棱弹进 1.6s 穿晶狙 · LB 连弹碎星 · B+RB 撞晶返蓝！", Color(0.56, 0.96, 1.0))
 
 
 func _exit_tree() -> void:
-	# 安全铁律：无条件恢复 Engine.time_scale = 1.0 并停播独立玉球合成器
+	# 安全铁律：无条件恢复 Engine.time_scale = 1.0 并清理音频缓冲
 	aim_freeze_active = false
 	Engine.time_scale = 1.0
-	_clack_voices.clear()
-	_clack_playback = null
-	if _clack_player != null:
-		_clack_player.stop()
-		_clack_player.stream = null
+	_sfx_voices.clear()
+	_sfx_playback = null
+	if _sfx_player != null:
+		_sfx_player.stop()
+		_sfx_player.stream = null
+
+
+func _init_chamber_planes() -> void:
+	var inv_s2: float = 1.0 / sqrt(2.0)
+	_chamber_planes = [
+		{"point": Vector2(0.0, CHAMBER_MIN_Y), "normal": Vector2(0.0, 1.0), "is_mirror": false, "name": &"floor"},
+		{"point": Vector2(0.0, CHAMBER_MAX_Y), "normal": Vector2(0.0, -1.0), "is_mirror": false, "name": &"ceiling"},
+		{"point": Vector2(CHAMBER_MIN_X, 8.0), "normal": Vector2(1.0, 0.0), "is_mirror": false, "name": &"left_wall"},
+		{"point": Vector2(CHAMBER_MAX_X, 8.0), "normal": Vector2(-1.0, 0.0), "is_mirror": false, "name": &"right_wall"},
+		{"point": Vector2(CHAMBER_MIN_X + CORNER_BEVEL * 0.5, CHAMBER_MAX_Y - CORNER_BEVEL * 0.5), "normal": Vector2(inv_s2, -inv_s2), "is_mirror": true, "name": &"mirror_tl"},
+		{"point": Vector2(CHAMBER_MAX_X - CORNER_BEVEL * 0.5, CHAMBER_MAX_Y - CORNER_BEVEL * 0.5), "normal": Vector2(-inv_s2, -inv_s2), "is_mirror": true, "name": &"mirror_tr"},
+		{"point": Vector2(CHAMBER_MIN_X + CORNER_BEVEL * 0.5, CHAMBER_MIN_Y + CORNER_BEVEL * 0.5), "normal": Vector2(inv_s2, inv_s2), "is_mirror": true, "name": &"mirror_bl"},
+		{"point": Vector2(CHAMBER_MAX_X - CORNER_BEVEL * 0.5, CHAMBER_MIN_Y + CORNER_BEVEL * 0.5), "normal": Vector2(-inv_s2, inv_s2), "is_mirror": true, "name": &"mirror_br"},
+	]
+
+
+func has_active_prism_bolt() -> bool:
+	if aim_freeze_active:
+		return true
+	if active_incoming_prism_orb != null and is_instance_valid(active_incoming_prism_orb) and not active_incoming_prism_orb.is_queued_for_deletion():
+		return true
+	return not active_player_bolts.is_empty()
+
+
+func has_active_shards() -> bool:
+	for s in active_shards:
+		if not bool(s["reflected"]):
+			return true
+	return false
+
+
+func active_crystal_count() -> int:
+	var n: int = 0
+	for c in crystals:
+		if bool(c["active"]):
+			n += 1
+	return n
 
 
 func _process(delta: float) -> void:
-	# 推进轻量玉球 *嗒!* 音频缓冲
-	_tick_jade_clack_audio()
+	_tick_prism_sfx()
 
-	# 若主角刚用 LB 吞入 Boss 星玉弹（D-60，此时 time_scale == 0.0 不跑 _physics_process），立刻在 _process 升级为 1.3s 2 次反库瞄准！
+	# 若主角刚用 LB 吞入主星核棱弹（time_scale == 0.0），立刻升级为 1.6s 穿晶折返瞄准！
 	if player != null and player.has_swallowed_projectile and not aim_freeze_active:
-		_promote_swallowed_orb_to_aim_freeze()
+		_promote_swallowed_prism_to_aim_freeze()
 		return
 
-	# 真时停期间 delta == 0.0，必须以真实墙上时钟推进 1.3s 瞄准倒计时与箭头缩短！
 	if aim_freeze_active:
 		var now_usec: int = Time.get_ticks_usec()
 		var raw_dt: float = clampf(float(now_usec - aim_last_ticks_usec) / 1000000.0, 0.0, 0.1)
@@ -231,7 +279,7 @@ func _process(delta: float) -> void:
 		tick_aim_freeze(raw_dt)
 		return
 
-	_orbit_time += delta
+	_anim_time += delta
 	_update_visuals(delta)
 	_update_camera_shake(delta)
 	if boss != null and boss_state_label != null:
@@ -259,22 +307,18 @@ func _physics_process(delta: float) -> void:
 		tick_aim_freeze(0.0)
 		return
 
-	aim_reentry_cd = maxf(0.0, aim_reentry_cd - delta)
 	_escape_grace_timer = maxf(0.0, _escape_grace_timer - delta)
-	_pocket_cd_player = maxf(0.0, _pocket_cd_player - delta)
-	_clack_sound_cd = maxf(0.0, _clack_sound_cd - delta)
-	if combo_timer > 0.0:
-		combo_timer = maxf(0.0, combo_timer - delta)
-		if combo_timer == 0.0:
-			combo_count = 0
-	if vortex_timer > 0.0:
-		vortex_timer = maxf(0.0, vortex_timer - delta)
+	_beam_hit_cd = maxf(0.0, _beam_hit_cd - delta)
+	_chain_parry_buffer = maxf(0.0, _chain_parry_buffer - delta)
 
-	_apply_zero_g_swim(delta)
-	_check_player_aim_triggers()
-	_resolve_player_ball_collisions()
-	_step_billiards_physics(delta)
-	_update_ball_meshes(delta)
+	step_atmosphere(delta)
+	_clamp_player_inside_octagon()
+	_handle_player_actions(delta)
+	_step_crystals(delta)
+	_step_shards(delta)
+	_step_player_prism_bolts(delta)
+	_step_heavy_anchors(delta)
+	_check_beam_player_hit()
 
 
 func _unhandled_input(event: InputEvent) -> void:
@@ -291,125 +335,276 @@ func _unhandled_input(event: InputEvent) -> void:
 		get_viewport().set_input_as_handled()
 
 
-## ── 永久 0.0g 优雅悬浮游动（不改 eevo_player.gd，静止时平滑归零保留 D-35 回能）──
-func _apply_zero_g_swim(delta: float) -> void:
+## ── 大气呼吸周期：P1 常压 / P2 有气 12s ↔ 真空 8s + 手轮阀共享 22s CD ──
+func step_atmosphere(delta: float) -> void:
+	if valve_cooldown_timer > 0.0:
+		valve_cooldown_timer = maxf(0.0, valve_cooldown_timer - delta)
+
+	if not vacuum_cycle_enabled or (boss != null and boss.is_defeated):
+		vacuum_phase = false
+		if player != null and player.in_vacuum:
+			player.set_in_vacuum(false)
+		return
+
+	atmosphere_timer -= delta
+	if atmosphere_timer <= 0.0:
+		vacuum_phase = not vacuum_phase
+		atmosphere_timer = VACUUM_PHASE_DURATION if vacuum_phase else AIR_PHASE_DURATION
+		if player != null:
+			player.set_in_vacuum(vacuum_phase)
+		if vacuum_phase:
+			_show_toast("⚠ 抽气真空 8.0s！A水母失效 → 用 RB喷气 / RT锚柱 / 砸手轮阀！", Color(0.72, 0.78, 1.0))
+			_play_sfx(280.0, 120.0, 0.42, 6.0, 0.34)
+		else:
+			_show_toast("✓ 舱压恢复 12.0s！水母 360° 与张伞刹车就绪！", Color(0.52, 0.98, 0.90))
+			_play_sfx(420.0, 680.0, 0.32, 8.0, 0.28)
+
+
+## 激活/砸开手动复压手轮阀（共享 22s CD → 补 12s 空气 + 气流掀翻飞蛾翼硬直 1.1s！）
+func try_activate_valve(valve_idx: int) -> bool:
+	last_valve_activation_ok = false
+	if valve_idx < 0 or valve_idx >= valves.size():
+		return false
+	if valve_cooldown_timer > 0.0:
+		_show_toast("手轮阀充能中（共享冷却 %.1fs）" % valve_cooldown_timer, Color(0.96, 0.74, 0.38))
+		return false
+
+	valve_cooldown_timer = VALVE_SHARED_COOLDOWN
+	vacuum_phase = false
+	atmosphere_timer = AIR_PHASE_DURATION
+	if player != null:
+		player.set_in_vacuum(false)
+
+	var v_pos: Vector2 = valves[valve_idx]["pos"]
+	var push_dir: Vector2 = Vector2(1.0, 0.0) if v_pos.x < 0.0 else Vector2(-1.0, 0.0)
+	if boss != null and not boss.is_defeated:
+		boss.apply_air_gust_stagger(BossBilliards.AIR_GUST_STAGGER, push_dir)
+
+	_spawn_ring_burst(Vector3(v_pos.x, v_pos.y, 0.25), Color(0.46, 0.98, 0.96), 4.8, 0.48)
+	_spawn_ring_burst(Vector3(0.0, 8.0, 0.15), Color(0.58, 0.96, 1.0), 8.2, 0.55)
+	_play_sfx(520.0, 1180.0, 0.44, 5.5, 0.40)
+	_on_camera_shake(0.20, 0.18)
+	last_valve_activation_ok = true
+	_show_toast("嘶——！手轮阀复压 12s 空气 + 气流掀翼硬直 Boss 1.1s！(双阀CD 22s)", Color(0.50, 1.0, 0.92))
+	return true
+
+
+## ── 玩家操作联动：容错连弹缓冲（忽略 0.16s 后摇）、X/J 砸阀、B+RB 撞晶核返 50% 蓝 ──
+func _handle_player_actions(_delta: float) -> void:
+	if player == null or not is_instance_valid(player):
+		return
+	var lb_down: bool = Input.is_action_pressed(&"bell_tuck")
+	var atk_down: bool = Input.is_action_pressed(&"attack")
+	var chime_down: bool = Input.is_action_pressed(&"chime")
+	var iron_down: bool = Input.is_action_pressed(&"iron_ball")
+	var just_lb: bool = lb_down and not _lb_was_down
+	var just_atk: bool = atk_down and not _atk_was_down
+	var just_chime: bool = chime_down and not _chime_was_down
+	_lb_was_down = lb_down
+	_atk_was_down = atk_down
+	_chime_was_down = chime_down
+
+	var p_pos := Vector2(player.global_position.x, player.global_position.y)
+
+	# 1. 碎星连弹容错缓冲：存在在飞碎星时，按 LB 忽略 0.16s 空挥后摇，保持丝滑连弹 *叮叮叮*！
+	if just_lb and not iron_down:
+		_chain_parry_buffer = CHAIN_PARRY_BUFFER_DUR
+		if has_shard_within(p_pos, CHAIN_PARRY_SCAN_RADIUS):
+			ignore_player_parry_whiff_for_chain()
+
+	# 2. 若缓冲有效且附近有碎星进入近身圈，自动清后摇并完成连弹！
+	if _chain_parry_buffer > 0.0:
+		_try_chain_deflect_shards(p_pos)
+
+	# 3. 检测 B+LB 重钟反轰来袭黑曜重锚核
+	if (just_lb and iron_down) or (player.get_active_parry_tier() == &"heavy" and player._parry_window_timer > 0.0):
+		_try_heavy_parry_obsidian_anchors(p_pos)
+
+	# 4. X/J 挥鞭 或 Y 敲钟靠近手轮阀即可触发复压！
+	if just_atk or just_chime:
+		for i in range(valves.size()):
+			if p_pos.distance_to(valves[i]["pos"]) <= VALVE_RADIUS + 1.55:
+				try_activate_valve(i)
+				break
+
+	# 5. B+RB 铁球喷气高速撞晶核 → 炸 6 HP + 清周围碎星 + 返 50% 普通能量！
+	var is_jet_ball: bool = player.current_state == EevoPlayer.MoveState.IRON_JET or (player.current_state == EevoPlayer.MoveState.IRON_BALL and player.velocity.length() >= 8.0)
+	if is_jet_ball:
+		for i in range(crystals.size()):
+			if not bool(crystals[i]["active"]):
+				continue
+			if p_pos.distance_to(crystals[i]["pos"]) <= CRYSTAL_RADIUS + 0.85:
+				smash_crystal_by_jet_ball(i)
+				break
+
+
+func has_shard_within(pos: Vector2, radius: float) -> bool:
+	for s in active_shards:
+		if not bool(s["reflected"]) and pos.distance_to(s["pos"]) <= radius:
+			return true
+	return false
+
+
+func ignore_player_parry_whiff_for_chain() -> void:
+	if player == null:
+		return
+	player._parry_whiff_recovery_timer = 0.0
+	player._parry_cooldown_timer = 0.0
+	if player._parry_window_timer <= 0.0:
+		player._parry_window_timer = EevoPlayer.LIGHT_PARRY_WINDOW
+		player._parry_tier = &"light"
+
+
+func _clamp_player_inside_octagon() -> void:
 	if player == null or not is_instance_valid(player):
 		return
 	player.gravity_strength = 0.0
 	player.gravity_dir = Vector3.ZERO
-	if player.current_state != EevoPlayer.MoveState.NORMAL or player._meteor_active or player._continuous_jet_active or player._dash_timer > 0.0 or player._jet_timer > 0.0 or player.is_parry_whiff_locked():
-		return
-	var aim_y: float = Input.get_axis(&"move_down", &"move_up")
-	if absf(aim_y) > 0.05:
-		player.velocity.y = move_toward(player.velocity.y, aim_y * 9.2, 46.0 * delta)
-	else:
-		player.velocity.y = move_toward(player.velocity.y, 0.0, 28.0 * delta)
-	# 额外柔性内界夹持，配合 1.5m SOLID(0) 四墙确保永不出厅
-	player.global_position.x = clampf(player.global_position.x, TABLE_MIN_X + 0.45, TABLE_MAX_X - 0.45)
-	player.global_position.y = clampf(player.global_position.y, TABLE_MIN_Y + 0.65, TABLE_MAX_Y - 0.65)
-	player.global_position.z = 0.0
+	var p := Vector2(player.global_position.x, player.global_position.y)
+	for pl in _chamber_planes:
+		var n: Vector2 = pl["normal"]
+		var pt: Vector2 = pl["point"]
+		var signed_d: float = (p - pt).dot(n)
+		if signed_d < 0.48:
+			p += n * (0.48 - signed_d)
+	player.global_position = Vector3(p.x, p.y, 0.0)
 
 
-## ── 触发真时停 2 次反库瞄准（X/J 蓄挥 · B 近身轻抵 · 轻 LB 接母球/玉弹）──
-func _check_player_aim_triggers() -> void:
-	if player == null or not is_instance_valid(player) or aim_reentry_cd > 0.0:
-		_lb_was_down = Input.is_action_pressed(&"bell_tuck")
-		_attack_was_down = Input.is_action_pressed(&"attack")
-		_iron_was_down = Input.is_action_pressed(&"iron_ball")
-		return
+## ── 核心公共光学光线追踪（玩家 D-60 棱弹 & Boss 120° 聚光扫射幕共用！）──
+func trace_optical_ray(start_pos: Vector2, dir: Vector2, max_bounces: int = 1, max_total_len: float = PRISM_BASE_LEN, extend_through_crystals: bool = true) -> Dictionary:
+	var p: Vector2 = start_pos
+	var d: Vector2 = dir.normalized() if dir.length_squared() > 0.0001 else Vector2.RIGHT
+	var pts: Array[Vector2] = [p]
+	var bounce_pts: Array[Vector2] = []
+	var mirror_bounce_pts: Array[Vector2] = []
+	var pierced_ids: Array[int] = []
+	var rem_len: float = max_total_len
+	var allowed_bounces: int = max_bounces
+	var bounces_done: int = 0
+	var max_bounces_cap: int = 4
 
-	var lb_down: bool = Input.is_action_pressed(&"bell_tuck")
-	var atk_down: bool = Input.is_action_pressed(&"attack")
-	var iron_down: bool = Input.is_action_pressed(&"iron_ball")
-	var just_lb: bool = lb_down and not _lb_was_down
-	var just_atk: bool = atk_down and not _attack_was_down
-	var just_iron: bool = iron_down and not _iron_was_down
-	_lb_was_down = lb_down
-	_attack_was_down = atk_down
-	_iron_was_down = iron_down
+	var seg_safety: int = 0
+	while rem_len > 0.05 and seg_safety < 8:
+		seg_safety += 1
+		var best_t: float = rem_len
+		var hit_normal := Vector2.ZERO
+		var hit_is_mirror: bool = false
+		var hit_plane: bool = false
 
-	var p_pos := Vector2(player.global_position.x, player.global_position.y)
-	var b_dist: float = 999.0
-	if boss != null and is_instance_valid(boss) and not boss.is_defeated:
-		b_dist = p_pos.distance_to(Vector2(boss.global_position.x, boss.global_position.y))
+		for pl in _chamber_planes:
+			var n: Vector2 = pl["normal"]
+			var denom: float = d.dot(n)
+			if denom >= -0.0001:
+				continue
+			var pt: Vector2 = pl["point"]
+			var t: float = (pt - p).dot(n) / denom
+			if t >= 0.005 and (t < best_t or (not hit_plane and is_equal_approx(t, best_t))):
+				best_t = t
+				hit_normal = n
+				hit_is_mirror = bool(pl["is_mirror"])
+				hit_plane = true
 
-	# 1. 轻 LB（未按 B）贴近母球/彩球/黑 8 → 进入 1.3s 2 次反库瞄准！
-	if just_lb and not iron_down:
-		var near_idx: int = find_nearest_active_ball(p_pos, 2.85, true)
-		if near_idx >= 0 and not (boss != null and boss.is_parryable and b_dist <= 3.1):
-			enter_aim_freeze(near_idx, true, false)
-			return
+		# 检查此段光束穿过的悬浮晶核（穿晶动态延伸下一段预览距离并提升折射次数！）
+		if extend_through_crystals:
+			var seg_hits: Array[Dictionary] = []
+			for ci in range(crystals.size()):
+				if not bool(crystals[ci]["active"]) or pierced_ids.has(ci):
+					continue
+				var cpos: Vector2 = crystals[ci]["pos"]
+				var proj_t: float = (cpos - p).dot(d)
+				if proj_t >= 0.05 and proj_t <= best_t:
+					var closest: Vector2 = p + d * proj_t
+					if closest.distance_to(cpos) <= CRYSTAL_RADIUS + 0.14:
+						seg_hits.append({"id": ci, "t": proj_t})
+			seg_hits.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return float(a["t"]) < float(b["t"]))
+			var newly_pierced: bool = false
+			for sh in seg_hits:
+				var cid: int = int(sh["id"])
+				if not pierced_ids.has(cid):
+					pierced_ids.append(cid)
+					rem_len += PRISM_CRYSTAL_LEN_BONUS
+					allowed_bounces = mini(max_bounces_cap, allowed_bounces + 1)
+					newly_pierced = true
+			if newly_pierced and not hit_plane:
+				best_t = rem_len
+				for pl in _chamber_planes:
+					var n2: Vector2 = pl["normal"]
+					var denom2: float = d.dot(n2)
+					if denom2 >= -0.0001:
+						continue
+					var pt2: Vector2 = pl["point"]
+					var t2: float = (pt2 - p).dot(n2) / denom2
+					if t2 >= 0.005 and (t2 < best_t or (not hit_plane and is_equal_approx(t2, best_t))):
+						best_t = t2
+						hit_normal = n2
+						hit_is_mirror = bool(pl["is_mirror"])
+						hit_plane = true
 
-	# 2. X/J 靠近球挥击（优先于远处的 Boss，若 Boss 紧贴身前 <= 2.1m 则优先给 Boss 挥鞭！）
-	if just_atk:
-		var near_idx2: int = find_nearest_active_ball(p_pos, 2.60, true)
-		if near_idx2 >= 0 and (b_dist > 2.1 or p_pos.distance_to(balls[near_idx2]["pos"]) < b_dist):
-			enter_aim_freeze(near_idx2, false, false)
-			return
+		var next_p: Vector2 = p + d * best_t
+		pts.append(next_p)
+		rem_len -= best_t
 
-	# 3. 低速按 B 贴近母球/任意球 → 像架好重杆一样进入真时停 2 次反库瞄准！（高速 B 撞球则直接重炮破阵！）
-	if just_iron and player.velocity.length() < 6.5:
-		var near_idx3: int = find_nearest_active_ball(p_pos, 2.10, true)
-		if near_idx3 >= 0:
-			enter_aim_freeze(near_idx3, false, true)
-			return
+		if hit_plane and bounces_done < allowed_bounces:
+			bounces_done += 1
+			bounce_pts.append(next_p)
+			if hit_is_mirror:
+				mirror_bounce_pts.append(next_p)
+			d = (d - 2.0 * d.dot(hit_normal) * hit_normal).normalized()
+			p = next_p + hit_normal * 0.015
+		else:
+			break
+
+	return {
+		"points": pts,
+		"bounce_points": bounce_pts,
+		"mirror_bounce_points": mirror_bounce_pts,
+		"bounce_count": bounces_done,
+		"mirror_bounces": mirror_bounce_pts.size(),
+		"crystals_pierced": pierced_ids.size(),
+		"crystal_ids": pierced_ids,
+		"projected_damage": get_prism_damage_for_crystals(pierced_ids.size()),
+	}
 
 
-## 将 eevo_player D-60 吞入的 Boss 星玉弹无缝升级为本厅专属 1.3s 2 次反库瞄准！
-func _promote_swallowed_orb_to_aim_freeze() -> void:
+func get_prism_damage_for_crystals(crystal_count: int) -> int:
+	var idx: int = clampi(crystal_count, 0, PRISM_DAMAGE_TABLE.size() - 1)
+	return PRISM_DAMAGE_TABLE[idx]
+
+
+## ── D-60 1.6s 真时停：接住金琥珀主星核棱弹 → 动态穿晶折返狙击！──
+func _promote_swallowed_prism_to_aim_freeze() -> void:
 	var init_dir: Vector3 = player._get_swallow_aim_dir()
 	var lb_held: bool = Input.is_action_pressed(&"bell_tuck")
 	player._clear_swallow_state()
-	# 若场上有银白母球，直接用这股星玉力驱动母球 2 次反库瞄准；否则原地重新放出星玉母球
-	var cue_idx: int = find_cue_ball_index()
-	if cue_idx < 0:
-		_respawn_cue_ball(Vector2(player.global_position.x, player.global_position.y))
-		cue_idx = find_cue_ball_index()
-	elif balls[cue_idx]["in_pocket"]:
-		_respawn_cue_ball(Vector2(player.global_position.x, player.global_position.y))
-	else:
-		# 把母球瞬移到主角手边并标为玩家所有，方便直接对着 2 次反库虚线一杆定乾坤
-		balls[cue_idx]["pos"] = Vector2(
-			clampf(player.global_position.x + init_dir.x * 0.9, TABLE_MIN_X + 0.6, TABLE_MAX_X - 0.6),
-			clampf(player.global_position.y + init_dir.y * 0.9, TABLE_MIN_Y + 0.6, TABLE_MAX_Y - 0.6)
-		)
-		balls[cue_idx]["vel"] = Vector2.ZERO
-		balls[cue_idx]["owned_by_player"] = true
-	enter_aim_freeze(cue_idx, lb_held, false, Vector2(init_dir.x, init_dir.y))
-	_show_toast("铛！接住星玉弹 → 真时停 1.3s + 2 次反库虚线瞄准！", Color(0.54, 0.98, 0.92))
+	active_incoming_prism_orb = null
+	enter_prism_aim_freeze(lb_held, Vector2(init_dir.x, init_dir.y))
+	_show_toast("铛！接住主星核棱弹 → 1.6s 真时停！借 45° 镜穿晶最高 18 HP！", Color(1.0, 0.92, 0.34))
 
 
-## 进入真时停（Engine.time_scale = 0.0 · 真实墙钟 1.3s · 缩减金箭头 · 2 次反库虚线）
-func enter_aim_freeze(ball_idx: int = 0, via_lb: bool = false, via_b: bool = false, override_dir: Vector2 = Vector2.ZERO) -> bool:
-	if ball_idx < 0 or ball_idx >= balls.size() or balls[ball_idx]["in_pocket"]:
-		return false
+func enter_prism_aim_freeze(via_lb: bool = false, override_dir: Vector2 = Vector2.ZERO) -> bool:
 	aim_freeze_active = true
-	aim_ball_idx = ball_idx
-	aim_timer = AIM_FREEZE_DURATION
+	aim_timer = PRISM_FREEZE_DURATION
 	aim_last_ticks_usec = Time.get_ticks_usec()
 	aim_require_lb_release = via_lb
-	aim_require_b_release = via_b
-
 	var input_2d: Vector2 = Input.get_vector(&"move_left", &"move_right", &"move_down", &"move_up")
 	if override_dir.length_squared() > 0.0225:
 		aim_dir = override_dir.normalized()
 	elif input_2d.length_squared() > 0.0225:
 		aim_dir = input_2d.normalized()
 	else:
-		aim_dir = _compute_smart_default_aim(ball_idx)
+		aim_dir = _compute_default_prism_aim()
 
 	_aim_confirm_was_down.clear()
 	for action in [&"attack", &"jump_glide", &"chime", &"dash_jet"]:
 		_aim_confirm_was_down[action] = Input.is_action_pressed(action)
 
 	Engine.time_scale = 0.0
-	_refresh_aim_visuals()
-	_play_jade_clack(0.35, 920.0)
+	_refresh_aim_preview_visuals()
+	_play_sfx(920.0, 1480.0, 0.14, 18.0, 0.32)
 	_refresh_player_hud()
 	return true
 
 
-## 以真实墙上时间推进瞄准（供 _process 和无头冒烟测试复用）
 func tick_aim_freeze(raw_dt: float) -> void:
 	if not aim_freeze_active:
 		return
@@ -417,12 +612,7 @@ func tick_aim_freeze(raw_dt: float) -> void:
 	if input_2d.length_squared() > 0.0225:
 		aim_dir = input_2d.normalized()
 
-	var release_fire: bool = false
-	if aim_require_lb_release and not Input.is_action_pressed(&"bell_tuck"):
-		release_fire = true
-	if aim_require_b_release and not Input.is_action_pressed(&"iron_ball"):
-		release_fire = true
-
+	var release_fire: bool = aim_require_lb_release and not Input.is_action_pressed(&"bell_tuck")
 	var fresh_confirm: bool = false
 	for action in [&"attack", &"jump_glide", &"chime", &"dash_jet"]:
 		var down: bool = Input.is_action_pressed(action)
@@ -434,661 +624,624 @@ func tick_aim_freeze(raw_dt: float) -> void:
 	if raw_dt > 0.0:
 		aim_timer = maxf(0.0, aim_timer - raw_dt)
 
-	_refresh_aim_visuals()
+	_refresh_aim_preview_visuals()
 
 	if release_fire or fresh_confirm or aim_timer <= 0.0:
-		fire_aimed_shot()
+		fire_prism_bolt()
 
 
-## 结束真时停并击出当前瞄准球（owned_by_player = true！）
-func fire_aimed_shot() -> void:
+func get_aim_arrow_ratio() -> float:
 	if not aim_freeze_active:
-		return
-	var idx: int = aim_ball_idx
-	var shot_dir: Vector2 = aim_dir.normalized() if aim_dir.length_squared() > 0.001 else Vector2.RIGHT
+		return 0.0
+	return clampf(aim_timer / maxf(0.01, PRISM_FREEZE_DURATION), 0.0, 1.0)
+
+
+func fire_prism_bolt() -> Dictionary:
+	if not aim_freeze_active:
+		return {}
+	var dir: Vector2 = aim_dir.normalized() if aim_dir.length_squared() > 0.001 else Vector2.RIGHT
+	var start_pos := Vector2(player.global_position.x, player.global_position.y) if player != null else Vector2(-6.0, 8.0)
 	_clear_aim_freeze()
-	if idx >= 0 and idx < balls.size() and not balls[idx]["in_pocket"]:
-		var spd: float = HEAVY_BREAK_SPEED if aim_require_b_release else AIM_SHOT_SPEED
-		balls[idx]["vel"] = shot_dir * spd
-		balls[idx]["owned_by_player"] = true
-		shot_count += 1
-		_play_jade_clack(0.95, 1180.0)
-		_spawn_ring_burst(Vector3(balls[idx]["pos"].x, balls[idx]["pos"].y, 0.2), Color(1.0, 0.92, 0.36), 1.45, 0.22)
-		_show_toast("嗒！出杆！", Color(0.98, 0.92, 0.42))
-	aim_reentry_cd = 0.25
+	var bolt := spawn_player_prism_bolt(start_pos + dir * 0.85, dir)
+	_play_sfx(1180.0, 560.0, 0.24, 10.0, 0.44)
+	_spawn_ring_burst(Vector3(start_pos.x, start_pos.y, 0.25), Color(1.0, 0.90, 0.32), 1.8, 0.24)
+	return bolt
+
+
+func spawn_player_prism_bolt(start_pos: Vector2, dir: Vector2) -> Dictionary:
+	var node := MeshInstance3D.new()
+	var sm := SphereMesh.new()
+	sm.radius = 0.40
+	sm.height = 0.80
+	node.mesh = sm
+	var mat := StandardMaterial3D.new()
+	mat.albedo_color = Color(1.0, 0.90, 0.34)
+	mat.emission_enabled = true
+	mat.emission = Color(1.0, 0.82, 0.22)
+	mat.emission_energy_multiplier = 3.2
+	node.set_surface_override_material(0, mat)
+	node.position = Vector3(start_pos.x, start_pos.y, 0.2)
+	if projectiles_root != null:
+		projectiles_root.add_child(node)
+
+	var entry := {
+		"pos": start_pos,
+		"dir": dir.normalized(),
+		"speed": PRISM_BOLT_SPEED,
+		"bounces_left": 2,
+		"max_bounces_cap": 4,
+		"life": 3.4,
+		"pierced_ids": [] as Array[int],
+		"hit_boss": false,
+		"node": node,
+		"mat": mat,
+	}
+	active_player_bolts.append(entry)
+	return entry
 
 
 func _clear_aim_freeze() -> void:
 	aim_freeze_active = false
 	aim_timer = 0.0
 	aim_require_lb_release = false
-	aim_require_b_release = false
 	Engine.time_scale = 1.0
-	_hide_trajectory_visuals()
+	_hide_preview_visuals()
 
 
-func get_aim_arrow_ratio() -> float:
-	if not aim_freeze_active:
-		return 0.0
-	return clampf(aim_timer / maxf(0.01, AIM_FREEZE_DURATION), 0.0, 1.0)
+func _compute_default_prism_aim() -> Vector2:
+	if player != null and boss != null and not boss.is_defeated:
+		var d := Vector2(boss.global_position.x - player.global_position.x, boss.global_position.y - player.global_position.y)
+		if d.length_squared() > 0.01:
+			return d.normalized()
+	return Vector2.RIGHT
 
 
-## ── 核心解析算法：计算 2 次反库预测虚线轨迹（含撞球鬼球圆与目标球传球短虚线！）──
-func compute_2_bounce_trajectory(start_pos: Vector2, dir: Vector2, ball_radius: float = CUE_RADIUS, ignore_ball_idx: int = -1, max_bounces: int = 2, max_total_len: float = MAX_TRAJ_LEN) -> Dictionary:
-	var p: Vector2 = start_pos
-	var d: Vector2 = dir.normalized() if dir.length_squared() > 0.0001 else Vector2.RIGHT
-	var pts: Array[Vector2] = [p]
-	var bounce_pts: Array[Vector2] = []
-	var bounces: int = 0
-	var rem_len: float = max_total_len
-	var hit_ball_idx: int = -1
-	var ghost_pos := Vector2.ZERO
-	var target_dir := Vector2.ZERO
-	var target_pts: Array[Vector2] = []
-	var pocket_hit: int = -1
+## ── 悬浮晶核逻辑（5 颗：穿晶不毁，B+RB 撞碎 6 HP 清弹返 50% 蓝，6.5s 重生）──
+func smash_crystal_by_jet_ball(idx: int) -> bool:
+	if idx < 0 or idx >= crystals.size() or not bool(crystals[idx]["active"]):
+		return false
+	var c: Dictionary = crystals[idx]
+	var cpos: Vector2 = c["pos"]
+	c["active"] = false
+	c["respawn_timer"] = CRYSTAL_RESPAWN_DURATION
+	if c["node"] != null:
+		(c["node"] as Node3D).visible = false
 
-	var min_x: float = TABLE_MIN_X + ball_radius
-	var max_x: float = TABLE_MAX_X - ball_radius
-	var min_y: float = TABLE_MIN_Y + ball_radius
-	var max_y: float = TABLE_MAX_Y - ball_radius
+	# 1. 清空附近敌方碎星弹
+	var cleared_count: int = 0
+	for i in range(active_shards.size() - 1, -1, -1):
+		var s: Dictionary = active_shards[i]
+		if not bool(s["reflected"]) and cpos.distance_to(s["pos"]) <= CRYSTAL_SMASH_CLEAR_RADIUS:
+			_free_proj_node(s)
+			active_shards.remove_at(i)
+			cleared_count += 1
 
-	for _seg in range(max_bounces + 1):
-		if rem_len <= 0.05:
-			break
-		var best_t: float = rem_len
-		var hit_kind: StringName = &"end" # &"end", &"wall_x", &"wall_y", &"ball", &"pocket"
-		var hit_corner_y: bool = false
-		var found_ball: int = -1
+	# 2. 返还 50% 普通能量！
+	if player != null:
+		var refund: float = player.max_normal_energy * CRYSTAL_SMASH_ENERGY_REFUND_RATIO
+		player.normal_energy = minf(player.max_normal_energy, player.normal_energy + refund)
+		if player.energy_exhausted and player.normal_energy > 0.0:
+			player.energy_exhausted = false
+			player.is_regenerating = false
+		player.stats_changed.emit()
 
-		# 1. 检测 4 面实体库边碰撞 t
-		if d.x < -0.0001:
-			var tx: float = (min_x - p.x) / d.x
-			if tx >= 0.001 and tx < best_t:
-				best_t = tx
-				hit_kind = &"wall_x"
-		elif d.x > 0.0001:
-			var tx2: float = (max_x - p.x) / d.x
-			if tx2 >= 0.001 and tx2 < best_t:
-				best_t = tx2
-				hit_kind = &"wall_x"
+	# 3. 炸伤 Boss 6 HP！
+	var dealt: int = 0
+	if boss != null and not boss.is_defeated:
+		dealt = boss.apply_damage_with_phase_lock(BossBilliards.CRYSTAL_SMASH_DMG, &"crystal_smash")
+	last_crystal_smash_damage = dealt
 
-		if d.y < -0.0001:
-			var ty: float = (min_y - p.y) / d.y
-			if ty >= 0.001:
-				if absf(ty - best_t) <= 0.002 and hit_kind == &"wall_x":
-					hit_corner_y = true
-				elif ty < best_t:
-					best_t = ty
-					hit_kind = &"wall_y"
-		elif d.y > 0.0001:
-			var ty2: float = (max_y - p.y) / d.y
-			if ty2 >= 0.001:
-				if absf(ty2 - best_t) <= 0.002 and hit_kind == &"wall_x":
-					hit_corner_y = true
-				elif ty2 < best_t:
-					best_t = ty2
-					hit_kind = &"wall_y"
+	_spawn_ring_burst(Vector3(cpos.x, cpos.y, 0.25), Color(0.98, 0.88, 0.36), 4.6, 0.42)
+	_play_sfx(1240.0, 320.0, 0.36, 7.5, 0.42)
+	_on_camera_shake(0.24, 0.16)
+	_show_toast("晶核爆碎！-%d HP · 清弹×%d · 返还 50%% 能量！" % [dealt, cleared_count], Color(1.0, 0.90, 0.32))
+	return true
 
-		# 2. 检测直接落袋
-		for pk_i in range(POCKET_POSITIONS.size()):
-			var tp: float = _ray_circle_t(p, d, POCKET_POSITIONS[pk_i], POCKET_CAPTURE_RADIUS * 0.72)
-			if tp >= 0.001 and tp < best_t:
-				best_t = tp
-				hit_kind = &"pocket"
-				pocket_hit = pk_i
 
-		# 3. 检测撞击其它在台球（若比库边更近则停在鬼球接触点并画出目标球传球虚线！）
-		for bi in range(balls.size()):
-			if bi == ignore_ball_idx or balls[bi]["in_pocket"]:
-				continue
-			var combined_r: float = ball_radius + float(balls[bi]["radius"])
-			var tb: float = _ray_circle_t(p, d, balls[bi]["pos"], combined_r)
-			if tb >= 0.001 and tb < best_t:
-				best_t = tb
-				hit_kind = &"ball"
-				found_ball = bi
-
-		var next_p: Vector2 = p + d * best_t
-		pts.append(next_p)
-		rem_len -= best_t
-
-		if hit_kind == &"pocket":
-			break
-		if hit_kind == &"ball" and found_ball >= 0:
-			hit_ball_idx = found_ball
-			ghost_pos = next_p
-			var target_pos: Vector2 = balls[found_ball]["pos"]
-			target_dir = (target_pos - ghost_pos).normalized() if (target_pos - ghost_pos).length_squared() > 0.0001 else d
-			target_pts = _trace_simple_target_ray(target_pos, target_dir, float(balls[found_ball]["radius"]), 7.5)
-			break
-		if hit_kind == &"wall_x" or hit_kind == &"wall_y":
-			if bounces >= max_bounces:
-				break
-			bounces += 1
-			bounce_pts.append(next_p)
-			if hit_kind == &"wall_x":
-				d.x = -d.x
-				if hit_corner_y:
-					d.y = -d.y
-			else:
-				d.y = -d.y
-			p = next_p + d * 0.008
+func _step_crystals(delta: float) -> void:
+	for i in range(crystals.size()):
+		var c: Dictionary = crystals[i]
+		if bool(c["active"]):
+			if c["node"] != null:
+				var bob_y: float = sin(_anim_time * 2.0 + float(i) * 1.3) * 0.22
+				(c["node"] as Node3D).position = Vector3(c["pos"].x, c["pos"].y + bob_y, 0.0)
+				(c["node"] as Node3D).rotation.y += 1.1 * delta
 		else:
-			break
+			var t: float = float(c["respawn_timer"]) - delta
+			c["respawn_timer"] = t
+			if t <= 0.0:
+				c["active"] = true
+				if c["node"] != null:
+					(c["node"] as Node3D).visible = true
+					_spawn_ring_burst(Vector3(c["pos"].x, c["pos"].y, 0.2), Color(0.56, 0.96, 1.0), 1.8, 0.30)
 
-	return {
-		"points": pts,
-		"bounce_count": bounces,
-		"bounce_points": bounce_pts,
-		"hit_ball_idx": hit_ball_idx,
-		"ghost_pos": ghost_pos,
-		"target_dir": target_dir,
-		"target_ray_points": target_pts,
-		"pocket_idx": pocket_hit,
+
+## ── Boss 招式回调与投射物推进 ──
+func _on_shard_volley_requested(origin: Vector3, directions: Array[Vector2], speed: float, tag: StringName) -> void:
+	for d in directions:
+		spawn_shard(Vector2(origin.x, origin.y), d, speed, tag)
+
+
+func spawn_shard(start_pos: Vector2, dir: Vector2, speed: float, tag: StringName = &"shard_fan") -> Dictionary:
+	var node := MeshInstance3D.new()
+	var bm := BoxMesh.new()
+	bm.size = Vector3(0.76, 0.20, 0.14)
+	node.mesh = bm
+	var mat := StandardMaterial3D.new()
+	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	mat.albedo_color = Color(0.62, 0.98, 1.0)
+	node.set_surface_override_material(0, mat)
+	node.position = Vector3(start_pos.x, start_pos.y, 0.18)
+	node.rotation.z = atan2(dir.y, dir.x)
+	if projectiles_root != null:
+		projectiles_root.add_child(node)
+	var entry := {
+		"pos": start_pos,
+		"dir": dir.normalized(),
+		"speed": speed,
+		"life": 3.4,
+		"reflected": false,
+		"pierced_crystal": false,
+		"tag": tag,
+		"node": node,
+		"mat": mat,
 	}
+	active_shards.append(entry)
+	return entry
 
 
-func _trace_simple_target_ray(start_pos: Vector2, dir: Vector2, radius: float, max_len: float) -> Array[Vector2]:
-	var pts: Array[Vector2] = [start_pos]
-	var min_x: float = TABLE_MIN_X + radius
-	var max_x: float = TABLE_MAX_X - radius
-	var min_y: float = TABLE_MIN_Y + radius
-	var max_y: float = TABLE_MAX_Y - radius
-	var p: Vector2 = start_pos
-	var d: Vector2 = dir.normalized()
-	var best_t: float = max_len
-	if d.x < -0.0001:
-		best_t = minf(best_t, (min_x - p.x) / d.x)
-	elif d.x > 0.0001:
-		best_t = minf(best_t, (max_x - p.x) / d.x)
-	if d.y < -0.0001:
-		best_t = minf(best_t, (min_y - p.y) / d.y)
-	elif d.y > 0.0001:
-		best_t = minf(best_t, (max_y - p.y) / d.y)
-	pts.append(p + d * maxf(0.2, best_t))
-	return pts
-
-
-func _ray_circle_t(origin: Vector2, dir: Vector2, center: Vector2, radius: float) -> float:
-	var oc: Vector2 = origin - center
-	var b: float = oc.dot(dir)
-	var c: float = oc.dot(oc) - radius * radius
-	if c <= 0.0:
-		return -1.0
-	var disc: float = b * b - c
-	if disc < 0.0:
-		return -1.0
-	var t: float = -b - sqrt(disc)
-	return t if t >= 0.001 else -1.0
-
-
-## ── 纯解析 2D 多子步弹性圆碰撞 + 6 口星渊球袋结算 ──
-func _step_billiards_physics(delta: float) -> void:
-	if balls.is_empty():
-		return
-	var max_spd: float = 0.0
-	for b in balls:
-		if not b["in_pocket"]:
-			max_spd = maxf(max_spd, (b["vel"] as Vector2).length())
-
-	var substeps: int = clampi(int(ceilf(max_spd * delta / 0.14)), 1, 8)
-	var sub_dt: float = delta / float(substeps)
-	var pull_mult: float = VORTEX_PULL_MULT if vortex_timer > 0.0 else 1.0
-	var pocketed_queue: Array[Dictionary] = []
-
-	for _s in range(substeps):
-		# 1. 位移 + 星渊球袋边缘柔和吸力 + 库边弹性反弹
-		for bi in range(balls.size()):
-			var b: Dictionary = balls[bi]
-			if b["in_pocket"]:
-				continue
-			var pos: Vector2 = b["pos"]
-			var vel: Vector2 = b["vel"]
-			var r: float = float(b["radius"])
-
-			pos += vel * sub_dt
-
-			# 星渊袋口柔和引导力（只在滚过袋口或已非常贴近时才微吸，防静止球乱飘）
-			var capture_r: float = POCKET_CAPTURE_RADIUS * (1.25 if vortex_timer > 0.0 else 1.0)
-			var pull_r: float = POCKET_PULL_RADIUS * pull_mult
-			var dropped_pk: int = -1
-			for pk_i in range(POCKET_POSITIONS.size()):
-				var pk: Vector2 = POCKET_POSITIONS[pk_i]
-				var to_pk: Vector2 = pk - pos
-				var dist: float = to_pk.length()
-				if dist <= capture_r:
-					dropped_pk = pk_i
-					break
-				elif dist <= pull_r and (vel.length() > 0.55 or vortex_timer > 0.0 or dist <= capture_r + 0.18):
-					var strength: float = (1.0 - dist / pull_r) * (24.0 if vortex_timer > 0.0 else 9.5)
-					vel += to_pk.normalized() * strength * sub_dt
-
-			if dropped_pk >= 0:
-				b["pos"] = POCKET_POSITIONS[dropped_pk]
-				b["vel"] = Vector2.ZERO
-				b["in_pocket"] = true
-				pocketed_queue.append({"idx": bi, "pocket": dropped_pk})
-				continue
-
-			# 四面实体黄铜库边弹性反射（绝对零穿墙！）
-			var bounced_wall: bool = false
-			var impact_spd: float = 0.0
-			if pos.x < TABLE_MIN_X + r:
-				pos.x = TABLE_MIN_X + r
-				if vel.x < 0.0:
-					impact_spd = maxf(impact_spd, absf(vel.x))
-					vel.x = -vel.x * WALL_RESTITUTION
-					bounced_wall = true
-			elif pos.x > TABLE_MAX_X - r:
-				pos.x = TABLE_MAX_X - r
-				if vel.x > 0.0:
-					impact_spd = maxf(impact_spd, absf(vel.x))
-					vel.x = -vel.x * WALL_RESTITUTION
-					bounced_wall = true
-			if pos.y < TABLE_MIN_Y + r:
-				pos.y = TABLE_MIN_Y + r
-				if vel.y < 0.0:
-					impact_spd = maxf(impact_spd, absf(vel.y))
-					vel.y = -vel.y * WALL_RESTITUTION
-					bounced_wall = true
-			elif pos.y > TABLE_MAX_Y - r:
-				pos.y = TABLE_MAX_Y - r
-				if vel.y > 0.0:
-					impact_spd = maxf(impact_spd, absf(vel.y))
-					vel.y = -vel.y * WALL_RESTITUTION
-					bounced_wall = true
-
-			if bounced_wall and impact_spd > 2.2 and _clack_sound_cd <= 0.0:
-				_clack_sound_cd = 0.045
-				_play_jade_clack(clampf(impact_spd / 22.0, 0.20, 0.72), 420.0)
-
-			b["pos"] = pos
-			b["vel"] = vel
-
-		# 2. 两两球之间纯解析 2D 弹性碰撞 + 玩家归属链式传递！
-		for i in range(balls.size()):
-			var a: Dictionary = balls[i]
-			if a["in_pocket"]:
-				continue
-			for j in range(i + 1, balls.size()):
-				var b2: Dictionary = balls[j]
-				if b2["in_pocket"]:
-					continue
-				var pa: Vector2 = a["pos"]
-				var pb: Vector2 = b2["pos"]
-				var delta_p: Vector2 = pb - pa
-				var dist: float = delta_p.length()
-				var min_d: float = float(a["radius"]) + float(b2["radius"])
-				if dist >= min_d:
-					continue
-				var n: Vector2 = delta_p / dist if dist > 0.0001 else Vector2.RIGHT
-				var overlap: float = min_d - dist
-				pa -= n * (overlap * 0.505)
-				pb += n * (overlap * 0.505)
-
-				var va: Vector2 = a["vel"]
-				var vb: Vector2 = b2["vel"]
-				var rel_vn: float = (vb - va).dot(n)
-				if rel_vn < 0.0:
-					var inv_ma: float = 1.0 / float(a["mass"])
-					var inv_mb: float = 1.0 / float(b2["mass"])
-					var impulse: float = -(1.0 + BALL_RESTITUTION) * rel_vn / (inv_ma + inv_mb)
-					va -= n * (impulse * inv_ma)
-					vb += n * (impulse * inv_mb)
-					# 链式归属传递：玩家打出的母球撞开彩球再传黑 8，整串皆有效！
-					if bool(a["owned_by_player"]) or bool(b2["owned_by_player"]):
-						a["owned_by_player"] = true
-						b2["owned_by_player"] = true
-					if absf(rel_vn) > 1.2 and _clack_sound_cd <= 0.0:
-						_clack_sound_cd = 0.032
-						_play_jade_clack(clampf(absf(rel_vn) / 18.0, 0.25, 0.92), randf_range(1280.0, 1520.0))
-
-				a["pos"] = pa
-				a["vel"] = va
-				b2["pos"] = pb
-				b2["vel"] = vb
-
-	# 3. 真空柔和阻力（让球优雅长滑再缓缓停定）
-	var drag_factor: float = exp(-ZERO_G_DRAG * delta)
-	for b in balls:
-		if b["in_pocket"]:
+func _try_chain_deflect_shards(p_pos: Vector2) -> void:
+	var deflected_any: bool = false
+	for s in active_shards:
+		if bool(s["reflected"]):
 			continue
-		var v: Vector2 = b["vel"]
-		v *= drag_factor
-		if v.length() < STOP_SPEED_EPS:
-			v = Vector2.ZERO
-		b["vel"] = v
+		if p_pos.distance_to(s["pos"]) <= 2.35:
+			deflect_shard(s, p_pos)
+			deflected_any = true
+	if deflected_any:
+		_chain_parry_buffer = CHAIN_PARRY_BUFFER_DUR
+		if player != null:
+			player._parry_whiff_recovery_timer = 0.0
+			player._parry_cooldown_timer = 0.0
 
-	# 4. 依次结算本帧入袋球！
-	for item in pocketed_queue:
-		_on_ball_pocketed(int(item["idx"]), int(item["pocket"]))
+
+func deflect_shard(s: Dictionary, from_pos: Vector2) -> void:
+	if bool(s["reflected"]):
+		return
+	s["reflected"] = true
+	s["speed"] = SHARD_DEFLECT_SPEED
+	s["life"] = 2.8
+	_chain_parry_combo += 1
+
+	var aim_2d: Vector2 = Input.get_vector(&"move_left", &"move_right", &"move_down", &"move_up")
+	var out_dir: Vector2
+	if aim_2d.length_squared() > 0.04:
+		out_dir = aim_2d.normalized()
+	elif boss != null and not boss.is_defeated:
+		var to_boss := Vector2(boss.global_position.x - from_pos.x, boss.global_position.y - from_pos.y)
+		out_dir = to_boss.normalized() if to_boss.length_squared() > 0.01 else Vector2.RIGHT
+	else:
+		out_dir = -(s["dir"] as Vector2)
+
+	s["dir"] = out_dir
+	var mat: StandardMaterial3D = s["mat"]
+	if mat != null:
+		mat.albedo_color = Color(1.0, 0.94, 0.36)
+	var node: MeshInstance3D = s["node"]
+	if node != null:
+		node.rotation.z = atan2(out_dir.y, out_dir.x)
+		node.scale = Vector3(1.3, 1.3, 1.0)
+	var pitch: float = 960.0 + float(mini(_chain_parry_combo, 8)) * 95.0
+	_play_sfx(pitch, pitch * 1.15, 0.12, 22.0, 0.34)
+	if player != null:
+		player._refill_normal_energy(8.0)
 
 
-## ── 玩家高速黑铁球 / 冲刺撞击台球（把 eevo 自己当作重母球！）──
-func _resolve_player_ball_collisions() -> void:
-	if player == null or not is_instance_valid(player):
+func _on_prism_bolt_requested(origin: Vector3, dir: Vector3, speed: float) -> void:
+	var proj := EnemyProjectile.new()
+	proj.name = "PrismBoltOrb_%d" % Time.get_ticks_msec()
+	proj.can_swallow = true
+	proj.owner_enemy = boss
+	proj.hit_source = &"prism_bolt"
+	var col := CollisionShape3D.new()
+	var sph := SphereShape3D.new()
+	sph.radius = 0.44
+	col.shape = sph
+	proj.add_child(col)
+	var orb := MeshInstance3D.new()
+	orb.name = "OrbMesh"
+	var sm := SphereMesh.new()
+	sm.radius = 0.42
+	sm.height = 0.84
+	orb.mesh = sm
+	var mat := StandardMaterial3D.new()
+	mat.albedo_color = Color(1.0, 0.82, 0.24)
+	mat.emission_enabled = true
+	mat.emission = Color(1.0, 0.72, 0.16)
+	mat.emission_energy_multiplier = 3.0
+	orb.set_surface_override_material(0, mat)
+	proj.add_child(orb)
+	add_child(proj)
+	proj.global_position = origin
+	proj.velocity = dir.normalized() * speed
+	active_incoming_prism_orb = proj
+
+
+func _on_anchor_heavy_requested(origin: Vector3, dir: Vector3, speed: float) -> void:
+	spawn_heavy_anchor_core(Vector2(origin.x, origin.y), Vector2(dir.x, dir.y), speed)
+
+
+func spawn_heavy_anchor_core(start_pos: Vector2, dir: Vector2, speed: float) -> Dictionary:
+	var node := MeshInstance3D.new()
+	var sm := SphereMesh.new()
+	sm.radius = 0.56
+	sm.height = 1.12
+	sm.radial_segments = 10
+	sm.rings = 6
+	node.mesh = sm
+	var mat := StandardMaterial3D.new()
+	mat.albedo_color = Color(0.14, 0.08, 0.14)
+	mat.emission_enabled = true
+	mat.emission = Color(1.0, 0.20, 0.16)
+	mat.emission_energy_multiplier = 2.6
+	node.set_surface_override_material(0, mat)
+	node.position = Vector3(start_pos.x, start_pos.y, 0.22)
+	if projectiles_root != null:
+		projectiles_root.add_child(node)
+	var entry := {
+		"pos": start_pos,
+		"dir": dir.normalized(),
+		"speed": speed,
+		"life": 3.4,
+		"reflected": false,
+		"node": node,
+		"mat": mat,
+	}
+	active_heavy_anchors.append(entry)
+	return entry
+
+
+func _try_heavy_parry_obsidian_anchors(p_pos: Vector2) -> void:
+	for a in active_heavy_anchors:
+		if bool(a["reflected"]):
+			continue
+		if p_pos.distance_to(a["pos"]) <= 3.1:
+			reflect_heavy_anchor(a)
+
+
+func reflect_heavy_anchor(a: Dictionary) -> void:
+	if bool(a["reflected"]):
+		return
+	a["reflected"] = true
+	a["speed"] = HEAVY_ANCHOR_RETURN_SPEED
+	a["life"] = 2.8
+	if boss != null and not boss.is_defeated:
+		var to_boss := Vector2(boss.global_position.x - a["pos"].x, boss.global_position.y - a["pos"].y)
+		a["dir"] = to_boss.normalized() if to_boss.length_squared() > 0.01 else Vector2.RIGHT
+	else:
+		a["dir"] = -(a["dir"] as Vector2)
+	var mat: StandardMaterial3D = a["mat"]
+	if mat != null:
+		mat.emission = Color(1.0, 0.88, 0.24)
+		mat.emission_energy_multiplier = 4.0
+	if player != null:
+		player._consume_parry_success()
+		player.gain_overcharge(1)
+		player._refill_normal_energy(player.max_normal_energy)
+	_play_sfx(220.0, 96.0, 0.36, 6.0, 0.48)
+	_on_camera_shake(0.28, 0.18)
+	_show_toast("当——！B+LB 重锚 28 m/s 反轰飞蛾！", Color(1.0, 0.86, 0.26))
+
+
+func _step_shards(delta: float) -> void:
+	var p_pos := Vector2(player.global_position.x, player.global_position.y) if player != null else Vector2(999, 999)
+	var b_pos := Vector2(boss.global_position.x, boss.global_position.y) if boss != null else Vector2(999, 999)
+
+	for i in range(active_shards.size() - 1, -1, -1):
+		var s: Dictionary = active_shards[i]
+		s["life"] = float(s["life"]) - delta
+		var pos: Vector2 = s["pos"]
+		var d: Vector2 = s["dir"]
+		pos += d * float(s["speed"]) * delta
+		s["pos"] = pos
+		if s["node"] != null:
+			(s["node"] as Node3D).position = Vector3(pos.x, pos.y, 0.18)
+
+		var remove: bool = float(s["life"]) <= 0.0 or not _is_inside_octagon(pos, 0.1)
+
+		if not remove and bool(s["reflected"]):
+			# 检查是否穿过悬浮晶核（1 HP → 4 HP！）
+			if not bool(s["pierced_crystal"]):
+				for ci in range(crystals.size()):
+					if bool(crystals[ci]["active"]) and pos.distance_to(crystals[ci]["pos"]) <= CRYSTAL_RADIUS + 0.35:
+						s["pierced_crystal"] = true
+						var mat: StandardMaterial3D = s["mat"]
+						if mat != null:
+							mat.albedo_color = Color(0.56, 1.0, 0.96)
+						_spawn_ring_burst(Vector3(crystals[ci]["pos"].x, crystals[ci]["pos"].y, 0.22), Color(0.52, 1.0, 0.94), 1.5, 0.22)
+						break
+			# 命中 Boss
+			if boss != null and not boss.is_defeated and pos.distance_to(b_pos) <= 1.55:
+				var dmg: int = BossBilliards.SHARD_CRYSTAL_DMG if bool(s["pierced_crystal"]) else BossBilliards.SHARD_DIRECT_DMG
+				last_shard_damage = boss.apply_damage_with_phase_lock(dmg, &"shard_deflect_crystal" if bool(s["pierced_crystal"]) else &"shard_deflect")
+				_play_sfx(1320.0 if dmg == 4 else 880.0, 620.0, 0.14, 16.0, 0.28)
+				remove = true
+		elif not remove:
+			if player != null and pos.distance_to(p_pos) <= 0.85:
+				if player._parry_window_timer > 0.0 or _chain_parry_buffer > 0.0:
+					deflect_shard(s, p_pos)
+				else:
+					player.take_damage(1, Vector3(d.x, d.y, 0.0), &"shard")
+					remove = true
+
+		if remove:
+			_free_proj_node(s)
+			active_shards.remove_at(i)
+
+
+func _step_player_prism_bolts(delta: float) -> void:
+	var b_pos := Vector2(boss.global_position.x, boss.global_position.y) if boss != null else Vector2(999, 999)
+	for i in range(active_player_bolts.size() - 1, -1, -1):
+		var bolt: Dictionary = active_player_bolts[i]
+		bolt["life"] = float(bolt["life"]) - delta
+		var pos: Vector2 = bolt["pos"]
+		var d: Vector2 = bolt["dir"]
+		var step_dist: float = float(bolt["speed"]) * delta
+		var substeps: int = clampi(int(ceilf(step_dist / 0.25)), 1, 8)
+		var sub_step: float = step_dist / float(substeps)
+		var remove: bool = float(bolt["life"]) <= 0.0
+		var pierced: Array[int] = bolt["pierced_ids"]
+
+		for _sub in range(substeps):
+			if remove:
+				break
+			pos += d * sub_step
+			# 反射检查（8 面八角墙 + 4 面 45° 银铜角镜）
+			for pl in _chamber_planes:
+				var n: Vector2 = pl["normal"]
+				var pt: Vector2 = pl["point"]
+				var sd: float = (pos - pt).dot(n)
+				if sd < 0.28:
+					if int(bolt["bounces_left"]) > 0 and d.dot(n) < 0.0:
+						bolt["bounces_left"] = int(bolt["bounces_left"]) - 1
+						pos += n * (0.28 - sd)
+						d = (d - 2.0 * d.dot(n) * n).normalized()
+						_spawn_ring_burst(Vector3(pos.x, pos.y, 0.22), Color(0.84, 0.96, 1.0), 1.4, 0.20)
+						_play_sfx(1100.0, 1480.0, 0.12, 18.0, 0.30)
+					else:
+						remove = true
+					break
+			# 穿晶检查（递增伤害 4 → 9 → 14 → 18 HP + 增加反射余量！）
+			for ci in range(crystals.size()):
+				if not bool(crystals[ci]["active"]) or pierced.has(ci):
+					continue
+				if pos.distance_to(crystals[ci]["pos"]) <= CRYSTAL_RADIUS + 0.35:
+					pierced.append(ci)
+					bolt["bounces_left"] = mini(int(bolt["max_bounces_cap"]), int(bolt["bounces_left"]) + 1)
+					var mat: StandardMaterial3D = bolt["mat"]
+					if mat != null:
+						mat.emission = _color_for_pierce_count(pierced.size())
+						mat.emission_energy_multiplier = 3.6 + float(pierced.size()) * 0.5
+					_spawn_ring_burst(Vector3(crystals[ci]["pos"].x, crystals[ci]["pos"].y, 0.24), _color_for_pierce_count(pierced.size()), 2.1, 0.28)
+					_play_sfx(660.0 + float(pierced.size()) * 220.0, 990.0 + float(pierced.size()) * 220.0, 0.18, 12.0, 0.36)
+			# 命中 Boss
+			if not remove and boss != null and not boss.is_defeated and pos.distance_to(b_pos) <= 1.65:
+				var c_cnt: int = pierced.size()
+				var dmg: int = get_prism_damage_for_crystals(c_cnt)
+				var dealt: int = boss.apply_damage_with_phase_lock(dmg, &"prism_bolt_snipe")
+				last_prism_damage = dmg
+				if c_cnt >= 3 and not boss.is_defeated and boss.state != BossBilliards.BossState.PHASE_TRANSITION:
+					boss.apply_stun(BossBilliards.PRISM_3PLUS_STUN, Vector3(d.x, d.y, 0.0))
+				_spawn_ring_burst(Vector3(pos.x, pos.y, 0.28), _color_for_pierce_count(c_cnt), 2.4 + float(c_cnt) * 0.9, 0.42)
+				_on_camera_shake(0.18 + float(c_cnt) * 0.08, 0.18)
+				_on_hitstop(0.05 if c_cnt >= 2 else 0.03)
+				if c_cnt >= 3:
+					_show_toast("★ 三晶贯镜大破！！-%d HP + 2.0s 大晕！！" % dealt, Color(1.0, 0.92, 0.30))
+				else:
+					_show_toast("棱弹穿晶×%d！-%d HP！" % [c_cnt, dealt], _color_for_pierce_count(c_cnt))
+				remove = true
+
+		bolt["pos"] = pos
+		bolt["dir"] = d
+		if bolt["node"] != null:
+			(bolt["node"] as Node3D).position = Vector3(pos.x, pos.y, 0.2)
+		if remove:
+			_free_proj_node(bolt)
+			active_player_bolts.remove_at(i)
+
+
+func _step_heavy_anchors(delta: float) -> void:
+	var p_pos := Vector2(player.global_position.x, player.global_position.y) if player != null else Vector2(999, 999)
+	var b_pos := Vector2(boss.global_position.x, boss.global_position.y) if boss != null else Vector2(999, 999)
+	for i in range(active_heavy_anchors.size() - 1, -1, -1):
+		var a: Dictionary = active_heavy_anchors[i]
+		a["life"] = float(a["life"]) - delta
+		var pos: Vector2 = a["pos"]
+		var d: Vector2 = a["dir"]
+		pos += d * float(a["speed"]) * delta
+		a["pos"] = pos
+		if a["node"] != null:
+			(a["node"] as Node3D).position = Vector3(pos.x, pos.y, 0.22)
+			(a["node"] as Node3D).rotation.z += 6.0 * delta
+
+		var remove: bool = float(a["life"]) <= 0.0 or not _is_inside_octagon(pos, 0.15)
+		if not remove and bool(a["reflected"]):
+			if boss != null and not boss.is_defeated and pos.distance_to(b_pos) <= 1.75:
+				var dealt: int = boss.apply_damage_with_phase_lock(BossBilliards.HEAVY_ANCHOR_DMG, &"heavy_anchor_return")
+				last_anchor_return_damage = dealt
+				boss.shatter_crystal_shield()
+				if not boss.is_defeated and boss.state != BossBilliards.BossState.PHASE_TRANSITION:
+					boss.apply_stun(BossBilliards.HEAVY_ANCHOR_STUN, Vector3(d.x, d.y, 0.0))
+				_spawn_ring_burst(Vector3(pos.x, pos.y, 0.30), Color(1.0, 0.80, 0.22), 4.4, 0.44)
+				_on_camera_shake(0.32, 0.22)
+				_on_hitstop(0.06)
+				_show_toast("黑曜重锚轰心！！-%d HP + 碎盾 + 2.2s 大晕！！" % dealt, Color(1.0, 0.84, 0.26))
+				remove = true
+		elif not remove:
+			if player != null and pos.distance_to(p_pos) <= 1.15:
+				if player.get_active_parry_tier() == &"heavy" and player._parry_window_timer > 0.0:
+					reflect_heavy_anchor(a)
+				else:
+					player.take_damage(1, Vector3(d.x, d.y, 0.0), &"heavy_anchor")
+					remove = true
+
+		if remove:
+			_free_proj_node(a)
+			active_heavy_anchors.remove_at(i)
+
+
+## ── Boss 120° 聚光扫射幕（共用 trace_optical_ray 借 4 面 45° 银铜角镜折返！）──
+func _on_beam_sweep_updated(active: bool, telegraph: bool, origin: Vector2, dir: Vector2) -> void:
+	if not active and not telegraph:
+		_current_beam_segments.clear()
+		_hide_beam_visuals()
+		return
+	var ray: Dictionary = trace_optical_ray(origin, dir, 3, 56.0, false)
+	var pts: Array = ray["points"]
+	_current_beam_segments.clear()
+	for i in range(pts.size() - 1):
+		_current_beam_segments.append({"a": pts[i], "b": pts[i + 1], "active": active})
+
+	if _beam_core_mat != null:
+		if telegraph:
+			_beam_core_mat.albedo_color = Color(1.0, 0.82, 0.26, 0.42)
+		else:
+			_beam_core_mat.albedo_color = Color(1.0, 0.94, 0.62, 0.95)
+
+	for i in range(_beam_seg_pool.size()):
+		if i < _current_beam_segments.size():
+			var a: Vector2 = _current_beam_segments[i]["a"]
+			var b: Vector2 = _current_beam_segments[i]["b"]
+			var diff: Vector2 = b - a
+			var len_seg: float = maxf(0.1, diff.length())
+			var mid: Vector2 = (a + b) * 0.5
+			var seg_mesh: MeshInstance3D = _beam_seg_pool[i]
+			seg_mesh.visible = true
+			seg_mesh.position = Vector3(mid.x, mid.y, 0.16)
+			seg_mesh.rotation.z = atan2(diff.y, diff.x)
+			seg_mesh.scale = Vector3(len_seg, 0.28 if telegraph else 1.15, 1.0)
+		else:
+			_beam_seg_pool[i].visible = false
+
+	var b_pts: Array = ray["bounce_points"]
+	for i in range(_beam_bounce_dots.size()):
+		if i < b_pts.size():
+			_beam_bounce_dots[i].visible = true
+			_beam_bounce_dots[i].position = Vector3((b_pts[i] as Vector2).x, (b_pts[i] as Vector2).y, 0.22)
+		else:
+			_beam_bounce_dots[i].visible = false
+
+
+func _check_beam_player_hit() -> void:
+	if _beam_hit_cd > 0.0 or _current_beam_segments.is_empty() or player == null:
 		return
 	var p_pos := Vector2(player.global_position.x, player.global_position.y)
-	var p_vel := Vector2(player.velocity.x, player.velocity.y)
-	var is_iron: bool = player.current_state == EevoPlayer.MoveState.IRON_BALL or player.current_state == EevoPlayer.MoveState.IRON_JET
-	var p_rad: float = 0.48 if is_iron else 0.36
-	var p_spd: float = p_vel.length()
-
-	for b in balls:
-		if b["in_pocket"]:
+	for seg in _current_beam_segments:
+		if not bool(seg["active"]):
 			continue
-		var diff: Vector2 = (b["pos"] as Vector2) - p_pos
-		var dist: float = diff.length()
-		var min_d: float = p_rad + float(b["radius"])
-		if dist >= min_d:
-			continue
-		var n: Vector2 = diff / dist if dist > 0.0001 else Vector2.RIGHT
-		if is_iron and p_spd >= 5.5:
-			var launch_spd: float = clampf(p_spd * 1.45, 18.0, 28.5)
-			b["vel"] = n * launch_spd
-			b["owned_by_player"] = true
-			b["pos"] = p_pos + n * (min_d + 0.06)
-			player.velocity = Vector3(-n.x * 3.5, -n.y * 3.5, 0.0)
-			_play_jade_clack(0.95, 1080.0)
-			_spawn_ring_burst(Vector3(b["pos"].x, b["pos"].y, 0.2), Color(1.0, 0.84, 0.28), 1.35, 0.20)
-		elif p_spd > 2.2:
-			b["vel"] = (b["vel"] as Vector2) + n * minf(p_spd * 0.85, 8.5)
-			b["owned_by_player"] = true
-			b["pos"] = p_pos + n * (min_d + 0.02)
-
-	# 友好提醒：主角碰到球袋只轻微闪光弹开，绝不吸死！（D-40）
-	if _pocket_cd_player <= 0.0:
-		for pk in POCKET_POSITIONS:
-			if p_pos.distance_to(pk) <= 0.72:
-				_pocket_cd_player = 0.85
-				_spawn_ring_burst(Vector3(pk.x, pk.y, 0.2), Color(0.68, 0.56, 0.98), 1.1, 0.28)
-				break
-
-
-## ── 球落袋结算（彩玉 8 / 连袋暴击 12 / 误进黑 8 归位 / 解锁黑 8 = 20 HP！）──
-func _on_ball_pocketed(ball_idx: int, pocket_idx: int) -> void:
-	if ball_idx < 0 or ball_idx >= balls.size():
-		return
-	var b: Dictionary = balls[ball_idx]
-	var pk_pos: Vector2 = POCKET_POSITIONS[clampi(pocket_idx, 0, POCKET_POSITIONS.size() - 1)]
-	var kind: StringName = b["kind"]
-	var owned: bool = bool(b["owned_by_player"])
-
-	_play_pocket_swallow(combo_count)
-
-	if kind == &"cue":
-		_spawn_ring_burst(Vector3(pk_pos.x, pk_pos.y, 0.2), Color(0.86, 0.94, 1.0), 1.5, 0.30)
-		_respawn_cue_ball(CUE_HOME_POS)
-		_show_toast("银白母球洗袋，已温柔归位（无扣血！）", Color(0.76, 0.90, 0.98))
-		return
-
-	if kind == &"color":
-		# D-68 防挂机自杀：非玩家推动进袋的彩球安全弹回台面
-		if not owned:
-			_respawn_ball_clear(ball_idx, b["home_pos"])
-			_show_toast("司球翁自己进的彩球已归位（不扣 Boss 血）", Color(0.76, 0.84, 0.88))
+		var d: float = _point_to_segment_dist(p_pos, seg["a"], seg["b"])
+		if d <= 0.56:
+			_beam_hit_cd = 0.65
+			player.take_damage(1, Vector3(0.0, 0.5, 0.0), &"prism_beam")
 			return
 
-		color_balls_pocketed += 1
-		var is_combo: bool = combo_timer > 0.0
-		var dmg: int = BossBilliards.COLOR_COMBO_DMG if is_combo else BossBilliards.COLOR_BALL_DMG
-		combo_timer = COMBO_WINDOW
-		combo_count += 1
-		last_pocket_damage = dmg
 
-		_spawn_ring_burst(Vector3(pk_pos.x, pk_pos.y, 0.25), Color(1.0, 0.88, 0.34) if is_combo else (b["color"] as Color), 2.1 if is_combo else 1.7, 0.36)
-		if b["node"] != null:
-			(b["node"] as Node3D).visible = false
-
-		# 回满普通蓝 + +1 爆槽！
-		if player != null:
-			player.normal_energy = player.max_normal_energy
-			player.energy_exhausted = false
-			player.gain_overcharge(1)
-			player.stats_changed.emit()
-
-		var dealt: int = 0
-		if boss != null and not boss.is_defeated:
-			dealt = boss.apply_damage_with_phase_lock(dmg, &"billiards_combo" if is_combo else &"billiards_ball")
-
-		if audio_chime != null:
-			audio_chime.play_bumper_pentatonic(mini(9, combo_count + 1))
-
-		if is_combo:
-			_show_toast("连袋暴击 ×%d！-%d HP · 满蓝 +1 爆槽！" % [combo_count, dealt], Color(1.0, 0.90, 0.28))
-		else:
-			_show_toast("彩玉入袋！-%d HP · 满蓝 +1 爆槽！" % dealt, Color(0.42, 0.98, 0.84))
-
-		_check_black8_unlock()
-		_refresh_boss_hud()
-		return
-
-	if kind == &"black8":
-		if not black8_unlocked or remaining_color_balls() > 0:
-			# D-31：未清彩球误进黑 8 仅重置黑 8，绝不罚死扣血！
-			black8_foul_resets += 1
-			_spawn_ring_burst(Vector3(pk_pos.x, pk_pos.y, 0.2), Color(0.48, 0.88, 1.0), 1.6, 0.34)
-			_respawn_ball_clear(ball_idx, BLACK8_CENTER_SPOT)
-			_show_toast("彩球未清！黑 8 已温柔归位（无惩罚！）", Color(0.62, 0.90, 1.0))
-			return
-
-		if not owned:
-			_respawn_ball_clear(ball_idx, BLACK8_CENTER_SPOT)
-			return
-
-		# 压轴黑 8 核爆清台 -> 20 HP！
-		last_black8_damage = BossBilliards.BLACK8_DMG
-		if b["node"] != null:
-			(b["node"] as Node3D).visible = false
-		_spawn_ring_burst(Vector3(pk_pos.x, pk_pos.y, 0.3), Color(1.0, 0.90, 0.24), 4.6, 0.56)
-		if player != null:
-			player.normal_energy = player.max_normal_energy
-			player.energy_exhausted = false
-			player.gain_overcharge(1)
-			player.stats_changed.emit()
-
-		var dealt8: int = 0
-		if boss != null and not boss.is_defeated:
-			dealt8 = boss.apply_damage_with_phase_lock(BossBilliards.BLACK8_DMG, &"black8")
-
-		if audio_chime != null:
-			audio_chime.play_heavy_clash_boom()
-			audio_chime.play_jackpot_chime()
-		_on_camera_shake(0.42, 0.28)
-		_on_hitstop(0.08)
-		_show_toast("黑 8 核爆清台！！-%d HP！！" % dealt8, Color(1.0, 0.92, 0.26))
-		_refresh_boss_hud()
+func _point_to_segment_dist(p: Vector2, a: Vector2, b: Vector2) -> float:
+	var ab: Vector2 = b - a
+	var l2: float = ab.length_squared()
+	if l2 < 0.0001:
+		return p.distance_to(a)
+	var t: float = clampf((p - a).dot(ab) / l2, 0.0, 1.0)
+	return p.distance_to(a + ab * t)
 
 
-## 公开供冒烟测试调用：强制验证入袋结算逻辑
-func force_pocket_ball(ball_idx: int, pocket_idx: int = 2) -> void:
-	if ball_idx < 0 or ball_idx >= balls.size() or balls[ball_idx]["in_pocket"]:
-		return
-	balls[ball_idx]["in_pocket"] = true
-	balls[ball_idx]["vel"] = Vector2.ZERO
-	_on_ball_pocketed(ball_idx, pocket_idx)
+func _is_inside_octagon(p: Vector2, pad: float = 0.0) -> bool:
+	for pl in _chamber_planes:
+		if (p - (pl["point"] as Vector2)).dot(pl["normal"] as Vector2) < pad:
+			return false
+	return true
 
 
-func remaining_color_balls() -> int:
-	var count: int = 0
-	for b in balls:
-		if b["kind"] == &"color" and not b["in_pocket"]:
-			count += 1
-	return count
-
-
-func find_cue_ball_index() -> int:
-	for i in range(balls.size()):
-		if balls[i]["kind"] == &"cue":
-			return i
-	return -1
-
-
-func find_black8_index() -> int:
-	for i in range(balls.size()):
-		if balls[i]["kind"] == &"black8":
-			return i
-	return -1
-
-
-func find_nearest_active_ball(pos: Vector2, max_dist: float, prefer_cue: bool = true) -> int:
-	var best_idx: int = -1
-	var best_score: float = INF
-	for i in range(balls.size()):
-		if balls[i]["in_pocket"]:
-			continue
-		var d: float = pos.distance_to(balls[i]["pos"])
-		if d > max_dist:
-			continue
-		var score: float = d - (0.35 if prefer_cue and balls[i]["kind"] == &"cue" else 0.0)
-		if score < best_score:
-			best_score = score
-			best_idx = i
-	return best_idx
-
-
-func _check_black8_unlock() -> void:
-	if remaining_color_balls() == 0:
-		if not black8_unlocked:
-			black8_unlocked = true
-			var b8_idx: int = find_black8_index()
-			if b8_idx >= 0 and not balls[b8_idx]["in_pocket"]:
-				_spawn_ring_burst(Vector3(balls[b8_idx]["pos"].x, balls[b8_idx]["pos"].y, 0.28), Color(1.0, 0.88, 0.26), 2.8, 0.45)
-			if audio_chime != null:
-				audio_chime.play_save_bell()
-			_show_toast("彩玉全清！压轴黑 8 亮金解锁 → 打入任意袋 20 HP 核爆清台！", Color(1.0, 0.90, 0.28))
-		_update_black8_visual()
-
-
-func _compute_smart_default_aim(ball_idx: int) -> Vector2:
-	var origin: Vector2 = balls[ball_idx]["pos"]
-	var target_idx: int = -1
-	var best_d: float = INF
-	var want_kind: StringName = &"black8" if black8_unlocked else &"color"
-	for i in range(balls.size()):
-		if i == ball_idx or balls[i]["in_pocket"]:
-			continue
-		if balls[ball_idx]["kind"] == &"cue":
-			if balls[i]["kind"] != want_kind:
-				continue
-			var d: float = origin.distance_to(balls[i]["pos"])
-			if d < best_d:
-				best_d = d
-				target_idx = i
-	if target_idx >= 0:
-		var dir: Vector2 = (balls[target_idx]["pos"] as Vector2) - origin
-		if dir.length_squared() > 0.01:
-			return dir.normalized()
-	# 若瞄准的就是彩球/解锁黑 8，默认瞄向最近球袋！
-	var best_pk: Vector2 = POCKET_POSITIONS[2]
-	var best_pd: float = INF
-	for pk in POCKET_POSITIONS:
-		var pd: float = origin.distance_to(pk)
-		if pd < best_pd:
-			best_pd = pd
-			best_pk = pk
-	var to_pk: Vector2 = best_pk - origin
-	return to_pk.normalized() if to_pk.length_squared() > 0.01 else Vector2.RIGHT
-
-
-## ── P2 重摆残局 & 重钟破招发母球 ──
-func _on_re_rack_requested(count: int) -> void:
-	# 把黑 8 温柔送回台心重新加封，并补出 count (4) 颗全新彩玉球！
-	black8_unlocked = false
-	var placed: int = 0
-	for i in range(balls.size()):
-		if balls[i]["kind"] == &"color":
-			if placed < count and placed < P2_RERACK_POSITIONS.size():
-				var spot: Vector2 = P2_RERACK_POSITIONS[placed]
-				balls[i]["in_pocket"] = false
-				balls[i]["pos"] = _find_clear_spot(spot, float(balls[i]["radius"]), i)
-				balls[i]["vel"] = Vector2.ZERO
-				balls[i]["owned_by_player"] = false
-				if balls[i]["node"] != null:
-					(balls[i]["node"] as Node3D).visible = true
-				_spawn_ring_burst(Vector3(balls[i]["pos"].x, balls[i]["pos"].y, 0.25), balls[i]["color"], 1.4, 0.36)
-				placed += 1
-			else:
-				balls[i]["in_pocket"] = true
-				if balls[i]["node"] != null:
-					(balls[i]["node"] as Node3D).visible = false
-	var b8_idx: int = find_black8_index()
-	if b8_idx >= 0:
-		_respawn_ball_clear(b8_idx, BLACK8_CENTER_SPOT)
-	var cue_idx: int = find_cue_ball_index()
-	if cue_idx >= 0 and balls[cue_idx]["in_pocket"]:
-		_respawn_cue_ball(CUE_HOME_POS)
-	_update_black8_visual()
-	_refresh_boss_hud()
-
-
-func _on_boss_heavy_arc_parried(launch_dir: Vector3) -> void:
-	var cue_idx: int = find_cue_ball_index()
-	if cue_idx < 0:
-		return
-	if balls[cue_idx]["in_pocket"]:
-		_respawn_cue_ball(Vector2(player.global_position.x, player.global_position.y))
-	var dir_2d := Vector2(launch_dir.x, launch_dir.y)
-	# 优先略微偏向最近的在台彩玉球，确保一记重钟顶飞母球轰散满台！
-	var cue_pos: Vector2 = balls[cue_idx]["pos"]
-	var smart_dir: Vector2 = _compute_smart_default_aim(cue_idx)
-	var final_dir: Vector2 = smart_dir if smart_dir.length_squared() > 0.01 else dir_2d.normalized()
-	balls[cue_idx]["vel"] = final_dir * HEAVY_BREAK_SPEED
-	balls[cue_idx]["owned_by_player"] = true
-	shot_count += 1
-	_play_jade_clack(1.0, 960.0)
-	_spawn_ring_burst(Vector3(cue_pos.x, cue_pos.y, 0.25), Color(1.0, 0.84, 0.22), 2.3, 0.34)
-
-
-## ── R 秒重打 / T 逃跑脱战（绝对恢复 Engine.time_scale = 1.0！）──
+## ── R 秒重打 / T 逃跑脱战 ──
 func full_retry_reset() -> void:
 	_clear_aim_freeze()
 	Engine.time_scale = 1.0
-	combo_timer = 0.0
-	combo_count = 0
-	vortex_timer = 0.0
-	color_balls_pocketed = 0
-	black8_foul_resets = 0
-	last_pocket_damage = 0
-	last_black8_damage = 0
-	shot_count = 0
-	black8_unlocked = false
-	aim_reentry_cd = 0.0
+	vacuum_cycle_enabled = false
+	vacuum_phase = false
+	atmosphere_timer = AIR_PHASE_DURATION
+	valve_cooldown_timer = 0.0
+	last_prism_damage = 0
+	last_shard_damage = 0
+	last_crystal_smash_damage = 0
+	last_anchor_return_damage = 0
+	_chain_parry_buffer = 0.0
+	_chain_parry_combo = 0
 	_escape_grace_timer = 0.6
-	for p in get_tree().get_nodes_in_group(&"enemy_projectiles"):
-		p.queue_free()
+	_clear_all_projectiles()
+	_hide_beam_visuals()
+	_current_beam_segments.clear()
+	for c in crystals:
+		c["active"] = true
+		c["respawn_timer"] = 0.0
+		if c["node"] != null:
+			(c["node"] as Node3D).visible = true
 	if player != null:
 		player.reset_for_playground(PLAYER_SPAWN_POS)
 		player.gravity_strength = 0.0
 		player.gravity_dir = Vector3.ZERO
+		player.set_in_vacuum(false)
 	if boss != null:
 		boss.force_retry_reset()
-	_init_opening_rack()
 	_refresh_player_hud()
 	_refresh_boss_hud()
-	_show_toast("已秒重置！72/72 P1 · 1+6+1 开局阵就位", Color(0.46, 0.96, 0.88))
+	_show_toast("已秒重置！108/108 P1 · 八角光学舱就绪", Color(0.56, 0.96, 1.0))
 
 
 func escape_reset() -> void:
 	_clear_aim_freeze()
 	Engine.time_scale = 1.0
-	combo_timer = 0.0
-	combo_count = 0
 	_escape_grace_timer = 0.8
-	for p in get_tree().get_nodes_in_group(&"enemy_projectiles"):
-		p.queue_free()
+	_clear_all_projectiles()
+	_hide_beam_visuals()
+	_current_beam_segments.clear()
 	if player != null:
 		player.reset_for_playground(PLAYER_SPAWN_POS)
 		player.gravity_strength = 0.0
 		player.gravity_dir = Vector3.ZERO
+		player.set_in_vacuum(false)
 	if boss != null:
 		boss.on_escape_reset()
+	if boss == null or not boss.permanently_defeated:
+		vacuum_cycle_enabled = false
+		vacuum_phase = false
+		atmosphere_timer = AIR_PHASE_DURATION
+		valve_cooldown_timer = 0.0
 	_refresh_player_hud()
 	_refresh_boss_hud()
 	if boss != null and boss.permanently_defeated:
-		_show_toast("已回满血（司球翁已致礼谢幕，不会复活）", Color(0.98, 0.94, 0.72))
+		_show_toast("已回满血（司镜棱翁已星环致礼，不会复活）", Color(0.98, 0.94, 0.72))
 	else:
-		_show_toast("已从高位退门脱战并回满血（D-32）", Color(0.46, 0.96, 0.88))
+		_show_toast("已从高位退门脱战并回满血（D-32）", Color(0.56, 0.96, 1.0))
+
+
+func _clear_all_projectiles() -> void:
+	for s in active_shards:
+		_free_proj_node(s)
+	active_shards.clear()
+	for b in active_player_bolts:
+		_free_proj_node(b)
+	active_player_bolts.clear()
+	for a in active_heavy_anchors:
+		_free_proj_node(a)
+	active_heavy_anchors.clear()
+	active_incoming_prism_orb = null
+	for p in get_tree().get_nodes_in_group(&"enemy_projectiles"):
+		p.queue_free()
+
+
+func _free_proj_node(entry: Dictionary) -> void:
+	if entry.get("node") != null and is_instance_valid(entry["node"]):
+		(entry["node"] as Node).queue_free()
 
 
 func _on_escape_zone_entered(body: Node3D) -> void:
@@ -1098,458 +1251,347 @@ func _on_escape_zone_entered(body: Node3D) -> void:
 		escape_reset()
 
 
-## ── 初始化开局球阵：1 母球 + 6 彩玉球 + 1 压轴黑 8 球 ──
-func _init_opening_rack() -> void:
-	for b in balls:
-		if b.get("node") != null and is_instance_valid(b["node"]):
-			(b["node"] as Node3D).queue_free()
-	balls.clear()
-	black8_unlocked = false
-
-	# 0: 银白母球
-	_add_ball(&"cue", CUE_HOME_POS, CUE_RADIUS, Color(0.94, 0.97, 1.0), 1.0)
-	# 1..6: 6 颗彩玉球
-	for spec in P1_COLOR_BALL_SPECS:
-		_add_ball(&"color", spec["pos"], COLOR_RADIUS, spec["color"], 1.0)
-	# 7: 压轴黑 8 球
-	_add_ball(&"black8", BLACK8_HOME_POS, BLACK8_RADIUS, Color(0.08, 0.09, 0.12), 1.0)
-	_update_black8_visual()
-
-
-func _add_ball(kind: StringName, pos: Vector2, radius: float, col: Color, mass: float) -> void:
-	var root := Node3D.new()
-	root.name = "Ball_%s_%d" % [String(kind), balls.size()]
-	root.position = Vector3(pos.x, pos.y, 0.0)
-	if balls_root != null:
-		balls_root.add_child(root)
-
-	var sph_inst := MeshInstance3D.new()
-	var sph := SphereMesh.new()
-	sph.radius = radius
-	sph.height = radius * 2.0
-	sph.radial_segments = 24
-	sph.rings = 14
-	sph_inst.mesh = sph
-
-	var mat := StandardMaterial3D.new()
-	mat.albedo_color = col
-	mat.roughness = 0.14 if kind != &"cue" else 0.10
-	mat.metallic = 0.18 if kind == &"cue" else 0.10
-	mat.emission_enabled = true
-	mat.emission = col
-	mat.emission_energy_multiplier = 0.28 if kind != &"black8" else 0.08
-	sph_inst.set_surface_override_material(0, mat)
-	root.add_child(sph_inst)
-
-	# 玩家归属青白尾迹环（owned_by_player 时亮起，一眼符合 D-68！）
-	var aura := MeshInstance3D.new()
-	var at := TorusMesh.new()
-	at.inner_radius = radius + 0.06
-	at.outer_radius = radius + 0.13
-	at.rings = 24
-	at.ring_segments = 8
-	aura.mesh = at
-	aura.rotation.x = PI * 0.5
-	var aura_mat := StandardMaterial3D.new()
-	aura_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	aura_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	aura_mat.albedo_color = Color(0.46, 0.98, 0.94, 0.85)
-	aura.set_surface_override_material(0, aura_mat)
-	aura.visible = false
-	root.add_child(aura)
-
-	var lock_shell: MeshInstance3D = null
-	if kind == &"black8":
-		# 压轴黑 8 醒目象牙「8」字环 + 未解锁时的青白防爆膜
-		var badge := Label3D.new()
-		badge.text = "8"
-		badge.font_size = 44
-		badge.pixel_size = 0.011
-		badge.position = Vector3(0.0, 0.0, radius + 0.05)
-		badge.modulate = Color(0.98, 0.96, 0.90)
-		badge.outline_size = 5
-		badge.outline_modulate = Color(0.04, 0.04, 0.06, 0.95)
-		badge.no_depth_test = true
-		root.add_child(badge)
-
-		lock_shell = MeshInstance3D.new()
-		var ls_t := TorusMesh.new()
-		ls_t.inner_radius = radius + 0.16
-		ls_t.outer_radius = radius + 0.25
-		ls_t.rings = 28
-		ls_t.ring_segments = 8
-		lock_shell.mesh = ls_t
-		lock_shell.rotation.x = PI * 0.5
-		var ls_mat := StandardMaterial3D.new()
-		ls_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-		ls_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-		ls_mat.albedo_color = Color(0.68, 0.92, 1.0, 0.78)
-		lock_shell.set_surface_override_material(0, ls_mat)
-		root.add_child(lock_shell)
-
-	balls.append({
-		"id": balls.size(),
-		"kind": kind,
-		"color": col,
-		"radius": radius,
-		"pos": pos,
-		"home_pos": pos,
-		"vel": Vector2.ZERO,
-		"mass": mass,
-		"in_pocket": false,
-		"owned_by_player": false,
-		"node": root,
-		"mat": mat,
-		"aura_ring": aura,
-		"lock_shell": lock_shell,
-	})
-
-
-func _respawn_cue_ball(spot: Vector2) -> void:
-	var cue_idx: int = find_cue_ball_index()
-	if cue_idx < 0:
+## ── 建构八角星核共振舱、5 颗八面体晶核、2 手轮阀、6 抓钩锚柱 ──
+func _build_chamber_decor() -> void:
+	if chamber_decor_root == null:
 		return
-	_respawn_ball_clear(cue_idx, spot)
+	_backdrop_mat = StandardMaterial3D.new()
+	_backdrop_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	_backdrop_mat.albedo_color = Color(0.024, 0.036, 0.072)
 
+	var back := MeshInstance3D.new()
+	var bm := BoxMesh.new()
+	bm.size = Vector3(28.4, 16.4, 0.25)
+	back.mesh = bm
+	back.position = Vector3(0.0, 8.0, -2.1)
+	back.set_surface_override_material(0, _backdrop_mat)
+	chamber_decor_root.add_child(back)
 
-func _respawn_ball_clear(idx: int, spot: Vector2) -> void:
-	if idx < 0 or idx >= balls.size():
-		return
-	balls[idx]["in_pocket"] = false
-	balls[idx]["vel"] = Vector2.ZERO
-	balls[idx]["owned_by_player"] = false
-	balls[idx]["pos"] = _find_clear_spot(spot, float(balls[idx]["radius"]), idx)
-	if balls[idx]["node"] != null:
-		(balls[idx]["node"] as Node3D).visible = true
-		(balls[idx]["node"] as Node3D).position = Vector3(balls[idx]["pos"].x, balls[idx]["pos"].y, 0.0)
+	# 星空点缀（极简小星点，营造深空星核观测舱氛围）
+	var star_mat := StandardMaterial3D.new()
+	star_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	star_mat.albedo_color = Color(0.86, 0.92, 1.0)
+	for i in range(42):
+		var star := MeshInstance3D.new()
+		var sm := SphereMesh.new()
+		var sr: float = 0.05 + float(i % 4) * 0.022
+		sm.radius = sr
+		sm.height = sr * 2.0
+		star.mesh = sm
+		var sx: float = sin(float(i) * 12.9898) * 12.4
+		var sy: float = 8.0 + cos(float(i) * 78.233) * 6.8
+		star.position = Vector3(sx, sy, -1.92)
+		star.set_surface_override_material(0, star_mat)
+		chamber_decor_root.add_child(star)
 
-
-func _find_clear_spot(desired: Vector2, radius: float, ignore_idx: int) -> Vector2:
-	var candidate: Vector2 = desired
-	for attempt in range(16):
-		var ok: bool = true
-		for i in range(balls.size()):
-			if i == ignore_idx or balls[i]["in_pocket"]:
-				continue
-			if candidate.distance_to(balls[i]["pos"]) < radius + float(balls[i]["radius"]) + 0.14:
-				ok = false
-				break
-		if ok:
-			return Vector2(
-				clampf(candidate.x, TABLE_MIN_X + radius + 0.5, TABLE_MAX_X - radius - 0.5),
-				clampf(candidate.y, TABLE_MIN_Y + radius + 0.5, TABLE_MAX_Y - radius - 0.5)
-			)
-		var ang: float = float(attempt) * 0.9
-		candidate = desired + Vector2(cos(ang), sin(ang)) * (0.95 + float(attempt) * 0.18)
-	return desired
-
-
-func _update_ball_meshes(delta: float) -> void:
-	var defeated_orbit: bool = boss != null and boss.is_defeated
-	for i in range(balls.size()):
-		var b: Dictionary = balls[i]
-		var n: Node3D = b["node"]
-		if n == null:
-			continue
-		if b["in_pocket"]:
-			n.visible = false
-			continue
-		n.visible = true
-		if defeated_orbit and b["kind"] == &"color":
-			# 温柔谢幕：剩余彩球缓缓绕台心像小太阳系般旋转
-			var ang: float = _orbit_time * 0.45 + float(i) * 1.1
-			var orbit_pos := Vector2(cos(ang) * 4.2, 7.0 + sin(ang) * 2.6)
-			b["pos"] = (b["pos"] as Vector2).lerp(orbit_pos, minf(1.0, delta * 2.2))
-		n.position = Vector3(b["pos"].x, b["pos"].y, 0.0)
-		var aura: MeshInstance3D = b["aura_ring"]
-		if aura != null:
-			aura.visible = bool(b["owned_by_player"]) and (b["vel"] as Vector2).length() > 0.35
-	_update_black8_visual()
-
-
-func _update_black8_visual() -> void:
-	var b8_idx: int = find_black8_index()
-	if b8_idx < 0:
-		return
-	var b: Dictionary = balls[b8_idx]
-	var ls: MeshInstance3D = b.get("lock_shell")
-	var mat: StandardMaterial3D = b.get("mat")
-	if ls != null:
-		var ls_mat := ls.get_surface_override_material(0) as StandardMaterial3D
-		if black8_unlocked:
-			ls.scale = Vector3.ONE * (1.16 + 0.12 * sin(_orbit_time * 8.0))
-			if ls_mat != null:
-				ls_mat.albedo_color = Color(1.0, 0.88, 0.24, 0.96)
-		else:
-			ls.scale = Vector3.ONE
-			if ls_mat != null:
-				ls_mat.albedo_color = Color(0.68, 0.92, 1.0, 0.62)
-	if mat != null:
-		if black8_unlocked:
-			mat.emission = Color(1.0, 0.80, 0.18)
-			mat.emission_energy_multiplier = 1.65 + 0.45 * sin(_orbit_time * 8.0)
-		else:
-			mat.emission = Color(0.18, 0.22, 0.30)
-			mat.emission_energy_multiplier = 0.08
-
-
-## ── 预分配极简几何视觉：星盘台面饰纹 + 6 星渊球袋 + 2 次反库虚线池 ──
-func _build_table_decor() -> void:
-	if table_decor_root == null:
-		return
-	var gold_line_mat := StandardMaterial3D.new()
-	gold_line_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	gold_line_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	gold_line_mat.albedo_color = Color(0.86, 0.72, 0.38, 0.28)
-
-	# 优雅同心星盘刻环（零干扰、极简博物馆质感）
-	for r in [2.4, 4.8, 6.2]:
+	# 青铜浑天星环底纹
+	var ring_mat := StandardMaterial3D.new()
+	ring_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	ring_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	ring_mat.albedo_color = Color(0.76, 0.62, 0.34, 0.22)
+	for r in [3.2, 6.2]:
 		var ring := MeshInstance3D.new()
 		var t := TorusMesh.new()
-		t.inner_radius = r - 0.03
-		t.outer_radius = r + 0.03
+		t.inner_radius = r - 0.04
+		t.outer_radius = r + 0.04
 		t.rings = 64
 		t.ring_segments = 6
 		ring.mesh = t
-		ring.position = Vector3(0.0, 7.0, -1.6)
+		ring.position = Vector3(0.0, 8.0, -1.85)
 		ring.rotation.x = PI * 0.5
-		ring.set_surface_override_material(0, gold_line_mat)
-		table_decor_root.add_child(ring)
+		ring.set_surface_override_material(0, ring_mat)
+		chamber_decor_root.add_child(ring)
 
-	# 水平/垂直极淡开球基准线
-	var baulk := MeshInstance3D.new()
-	var b_box := BoxMesh.new()
-	b_box.size = Vector3(0.045, 13.6, 0.02)
-	baulk.mesh = b_box
-	baulk.position = Vector3(-7.4, 7.0, -1.58)
-	baulk.set_surface_override_material(0, gold_line_mat)
-	table_decor_root.add_child(baulk)
-
-	var mid_h := MeshInstance3D.new()
-	var mh_box := BoxMesh.new()
-	mh_box.size = Vector3(25.6, 0.035, 0.02)
-	mid_h.mesh = mh_box
-	mid_h.position = Vector3(0.0, 7.0, -1.58)
-	mid_h.set_surface_override_material(0, gold_line_mat)
-	table_decor_root.add_child(mid_h)
-
-	# 羊脂白细内库饰边条（100% 弹性读感！）
-	var ivory_mat := StandardMaterial3D.new()
-	ivory_mat.albedo_color = Color(0.92, 0.90, 0.82)
-	ivory_mat.roughness = 0.25
-	ivory_mat.emission_enabled = true
-	ivory_mat.emission = Color(0.86, 0.84, 0.72)
-	ivory_mat.emission_energy_multiplier = 0.16
-
+	# 4 面银铜角镜高光反射饰条（清晰提示「此面可双向折返！」）
+	var mirror_trim_mat := StandardMaterial3D.new()
+	mirror_trim_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	mirror_trim_mat.albedo_color = Color(0.72, 0.94, 1.0)
 	for spec in [
-		{"pos": Vector3(0.0, 14.06, 0.05), "size": Vector3(26.2, 0.14, 0.8)},
-		{"pos": Vector3(0.0, -0.06, 0.05), "size": Vector3(26.2, 0.14, 0.8)},
-		{"pos": Vector3(-13.06, 7.0, 0.05), "size": Vector3(0.14, 14.2, 0.8)},
-		{"pos": Vector3(13.06, 7.0, 0.05), "size": Vector3(0.14, 14.2, 0.8)},
+		{"pos": Vector3(-11.9, 13.9, 0.2), "rot": 0.785398},
+		{"pos": Vector3(11.9, 13.9, 0.2), "rot": -0.785398},
+		{"pos": Vector3(-11.9, 2.1, 0.2), "rot": -0.785398},
+		{"pos": Vector3(11.9, 2.1, 0.2), "rot": 0.785398},
 	]:
-		var trim := MeshInstance3D.new()
-		var bm := BoxMesh.new()
-		bm.size = spec["size"]
-		trim.mesh = bm
-		trim.position = spec["pos"]
-		trim.set_surface_override_material(0, ivory_mat)
-		table_decor_root.add_child(trim)
+		var strip := MeshInstance3D.new()
+		var sbm := BoxMesh.new()
+		sbm.size = Vector3(5.94, 0.16, 1.35)
+		strip.mesh = sbm
+		strip.position = spec["pos"]
+		strip.rotation.z = float(spec["rot"])
+		strip.set_surface_override_material(0, mirror_trim_mat)
+		chamber_decor_root.add_child(strip)
 
 
-func _build_pockets_visuals() -> void:
-	if pockets_root == null:
+func _build_crystals() -> void:
+	if crystals_root == null:
 		return
-	_pocket_rings.clear()
+	crystals.clear()
+	var porcelain_mat := StandardMaterial3D.new()
+	porcelain_mat.albedo_color = Color(0.95, 0.97, 1.0)
+	porcelain_mat.roughness = 0.18
+	porcelain_mat.emission_enabled = true
+	porcelain_mat.emission = Color(0.46, 0.92, 1.0)
+	porcelain_mat.emission_energy_multiplier = 0.65
 
-	var abyss_mat := StandardMaterial3D.new()
-	abyss_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	abyss_mat.albedo_color = Color(0.015, 0.012, 0.032)
+	var gold_mat := StandardMaterial3D.new()
+	gold_mat.albedo_color = Color(0.94, 0.76, 0.30)
+	gold_mat.metallic = 0.85
+	gold_mat.roughness = 0.22
 
-	var rim_mat := StandardMaterial3D.new()
-	rim_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	rim_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	rim_mat.albedo_color = Color(0.76, 0.56, 0.98, 0.82)
-
-	var gold_lip_mat := StandardMaterial3D.new()
-	gold_lip_mat.albedo_color = Color(0.90, 0.72, 0.32)
-	gold_lip_mat.metallic = 0.85
-	gold_lip_mat.roughness = 0.24
-
-	for i in range(POCKET_POSITIONS.size()):
-		var pk: Vector2 = POCKET_POSITIONS[i]
+	for i in range(CRYSTAL_SPOTS.size()):
+		var pos: Vector2 = CRYSTAL_SPOTS[i]
 		var node := Node3D.new()
-		node.name = "Pocket_%d" % i
-		node.position = Vector3(pk.x, pk.y, -0.35)
-		pockets_root.add_child(node)
+		node.name = "ResonanceCrystal_%d" % i
+		node.position = Vector3(pos.x, pos.y, 0.0)
+		crystals_root.add_child(node)
 
-		var hole := MeshInstance3D.new()
-		var cyl := CylinderMesh.new()
-		cyl.top_radius = 0.88
-		cyl.bottom_radius = 0.88
-		cyl.height = 0.28
-		cyl.radial_segments = 24
-		hole.mesh = cyl
-		hole.rotation.x = PI * 0.5
-		hole.set_surface_override_material(0, abyss_mat)
-		node.add_child(hole)
+		# 悬浮八面体瓷白晶核（由上下 4 面棱锥 / 4 边低面球体组成！）
+		var oct := MeshInstance3D.new()
+		var sm := SphereMesh.new()
+		sm.radius = CRYSTAL_RADIUS * 0.84
+		sm.height = CRYSTAL_RADIUS * 2.1
+		sm.radial_segments = 4
+		sm.rings = 1
+		oct.mesh = sm
+		oct.set_surface_override_material(0, porcelain_mat)
+		node.add_child(oct)
 
-		var lip := MeshInstance3D.new()
-		var lt := TorusMesh.new()
-		lt.inner_radius = 0.84
-		lt.outer_radius = 0.98
-		lt.rings = 28
-		lt.ring_segments = 8
-		lip.mesh = lt
-		lip.rotation.x = PI * 0.5
-		lip.position = Vector3(0.0, 0.0, 0.14)
-		lip.set_surface_override_material(0, gold_lip_mat)
-		node.add_child(lip)
+		var ring := MeshInstance3D.new()
+		var rt := TorusMesh.new()
+		rt.inner_radius = CRYSTAL_RADIUS * 0.88
+		rt.outer_radius = CRYSTAL_RADIUS * 1.02
+		rt.rings = 16
+		rt.ring_segments = 6
+		ring.mesh = rt
+		ring.rotation.x = PI * 0.5
+		ring.set_surface_override_material(0, gold_mat)
+		node.add_child(ring)
 
-		var spin_ring := MeshInstance3D.new()
-		var st := TorusMesh.new()
-		st.inner_radius = 0.56
-		st.outer_radius = 0.66
-		st.rings = 20
-		st.ring_segments = 6
-		spin_ring.mesh = st
-		spin_ring.rotation.x = PI * 0.5
-		spin_ring.position = Vector3(0.0, 0.0, 0.18)
-		spin_ring.set_surface_override_material(0, rim_mat)
-		node.add_child(spin_ring)
-		_pocket_rings.append(spin_ring)
+		crystals.append({
+			"id": i,
+			"pos": pos,
+			"active": true,
+			"respawn_timer": 0.0,
+			"node": node,
+		})
 
 
-func _build_trajectory_pool() -> void:
-	if trajectory_root == null:
+func _build_valves() -> void:
+	if valves_root == null:
+		return
+	valves.clear()
+	var copper_mat := StandardMaterial3D.new()
+	copper_mat.albedo_color = Color(0.84, 0.52, 0.28)
+	copper_mat.metallic = 0.82
+	copper_mat.roughness = 0.30
+
+	for i in range(VALVE_POSITIONS.size()):
+		var pos: Vector2 = VALVE_POSITIONS[i]
+		var node := Node3D.new()
+		node.name = "PressurizeValve_%d" % i
+		node.position = Vector3(pos.x, pos.y, 0.0)
+		valves_root.add_child(node)
+
+		var wheel := MeshInstance3D.new()
+		var wt := TorusMesh.new()
+		wt.inner_radius = 0.58
+		wt.outer_radius = 0.74
+		wt.rings = 24
+		wt.ring_segments = 8
+		wheel.mesh = wt
+		wheel.rotation.x = PI * 0.5
+		wheel.set_surface_override_material(0, copper_mat)
+		node.add_child(wheel)
+
+		for spoke_i in range(2):
+			var sp := MeshInstance3D.new()
+			var bm := BoxMesh.new()
+			bm.size = Vector3(1.26, 0.14, 0.14)
+			sp.mesh = bm
+			sp.rotation.z = float(spoke_i) * PI * 0.5
+			sp.set_surface_override_material(0, copper_mat)
+			node.add_child(sp)
+
+		var status_mat := StandardMaterial3D.new()
+		status_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		status_mat.albedo_color = Color(0.42, 1.0, 0.80)
+		var core := MeshInstance3D.new()
+		var cm := SphereMesh.new()
+		cm.radius = 0.28
+		cm.height = 0.56
+		core.mesh = cm
+		core.set_surface_override_material(0, status_mat)
+		node.add_child(core)
+
+		var lbl := Label3D.new()
+		lbl.text = "手轮阀(X/Y)"
+		lbl.position = Vector3(0.0, 1.15, 0.25)
+		lbl.font_size = 24
+		lbl.pixel_size = 0.011
+		lbl.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+		lbl.no_depth_test = true
+		lbl.modulate = Color(0.62, 1.0, 0.82)
+		if _sys_font != null:
+			lbl.font = _sys_font
+		node.add_child(lbl)
+
+		valves.append({
+			"id": i,
+			"pos": pos,
+			"wheel": wheel,
+			"status_mat": status_mat,
+			"label": lbl,
+		})
+
+
+func _build_grapple_anchors() -> void:
+	if anchors_root == null:
+		return
+	grapple_anchors.clear()
+	var pillar_mat := StandardMaterial3D.new()
+	pillar_mat.albedo_color = Color(0.28, 0.24, 0.22)
+	pillar_mat.metallic = 0.72
+	pillar_mat.roughness = 0.44
+
+	for i in range(GRAPPLE_ANCHOR_POSITIONS.size()):
+		var pos: Vector3 = GRAPPLE_ANCHOR_POSITIONS[i]
+		var anchor := GrappleAnchor.new()
+		anchor.name = "GrappleAnchor_%d" % i
+		anchor.position = pos
+		anchors_root.add_child(anchor)
+		grapple_anchors.append(anchor)
+
+		var pillar := MeshInstance3D.new()
+		var pm := CylinderMesh.new()
+		pm.top_radius = 0.16
+		pm.bottom_radius = 0.20
+		pm.height = 2.0
+		pillar.mesh = pm
+		pillar.position = Vector3(pos.x, pos.y, -1.05)
+		pillar.rotation.x = PI * 0.5
+		pillar.set_surface_override_material(0, pillar_mat)
+		anchors_root.add_child(pillar)
+
+
+func _build_preview_pool() -> void:
+	if preview_vfx_root == null:
 		return
 	var dash_mesh := BoxMesh.new()
-	dash_mesh.size = Vector3(0.46, 0.09, 0.04)
+	dash_mesh.size = Vector3(0.52, 0.11, 0.04)
+	var base_mat := StandardMaterial3D.new()
+	base_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	base_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	base_mat.albedo_color = Color(1.0, 0.90, 0.34, 0.92)
 
-	var cue_mat := StandardMaterial3D.new()
-	cue_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	cue_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	cue_mat.albedo_color = Color(1.0, 0.92, 0.36, 0.92)
-
-	var target_mat := StandardMaterial3D.new()
-	target_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	target_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	target_mat.albedo_color = Color(0.88, 0.98, 0.96, 0.78)
-
-	for _i in range(CUE_DASH_POOL):
+	for _i in range(96):
 		var d := MeshInstance3D.new()
 		d.mesh = dash_mesh
-		d.set_surface_override_material(0, cue_mat)
+		d.set_surface_override_material(0, base_mat)
 		d.visible = false
-		trajectory_root.add_child(d)
-		_cue_dash_pool.append(d)
-
-	for _i in range(TARGET_DASH_POOL):
-		var d2 := MeshInstance3D.new()
-		d2.mesh = dash_mesh
-		d2.set_surface_override_material(0, target_mat)
-		d2.visible = false
-		trajectory_root.add_child(d2)
-		_target_dash_pool.append(d2)
+		preview_vfx_root.add_child(d)
+		_preview_dash_pool.append(d)
 
 	var m_mesh := TorusMesh.new()
-	m_mesh.inner_radius = 0.20
-	m_mesh.outer_radius = 0.28
-	m_mesh.rings = 20
-	m_mesh.ring_segments = 8
-	for _i in range(2):
+	m_mesh.inner_radius = 0.22
+	m_mesh.outer_radius = 0.32
+	for _i in range(4):
 		var bm := MeshInstance3D.new()
 		bm.mesh = m_mesh
 		bm.rotation.x = PI * 0.5
-		bm.set_surface_override_material(0, cue_mat)
+		bm.set_surface_override_material(0, base_mat)
 		bm.visible = false
-		trajectory_root.add_child(bm)
-		_bounce_markers.append(bm)
+		preview_vfx_root.add_child(bm)
+		_preview_bounce_markers.append(bm)
 
-	_ghost_ring = MeshInstance3D.new()
-	var gt := TorusMesh.new()
-	gt.inner_radius = 0.36
-	gt.outer_radius = 0.44
-	gt.rings = 24
-	gt.ring_segments = 8
-	_ghost_ring.mesh = gt
-	_ghost_ring.rotation.x = PI * 0.5
-	_ghost_ring.set_surface_override_material(0, target_mat)
-	_ghost_ring.visible = false
-	trajectory_root.add_child(_ghost_ring)
-
-	# 缩减金箭头（对齐 D-60 / 轨道炮视觉语言！）
 	_aim_arrow = Node3D.new()
 	_aim_arrow.visible = false
-	trajectory_root.add_child(_aim_arrow)
+	preview_vfx_root.add_child(_aim_arrow)
 	_aim_arrow_mat = StandardMaterial3D.new()
 	_aim_arrow_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	_aim_arrow_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	_aim_arrow_mat.albedo_color = Color(1.0, 0.90, 0.28, 0.96)
-
 	var shaft := MeshInstance3D.new()
-	var s_bm := BoxMesh.new()
-	s_bm.size = Vector3(1.55, 0.16, 0.06)
-	shaft.mesh = s_bm
-	shaft.position = Vector3(1.22, 0.0, 0.42)
+	var sbm := BoxMesh.new()
+	sbm.size = Vector3(1.85, 0.18, 0.06)
+	shaft.mesh = sbm
+	shaft.position = Vector3(1.25, 0.0, 0.44)
 	shaft.set_surface_override_material(0, _aim_arrow_mat)
 	_aim_arrow.add_child(shaft)
-
 	var tip := MeshInstance3D.new()
-	var t_cm := CylinderMesh.new()
-	t_cm.top_radius = 0.0
-	t_cm.bottom_radius = 0.34
-	t_cm.height = 0.58
-	tip.mesh = t_cm
-	tip.rotation = Vector3(0.0, 0.0, -PI * 0.5)
-	tip.position = Vector3(2.16, 0.0, 0.42)
+	var tcm := CylinderMesh.new()
+	tcm.top_radius = 0.0
+	tcm.bottom_radius = 0.36
+	tcm.height = 0.62
+	tip.mesh = tcm
+	tip.rotation.z = -PI * 0.5
+	tip.position = Vector3(2.38, 0.0, 0.44)
 	tip.set_surface_override_material(0, _aim_arrow_mat)
 	_aim_arrow.add_child(tip)
 
+	_aim_dmg_label = Label3D.new()
+	_aim_dmg_label.position = Vector3(0.0, 1.5, 0.55)
+	_aim_dmg_label.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+	_aim_dmg_label.no_depth_test = true
+	_aim_dmg_label.font_size = 36
+	_aim_dmg_label.pixel_size = 0.011
+	if _sys_font != null:
+		_aim_dmg_label.font = _sys_font
+	_aim_dmg_label.visible = false
+	preview_vfx_root.add_child(_aim_dmg_label)
 
-func _refresh_aim_visuals() -> void:
-	if not aim_freeze_active or aim_ball_idx < 0 or aim_ball_idx >= balls.size():
-		_hide_trajectory_visuals()
+
+func _build_beam_pool() -> void:
+	if beam_vfx_root == null:
 		return
-	var b: Dictionary = balls[aim_ball_idx]
-	var origin: Vector2 = b["pos"]
-	var r: float = float(b["radius"])
-	var ratio: float = get_aim_arrow_ratio()
+	_beam_core_mat = StandardMaterial3D.new()
+	_beam_core_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	_beam_core_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	_beam_core_mat.albedo_color = Color(1.0, 0.92, 0.52, 0.92)
+	var seg_box := BoxMesh.new()
+	seg_box.size = Vector3(1.0, 0.44, 0.10)
+	for _i in range(6):
+		var s := MeshInstance3D.new()
+		s.mesh = seg_box
+		s.set_surface_override_material(0, _beam_core_mat)
+		s.visible = false
+		beam_vfx_root.add_child(s)
+		_beam_seg_pool.append(s)
+	var dot_m := SphereMesh.new()
+	dot_m.radius = 0.34
+	dot_m.height = 0.68
+	for _i in range(4):
+		var d := MeshInstance3D.new()
+		d.mesh = dot_m
+		d.set_surface_override_material(0, _beam_core_mat)
+		d.visible = false
+		beam_vfx_root.add_child(d)
+		_beam_bounce_dots.append(d)
 
-	# 1. 更新线性缩短金箭头
+
+func _refresh_aim_preview_visuals() -> void:
+	if not aim_freeze_active or player == null:
+		_hide_preview_visuals()
+		return
+	var origin := Vector2(player.global_position.x, player.global_position.y)
+	var ratio: float = get_aim_arrow_ratio()
+	last_preview_ray = trace_optical_ray(origin, aim_dir, 1, PRISM_BASE_LEN, true)
+	var pierced_cnt: int = int(last_preview_ray["crystals_pierced"])
+	var col: Color = _color_for_pierce_count(pierced_cnt)
+
 	if _aim_arrow != null:
 		_aim_arrow.visible = true
 		_aim_arrow.position = Vector3(origin.x, origin.y, 0.35)
 		_aim_arrow.rotation = Vector3(0.0, 0.0, atan2(aim_dir.y, aim_dir.x))
 		_aim_arrow.scale = Vector3(maxf(0.08, ratio), lerpf(0.72, 1.0, ratio), 1.0)
 	if _aim_arrow_mat != null:
-		_aim_arrow_mat.albedo_color = Color(1.0, 0.32, 0.14, 0.98).lerp(Color(1.0, 0.92, 0.32, 0.96), ratio)
+		_aim_arrow_mat.albedo_color = Color(1.0, 0.30, 0.16, 0.96).lerp(col, ratio)
+	if _aim_dmg_label != null:
+		_aim_dmg_label.visible = true
+		_aim_dmg_label.position = Vector3(origin.x, origin.y + 1.55, 0.55)
+		_aim_dmg_label.text = "穿晶×%d → %d HP" % [pierced_cnt, int(last_preview_ray["projected_damage"])]
+		_aim_dmg_label.modulate = col
 
-	# 2. 计算并绘制 2 次反库预测虚线 + 鬼球接触圈 + 目标球传球虚线！
-	last_trajectory = compute_2_bounce_trajectory(origin, aim_dir, r, aim_ball_idx, 2, MAX_TRAJ_LEN)
-	var pts: Array = last_trajectory["points"]
-	_place_dashed_polyline(_cue_dash_pool, pts, 0.85, 0.32)
-
-	var b_pts: Array = last_trajectory["bounce_points"]
-	for i in range(_bounce_markers.size()):
-		if i < b_pts.size():
-			var bp: Vector2 = b_pts[i]
-			_bounce_markers[i].visible = true
-			_bounce_markers[i].position = Vector3(bp.x, bp.y, 0.32)
-		else:
-			_bounce_markers[i].visible = false
-
-	if int(last_trajectory["hit_ball_idx"]) >= 0:
-		var gp: Vector2 = last_trajectory["ghost_pos"]
-		_ghost_ring.visible = true
-		_ghost_ring.position = Vector3(gp.x, gp.y, 0.32)
-		_place_dashed_polyline(_target_dash_pool, last_trajectory["target_ray_points"], 0.72, 0.32)
-	else:
-		_ghost_ring.visible = false
-		for d in _target_dash_pool:
-			d.visible = false
-
-
-func _place_dashed_polyline(pool: Array[MeshInstance3D], pts: Array, step_spacing: float, z_pos: float) -> void:
+	var pts: Array = last_preview_ray["points"]
 	var used: int = 0
 	for s in range(pts.size() - 1):
 		var a: Vector2 = pts[s]
@@ -1558,39 +1600,66 @@ func _place_dashed_polyline(pool: Array[MeshInstance3D], pts: Array, step_spacin
 		var seg_len: float = seg.length()
 		if seg_len < 0.1:
 			continue
-		var dir: Vector2 = seg / seg_len
-		var ang: float = atan2(dir.y, dir.x)
-		var dist: float = 0.55 if s == 0 else 0.35
-		while dist < seg_len and used < pool.size():
-			var mp: Vector2 = a + dir * dist
-			var dash: MeshInstance3D = pool[used]
+		var d_seg: Vector2 = seg / seg_len
+		var ang: float = atan2(d_seg.y, d_seg.x)
+		var dist: float = 0.7 if s == 0 else 0.35
+		while dist < seg_len and used < _preview_dash_pool.size():
+			var mp: Vector2 = a + d_seg * dist
+			var dash: MeshInstance3D = _preview_dash_pool[used]
 			dash.visible = true
-			dash.position = Vector3(mp.x, mp.y, z_pos)
-			dash.rotation = Vector3(0.0, 0.0, ang)
+			dash.position = Vector3(mp.x, mp.y, 0.34)
+			dash.rotation.z = ang
 			used += 1
-			dist += step_spacing
-	for k in range(used, pool.size()):
-		pool[k].visible = false
+			dist += 0.92
+	for k in range(used, _preview_dash_pool.size()):
+		_preview_dash_pool[k].visible = false
+
+	var b_pts: Array = last_preview_ray["bounce_points"]
+	for i in range(_preview_bounce_markers.size()):
+		if i < b_pts.size():
+			_preview_bounce_markers[i].visible = true
+			_preview_bounce_markers[i].position = Vector3((b_pts[i] as Vector2).x, (b_pts[i] as Vector2).y, 0.34)
+		else:
+			_preview_bounce_markers[i].visible = false
 
 
-func _hide_trajectory_visuals() -> void:
+func _hide_preview_visuals() -> void:
 	if _aim_arrow != null:
 		_aim_arrow.visible = false
-	if _ghost_ring != null:
-		_ghost_ring.visible = false
-	for d in _cue_dash_pool:
+	if _aim_dmg_label != null:
+		_aim_dmg_label.visible = false
+	for d in _preview_dash_pool:
 		d.visible = false
-	for d2 in _target_dash_pool:
-		d2.visible = false
-	for bm in _bounce_markers:
+	for bm in _preview_bounce_markers:
 		bm.visible = false
 
 
+func _hide_beam_visuals() -> void:
+	for s in _beam_seg_pool:
+		s.visible = false
+	for d in _beam_bounce_dots:
+		d.visible = false
+
+
+func _color_for_pierce_count(c_cnt: int) -> Color:
+	match clampi(c_cnt, 0, 3):
+		0: return Color(1.0, 0.88, 0.30)
+		1: return Color(0.42, 0.98, 0.88)
+		2: return Color(0.76, 0.96, 1.0)
+		_: return Color(1.0, 0.56, 0.94)
+
+
 func _update_visuals(delta: float) -> void:
-	for i in range(_pocket_rings.size()):
-		_pocket_rings[i].rotation.y += (1.1 if vortex_timer <= 0.0 else 4.2) * delta * (1.0 if i % 2 == 0 else -1.0)
-		var s: float = 1.45 if vortex_timer > 0.0 else (1.0 + 0.06 * sin(_orbit_time * 2.2 + float(i)))
-		_pocket_rings[i].scale = Vector3(s, s, 1.0)
+	if _backdrop_mat != null:
+		var target_col := Color(0.014, 0.016, 0.048) if vacuum_phase else Color(0.024, 0.036, 0.072)
+		_backdrop_mat.albedo_color = _backdrop_mat.albedo_color.lerp(target_col, minf(1.0, delta * 3.0))
+
+	for v in valves:
+		var ready: bool = valve_cooldown_timer <= 0.0
+		(v["status_mat"] as StandardMaterial3D).albedo_color = Color(0.42, 1.0, 0.80) if ready else Color(0.92, 0.58, 0.24)
+		(v["label"] as Label3D).text = "手轮阀(X/Y)" if ready else "CD %.0fs" % ceilf(valve_cooldown_timer)
+		if ready:
+			(v["wheel"] as Node3D).rotation.z += delta * 0.4
 
 
 func _update_camera_shake(delta: float) -> void:
@@ -1656,44 +1725,44 @@ func _spawn_ring_burst(pos: Vector3, color: Color, target_radius: float, dur: fl
 	tw.chain().tween_callback(ring.queue_free)
 
 
-## ── 轻量玉球 ASMR 合成器（干爽清脆 *嗒!* / 低沉球袋 *咚—呜*）──
-func _setup_jade_clack_audio() -> void:
-	_clack_player = AudioStreamPlayer.new()
-	_clack_player.volume_db = -3.0
+## ── 轻量晶振/棱镜音效合成器 ──
+func _setup_prism_sfx() -> void:
+	_sfx_player = AudioStreamPlayer.new()
+	_sfx_player.volume_db = -3.0
 	var stream := AudioStreamGenerator.new()
 	stream.mix_rate = MIX_RATE
 	stream.buffer_length = 0.12
-	_clack_player.stream = stream
-	add_child(_clack_player)
-	_clack_player.play()
-	var pb := _clack_player.get_stream_playback()
+	_sfx_player.stream = stream
+	add_child(_sfx_player)
+	_sfx_player.play()
+	var pb := _sfx_player.get_stream_playback()
 	if pb is AudioStreamGeneratorPlayback:
-		_clack_playback = pb as AudioStreamGeneratorPlayback
+		_sfx_playback = pb as AudioStreamGeneratorPlayback
 
 
-func _tick_jade_clack_audio() -> void:
-	if _clack_playback == null:
+func _tick_prism_sfx() -> void:
+	if _sfx_playback == null:
 		return
-	var avail: int = _clack_playback.get_frames_available()
+	var avail: int = _sfx_playback.get_frames_available()
 	if avail <= 0:
 		return
 	var frames := PackedVector2Array()
 	frames.resize(avail)
-	if _clack_voices.is_empty():
+	if _sfx_voices.is_empty():
 		for i in range(avail):
 			frames[i] = Vector2.ZERO
-		_clack_playback.push_buffer(frames)
+		_sfx_playback.push_buffer(frames)
 		return
 	var dt: float = 1.0 / MIX_RATE
 	for i in range(avail):
 		var s: float = 0.0
-		var idx: int = _clack_voices.size() - 1
+		var idx: int = _sfx_voices.size() - 1
 		while idx >= 0:
-			var v: Dictionary = _clack_voices[idx]
+			var v: Dictionary = _sfx_voices[idx]
 			var t: float = float(v["t"]) + dt
 			var dur: float = float(v["dur"])
 			if t >= dur:
-				_clack_voices.remove_at(idx)
+				_sfx_voices.remove_at(idx)
 				idx -= 1
 				continue
 			v["t"] = t
@@ -1701,53 +1770,48 @@ func _tick_jade_clack_audio() -> void:
 			var ph: float = float(v["ph"]) + TAU * f * dt
 			v["ph"] = ph
 			var env: float = minf(1.0, t / 0.002) * exp(-t * float(v["decay"]))
-			s += (sin(ph) * 0.72 + sin(ph * 2.38) * 0.28) * env * float(v["amp"])
+			s += (sin(ph) * 0.72 + sin(ph * 2.41) * 0.28) * env * float(v["amp"])
 			idx -= 1
 		var c: float = clampf(s, -0.82, 0.82)
 		frames[i] = Vector2(c, c)
-	_clack_playback.push_buffer(frames)
+	_sfx_playback.push_buffer(frames)
 
 
-func _play_jade_clack(amp: float, base_freq: float) -> void:
-	if _clack_voices.size() >= 10:
-		_clack_voices.remove_at(0)
-	_clack_voices.append({
-		"f0": base_freq,
-		"f1": base_freq * 0.62,
+func _play_sfx(f0: float, f1: float, dur: float, decay: float, amp: float) -> void:
+	if _sfx_voices.size() >= 10:
+		_sfx_voices.remove_at(0)
+	_sfx_voices.append({
+		"f0": f0,
+		"f1": f1,
 		"t": 0.0,
-		"dur": 0.075,
-		"decay": 46.0,
+		"dur": dur,
+		"decay": decay,
 		"amp": amp * 0.42,
 		"ph": 0.0,
 	})
 
 
-func _play_pocket_swallow(step: int) -> void:
-	var base: float = 196.0 + float(mini(step, 5)) * 28.0
-	if _clack_voices.size() >= 10:
-		_clack_voices.remove_at(0)
-	_clack_voices.append({
-		"f0": base * 1.4,
-		"f1": base * 0.68,
-		"t": 0.0,
-		"dur": 0.34,
-		"decay": 8.5,
-		"amp": 0.38,
-		"ph": 0.0,
-	})
-	_play_jade_clack(0.75, 1340.0 + float(mini(step, 4)) * 120.0)
-
-
-## ── HUD 刷新与中文字体绑定 ──
+## ── HUD 刷新 ──
 func _on_boss_hp_changed(_hp: int, _max_hp: int, _phase: int) -> void:
 	_refresh_boss_hud()
 
 
-func _on_boss_phase_changed(_new_phase: int) -> void:
+func _on_boss_phase_changed(new_phase: int) -> void:
+	if new_phase >= 2:
+		vacuum_cycle_enabled = true
+		vacuum_phase = false
+		atmosphere_timer = AIR_PHASE_DURATION
 	_refresh_boss_hud()
 
 
 func _on_boss_defeated() -> void:
+	vacuum_cycle_enabled = false
+	vacuum_phase = false
+	if player != null:
+		player.set_in_vacuum(false)
+	_clear_all_projectiles()
+	_hide_beam_visuals()
+	_current_beam_segments.clear()
 	_refresh_boss_hud()
 
 
@@ -1761,7 +1825,7 @@ func _build_hp_pips() -> void:
 	for _i in range(EevoPlayer.MAX_HP):
 		var pip := ColorRect.new()
 		pip.custom_minimum_size = Vector2(22, 13)
-		pip.color = Color(0.35, 0.96, 0.88)
+		pip.color = Color(0.42, 0.94, 1.0)
 		hp_row.add_child(pip)
 		_hp_pips.append(pip)
 
@@ -1776,9 +1840,11 @@ func _refresh_player_hud() -> void:
 	energy_label.text = "%d" % int(roundf(player.normal_energy))
 	overcharge_text.text = "爆槽 %.1f / %d" % [player.overcharge_energy / 100.0, player.overcharge_max]
 	if aim_freeze_active:
-		state_label.text = "状态：真时停 2 次反库瞄准（%.2fs · 松 LB / 按 X 出杆！）" % aim_timer
+		state_label.text = "状态：1.6s 真时停穿晶瞄准（%.2fs · 松 LB / 按 X 出光！）" % aim_timer
+	elif vacuum_phase:
+		state_label.text = "状态：0.0g 真空（RB喷气/RT锚柱/砸手轮阀！）"
 	else:
-		state_label.text = "状态：0.0g 失重浮游 · " + player.get_state_label_text()
+		state_label.text = "状态：0.0g 常压星舱 · " + player.get_state_label_text()
 
 
 func _refresh_boss_hud() -> void:
@@ -1788,35 +1854,37 @@ func _refresh_boss_hud() -> void:
 	boss_hp_bar.value = boss.hp
 	boss_hp_text.text = "%d / %d" % [boss.hp, boss.max_hp]
 	if boss.is_defeated:
-		boss_phase_label.text = "✓ 清台谢幕"
+		boss_phase_label.text = "✓ 星环致礼"
 		boss_phase_label.add_theme_color_override("font_color", Color(1.0, 0.94, 0.68))
 	elif boss.phase == 2:
-		boss_phase_label.text = "P2 · 残局重摆"
-		boss_phase_label.add_theme_color_override("font_color", Color(1.0, 0.80, 0.32))
+		boss_phase_label.text = "P2 · 周期真空"
+		boss_phase_label.add_theme_color_override("font_color", Color(0.76, 0.80, 1.0))
 	else:
-		boss_phase_label.text = "P1 · 星盘开局"
-		boss_phase_label.add_theme_color_override("font_color", Color(0.46, 0.96, 0.86))
+		boss_phase_label.text = "P1 · 常压星舱"
+		boss_phase_label.add_theme_color_override("font_color", Color(0.52, 0.94, 1.0))
 	_refresh_meta_hud()
 
 
 func _refresh_meta_hud() -> void:
-	var left: int = remaining_color_balls()
-	if balls_left_label != null:
-		balls_left_label.text = "彩玉剩 %d 颗" % left
-	if black8_label != null:
-		if black8_unlocked:
-			black8_label.text = "黑8 亮金解锁!(20伤)"
-			black8_label.add_theme_color_override("font_color", Color(1.0, 0.90, 0.24))
+	if atmosphere_label != null:
+		if not vacuum_cycle_enabled:
+			atmosphere_label.text = "常压 0.0g (水母可用)"
+			atmosphere_label.add_theme_color_override("font_color", Color(0.56, 0.96, 1.0))
+		elif vacuum_phase:
+			atmosphere_label.text = "⚠ 真空 %.1fs (RB/RT)" % maxf(0.0, atmosphere_timer)
+			atmosphere_label.add_theme_color_override("font_color", Color(0.92, 0.68, 1.0))
 		else:
-			black8_label.text = "黑8 封锁(清彩球后解)"
-			black8_label.add_theme_color_override("font_color", Color(0.68, 0.86, 0.94))
-	if combo_label != null:
-		if combo_timer > 0.0:
-			combo_label.text = "连袋 ×%d (%.1fs · 12伤!)" % [combo_count, combo_timer]
-			combo_label.add_theme_color_override("font_color", Color(1.0, 0.92, 0.28))
+			atmosphere_label.text = "有气 %.1fs" % maxf(0.0, atmosphere_timer)
+			atmosphere_label.add_theme_color_override("font_color", Color(0.52, 1.0, 0.88))
+	if valve_label != null:
+		if valve_cooldown_timer <= 0.0:
+			valve_label.text = "手轮阀 就绪"
+			valve_label.add_theme_color_override("font_color", Color(0.62, 1.0, 0.78))
 		else:
-			combo_label.text = "杆数 %d" % shot_count
-			combo_label.add_theme_color_override("font_color", Color(0.76, 0.90, 0.88))
+			valve_label.text = "阀CD %.1fs" % valve_cooldown_timer
+			valve_label.add_theme_color_override("font_color", Color(0.96, 0.74, 0.36))
+	if crystal_label != null:
+		crystal_label.text = "晶核 %d/%d" % [active_crystal_count(), crystals.size()]
 
 
 func _show_toast(message: String, color: Color) -> void:
