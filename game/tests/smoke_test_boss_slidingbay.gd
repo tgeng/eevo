@@ -65,11 +65,23 @@ func _run_checks() -> void:
 		_assert(w != null and w.surface_kind == WallSurface.SurfaceKind.SOLID, "Arena/%s must be SOLID(0)" % wall_name)
 	var rooms: Array = scene.get("rooms")
 	_assert(rooms.size() == 5, "Must have EXACTLY 5 sliding rooms")
+	for r in rooms:
+		var lbl_txt: String = String((r as Dictionary)["label"])
+		for bad_num in ["①", "②", "③", "④", "⑤"]:
+			_assert(lbl_txt.find(bad_num) == -1, "D-75: Room label must not use sliding-puzzle tile number: " + lbl_txt)
 	_assert(scene.get_node_or_null("DockParts/D48BackgroundClaw") != null, "D-48 background silhouette claw missing")
+	_assert(scene.get_node_or_null("DockParts/SlideGuideArrow") != null, "SlideGuideArrow must exist to show [Y] move direction")
+	_assert(scene.get_node_or_null("HUD/TopCenterBanner/Panel/PriorityLabel") != null, "Top-center PriorityLabel must exist")
+	var banner := scene.get_node("HUD/TopCenterBanner") as Control
+	var top_left := scene.get_node("HUD/TopLeft") as Control
+	var top_right := scene.get_node("HUD/TopRight") as Control
+	_assert(top_left.offset_top >= banner.offset_bottom and top_right.offset_top >= banner.offset_bottom, "HUD corner panels must sit cleanly below TopCenterBanner (no overlap)")
 	_assert(get_nodes_in_group(&"vacuum_brass_ladders").size() == 3, "Vacuum room must have 3 built-in brass ladder steps")
 	_assert(get_nodes_in_group(&"dock_brass_steps").size() >= 6, "Dock frame must have brass climbing steps for 0-energy safety")
 	var empty_c: Vector2i = scene.get("empty_cell")
 	_assert(empty_c == Vector2i(1, 1), "Initial empty rail slot must be (1, 1)")
+	_assert(boss.allows_safe_bounce(), "Alive tank Boss must allow X/J down-slash pogo (allows_safe_bounce)")
+	_assert(get_nodes_in_group(&"swallow_targets").size() == 3, "Exactly 3 eligible rail locks must be in swallow_targets initially (got %d)" % get_nodes_in_group(&"swallow_targets").size())
 
 	# 2. 单键高亮：全场永远只亮 1 个亮黄目标滑轨锁！
 	var visible_hl: int = 0
@@ -105,10 +117,19 @@ func _run_checks() -> void:
 	_assert(boss.heavy_armor, "Boss must activate steel-blue heavy_armor immediately after Hurricane")
 	_assert(boss.stun_timer > 1.8, "Hurricane must grant ~2.2s vulnerable stun")
 
-	# 3b. 验证「配重重甲态」100% 免风！
+	# 3b. 验证「配重重甲态」100% 免风 + 重甲减伤反馈（whip=1, swallow=3）！
 	var imm_res: Dictionary = boss.apply_hurricane_blast(1.0)
 	_assert(bool(imm_res.get("immune", false)) and int(imm_res.get("damage", -1)) == 0, "Heavy armor must be 100% wind-immune (0 HP)")
 	_assert(boss.hp == 82 and boss.wind_immune_blocks >= 1, "Heavy armor HP must stay 82 after blocked wind")
+	var saved_stun: float = boss.stun_timer
+	boss.stun_timer = 0.0
+	boss.brittle_timer = 0.0
+	boss.take_damage(2, Vector3.RIGHT, false, true, &"whip")
+	_assert(boss.hp == 81, "Heavy-armor whip chip must deal 1 HP (82 -> 81, got %d)" % boss.hp)
+	boss.take_damage(2, Vector3.RIGHT, false, true, &"swallow_shot")
+	_assert(boss.hp == 78, "Heavy-armor swallow shot must deal 3 HP (81 -> 78, got %d)" % boss.hp)
+	boss.hp = 82
+	boss.stun_timer = saved_stun
 
 	# 4. D-60 远射滑轨锁遥控移房 → ⑤ 滑回 (1,0) 电击劈甲 12 HP + 2.4s 脆甲窗（连套 26 HP！）
 	var r4: Dictionary = scene.call("get_room_by_id", 4)
@@ -176,13 +197,79 @@ func _run_checks() -> void:
 	_assert(lt_ok and int(scene.get("lt_welds_triggered")) == 1, "LT force bay must fire")
 	_assert(boss.weld_stun_timer >= 2.0, "LT weld stun must last ~2.2s (got %.2f)" % boss.weld_stun_timer)
 
-	# Destructible steel door wedge via real X/J (&"attack") input
+	# Destructible steel door wedge (real StaticBody3D collider!) via real X/J (&"attack") input + +20 energy
+	player.normal_energy = 40.0
 	scene.call("_spawn_steel_wedge", player.global_position.x + 1.0, 0.0)
-	_assert(get_nodes_in_group(&"door_wedges").size() == 1, "Steel wedge must spawn")
+	var wedge_nodes := get_nodes_in_group(&"door_wedges")
+	_assert(wedge_nodes.size() == 1 and (wedge_nodes[0] is StaticBody3D), "Steel wedge must spawn as real StaticBody3D")
 	Input.action_press(&"attack")
 	await _step_frames(2)
 	Input.action_release(&"attack")
 	_assert(int(scene.get("wedges_destroyed")) == 1, "Steel wedge must be destructible via &'attack'")
+	_assert(player.normal_energy >= 59.0, "Shattering steel wedge must grant +20 energy (got %.1f)" % player.normal_energy)
+
+	# 5b. 外框黄铜梯防误拉 & 底部升降梯托人 & 劫持打断 & 撞墙额外 +4 HP
+	scene.call("reset_fight")
+	boss.set_physics_process(false)
+	await _step_frames(2)
+	# Vertical elevator carry: stand cleanly on Room 4 left floor segment (x=-2.4, clear of Boss at x=1.8!) while lifting Room 4 UP
+	player.global_position = Vector3(-2.4, 0.65, 0.0)
+	player.velocity = Vector3.ZERO
+	_assert(bool(scene.call("start_room_slide", 4, &"player_y")), "Room 4 lift should start")
+	for _i in range(70):
+		await physics_frame
+		if int(scene.get("slides_completed")) >= 1:
+			break
+	_assert(player.global_position.y >= 6.0, "Lifting bottom bay must carry player upward like an elevator (y=%.2f)" % player.global_position.y)
+
+	# Fixed outer ladder protection: stand on left outer ladder (x=-12.8, y=4.2) while sliding Room 0 RIGHT into (1,0)
+	player.global_position = Vector3(-12.8, 4.2, 0.0)
+	player.velocity = Vector3.ZERO
+	_assert(bool(scene.call("start_room_slide", 0, &"player_y")), "Room 0 slide right should start")
+	for _i in range(70):
+		await physics_frame
+		if int(scene.get("slides_completed")) >= 2:
+			break
+	_assert(absf(player.global_position.x - (-12.8)) <= 0.15, "Sliding Room 0 must NOT drag player off fixed outer brass ladder (x=%.2f)" % player.global_position.x)
+
+	# Hijack telegraph + player X/J interrupt cancels hijack and grants +15 energy
+	scene.call("reset_fight")
+	boss.set_physics_process(true)
+	await _step_frames(2)
+	player.normal_energy = 50.0
+	boss.pending_hijack_room_id = 4
+	boss._enter_state(BossSlidingBay.BossState.HIJACK_WINDUP, 0.55)
+	_assert(boss.state == BossSlidingBay.BossState.HIJACK_WINDUP, "Boss must enter HIJACK_WINDUP")
+	boss.take_damage(2, Vector3.RIGHT, false, true, &"whip")
+	_assert(boss.hijacks_interrupted == 1 and int(scene.get("hijacks_cancelled_by_player")) == 1, "Whip during HIJACK_WINDUP must cancel hijack")
+	_assert(player.normal_energy >= 64.0, "Interrupting hijack must grant +15 energy (got %.1f)" % player.normal_energy)
+
+	# B+LB skid wall-slam bonus +4 HP & 2.0s stun
+	scene.call("reset_fight")
+	boss.set_physics_process(true)
+	await _step_frames(2)
+	boss.global_position = Vector3(10.2, 0.0, 0.0)
+	boss.on_heavy_parried(Vector3(8.5, 0.0, 0.0), Vector3.RIGHT)
+	for _i in range(28):
+		await physics_frame
+		if boss.wall_slams_taken >= 1:
+			break
+	_assert(boss.wall_slams_taken == 1, "Skidding Boss hitting dock wall must record wall_slam")
+	_assert(boss.hp == 90, "B+LB scrape (2) + wall slam bonus (4) must deal 6 HP (96 -> 90, got %d)" % boss.hp)
+	_assert(boss.stun_timer >= 1.7, "Wall slam must extend Boss stun (~2.0s, got %.2f)" % boss.stun_timer)
+
+	# D-85 / D-92 chamber gravity & vacuum API (including airborne chime block!)
+	scene.call("set_chamber_gravity", 0.0)
+	scene.call("set_vacuum_mode", true)
+	_assert(is_equal_approx(player.gravity_strength, 0.0) and player.in_vacuum, "set_chamber_gravity(0.0)/set_vacuum_mode(true) must configure player")
+	player.global_position = Vector3(-4.0, 4.5, 0.0)
+	player.velocity = Vector3.ZERO
+	await _step_frames(2)
+	scene.call("_on_player_chime_started")
+	_assert(int(scene.get("vacuum_chime_blocked_count")) == 1, "Vacuum airborne [Y] chime must require bone-conduction floor contact")
+	scene.call("set_chamber_gravity", 1.0)
+	scene.call("set_vacuum_mode", false)
+	_assert(is_equal_approx(player.gravity_strength, 34.0) and not player.in_vacuum, "Restoring 1.0g pressurized mode must work cleanly")
 
 	# 6. P2 48 HP 硬锁 + 3.0s 红锁空槽（且不打断滑行中/爆发中！）
 	scene.call("reset_fight")
@@ -197,11 +284,14 @@ func _run_checks() -> void:
 	scene.set("pressure_burst_active_timer", 0.0)
 	scene.call("_tick_p2_red_lock", 0.016)
 	_assert(float(scene.get("empty_slot_red_lock_timer")) >= 2.8, "P2 red lock must apply 3.0s lock on empty slot when idle")
+	scene.call("_update_highlighted_room")
+	_assert(get_nodes_in_group(&"swallow_targets").is_empty(), "swallow_targets must clear during P2 red lock")
 	_assert(not bool(scene.call("request_y_slide")), "Y slide must be blocked during active P2 red lock")
 
 	# 7. 胜利温和停机绿眸 + R 秒重打 + Engine.time_scale == 1.0
 	boss.take_damage(60, Vector3.RIGHT, false, true, &"test")
 	_assert(boss.is_defeated and boss.hp == 0 and boss.state == BossSlidingBay.BossState.DEFEATED, "Boss must park cleanly in DEFEATED at 0 HP")
+	_assert(not boss.allows_safe_bounce(), "Defeated Boss must disable safe bounce")
 	scene.call("reset_fight")
 	await _step_frames(2)
 	_assert(boss.hp == 96 and boss.phase == 1 and not boss.is_defeated and not boss.heavy_armor, "reset_fight must restore Boss to 96 HP P1 normal")

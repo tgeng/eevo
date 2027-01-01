@@ -33,23 +33,28 @@ const P2_EMPTY_RED_LOCK_INTERVAL: float = 11.0
 const PRESSURE_COOLDOWN: float = 2.0
 const ARC_COOLDOWN: float = 1.6
 const MAX_WEDGES: int = 2
+const WEDGE_SHATTER_ENERGY: float = 20.0
+const HIJACK_CANCEL_ENERGY: float = 15.0
 const ESCAPE_HOLD_DURATION: float = 0.60
 const LT_WELD_STUN_DUR: float = 2.2
+const BASE_GRAVITY: float = 34.0
+const OPENING_DEMO_DURATION: float = 1.8
+const OUTER_LADDER_SAFE_X: float = 12.10
 
 const PLAYER_START_POS := Vector3(-8.2, 0.85, 0.0)
 const BOSS_START_POS := Vector3(1.8, 0.0, 0.0)
 
-# 初始 3×2 布局：
-# Row 1: [④ Neutral (0,1)] [EMPTY (1,1)] [② Capacitor (2,1)]
-# Row 0: [① Blower  (0,0)] [⑤ Capacitor (1,0)] [③ Vacuum (2,0)]
-# → 只需按 1 次 Y 把 ⑤ 滑进 (1,1)，第 0 行立刻凑成 ① + EMPTY + ③「压差飓风」轰 14 HP！
-#   再按 1 次 Y 把 ⑤ 滑回 (1,0)，立刻电劈重甲 12 HP → 总计 26 HP 连套！
+# 初始 3×2 调配坞布局（去华容道数字皮 D-75，全部用大白话船舱职能命名）：
+# 上排: [中立检修舱 (0,1)] [空槽 (1,1)]     [上高压电舱 (2,1)]
+# 下排: [左鼓风机舱 (0,0)] [下高压电舱 (1,0)] [右抽气舱 (2,0)]
+# → 开局只需按 1 次 Y 把「下高压电舱」滑进上方空槽，下排立刻打通「鼓风机 + 空槽 + 抽气舱」压差飓风轰 14 HP！
+#   再按 1 次 Y 滑回下排邻格，立刻电劈蓝甲 12 HP → 总计 26 HP 连套！
 const INITIAL_ROOM_SPECS: Array[Dictionary] = [
-	{"id": 0, "kind": &"blower", "label": "① 增压鼓风舱", "col": 0, "row": 0, "color": Color(0.32, 0.90, 1.0)},
-	{"id": 1, "kind": &"vacuum", "label": "③ 泄压真空舱", "col": 2, "row": 0, "color": Color(0.24, 0.62, 0.88)},
-	{"id": 2, "kind": &"capacitor", "label": "② 高压电容舱", "col": 2, "row": 1, "color": Color(0.82, 0.44, 1.0)},
-	{"id": 3, "kind": &"neutral", "label": "④ 中立检修舱", "col": 0, "row": 1, "color": Color(0.86, 0.89, 0.92)},
-	{"id": 4, "kind": &"capacitor", "label": "⑤ 高压电容舱", "col": 1, "row": 0, "color": Color(1.0, 0.62, 0.24)},
+	{"id": 0, "kind": &"blower", "label": "鼓风机舱", "col": 0, "row": 0, "color": Color(0.32, 0.90, 1.0)},
+	{"id": 1, "kind": &"vacuum", "label": "抽气真空舱", "col": 2, "row": 0, "color": Color(0.24, 0.62, 0.88)},
+	{"id": 2, "kind": &"capacitor", "label": "上高压电舱", "col": 2, "row": 1, "color": Color(0.82, 0.44, 1.0)},
+	{"id": 3, "kind": &"neutral", "label": "中立检修舱", "col": 0, "row": 1, "color": Color(0.86, 0.89, 0.92)},
+	{"id": 4, "kind": &"capacitor", "label": "下高压电舱", "col": 1, "row": 0, "color": Color(1.0, 0.62, 0.24)},
 ]
 const INITIAL_EMPTY_CELL := Vector2i(1, 1)
 
@@ -76,6 +81,7 @@ enum SlideState { IDLE, WARN, SLIDING }
 @onready var bay_status_label: Label = $HUD/BossBarWrap/Panel/VBox/MetaRow/BayStatusLabel
 @onready var combo_status_label: Label = $HUD/BossBarWrap/Panel/VBox/MetaRow/ComboStatusLabel
 @onready var boss_state_label: Label = $HUD/BossBarWrap/Panel/VBox/MetaRow/BossStateLabel
+@onready var priority_label: Label = $HUD/TopCenterBanner/Panel/PriorityLabel
 @onready var retry_button: Button = $HUD/TopRight/RetryButton
 
 # 对外可读核心状态（供 HUD 与冒烟测试校验）
@@ -94,17 +100,22 @@ var pressure_cooldown: float = 0.0
 var arc_cooldown: float = 0.0
 var last_slid_room_id: int = -1
 var last_slid_fresh: bool = false
+var chamber_gravity_ratio: float = 1.0
+var chamber_in_vacuum: bool = false
+var opening_demo_timer: float = OPENING_DEMO_DURATION
 
 # 统计指标
 var slides_completed: int = 0
 var y_slides_count: int = 0
 var d60_remote_slides: int = 0
 var boss_hijack_slides: int = 0
+var hijacks_cancelled_by_player: int = 0
 var anti_pinch_pushes: int = 0
 var hurricanes_fired: int = 0
 var arc_shatters_fired: int = 0
 var lt_welds_triggered: int = 0
 var wedges_destroyed: int = 0
+var vacuum_chime_blocked_count: int = 0
 var combo_chain_count: int = 0
 var red_locks_triggered: int = 0
 var last_chain_damage: int = 0
@@ -136,9 +147,18 @@ var _empty_warn_frame: Node3D
 var _empty_warn_mat: StandardMaterial3D
 var _hurricane_beam: MeshInstance3D
 var _hurricane_mat: StandardMaterial3D
+var _wind_preview_beam: MeshInstance3D
+var _wind_preview_mat: StandardMaterial3D
+var _slide_guide_root: Node3D
+var _slide_guide_line: MeshInstance3D
+var _slide_guide_head: MeshInstance3D
+var _slide_guide_mat: StandardMaterial3D
 var _arc_beam: MeshInstance3D
 var _arc_mat: StandardMaterial3D
 var _cell_border_mats: Array[StandardMaterial3D] = []
+var _blower_blades: Array[Node3D] = []
+var _vacuum_rings: Array[Node3D] = []
+var _capacitor_orbs: Array[Node3D] = []
 
 
 func _ready() -> void:
@@ -165,10 +185,14 @@ func _ready() -> void:
 		boss.audio_chime = audio_chime
 		boss.set_player_ref(player)
 		boss.set_hijack_allowed_checker(_can_boss_hijack_now)
+		boss.set_hijack_target_callbacks(_pick_boss_hijack_room_id, _get_room_lock_global_pos)
 		boss.hp_changed.connect(_on_boss_hp_changed)
 		boss.phase_changed.connect(_on_boss_phase_changed)
 		boss.wedge_toss_requested.connect(_spawn_steel_wedge)
 		boss.hijack_slide_requested.connect(_on_boss_hijack_requested)
+		boss.hijack_cancelled.connect(_on_boss_hijack_cancelled)
+		boss.skid_wall_slam_occurred.connect(_on_boss_skid_wall_slam)
+		boss.skid_entered_dock_zone.connect(_on_boss_skid_entered_dock)
 		boss.boss_feedback.connect(_show_toast)
 		boss.camera_shake_requested.connect(_on_camera_shake)
 		boss.hitstop_requested.connect(_on_hitstop)
@@ -191,7 +215,7 @@ func _ready() -> void:
 	_update_d48_claw_visual(0.016)
 	_refresh_player_hud()
 	_refresh_boss_hud()
-	_show_toast("按 [Y] 呼唤 D-48 外爪滑行亮黄目标房！凑 ①鼓风+③真空轰 14 HP，再滑 ②/⑤ 电击破甲 12 HP！", Color(1.0, 0.88, 0.34))
+	_show_toast("开场提示：先按 [Y] 挪开下高压电舱 → 打通鼓风×抽气风道轰 14 HP！", Color(1.0, 0.88, 0.34))
 
 
 func _exit_tree() -> void:
@@ -216,7 +240,7 @@ func _physics_process(delta: float) -> void:
 	var holding_ult: bool = Input.is_action_pressed(&"ultimate")
 	var just_ult: bool = (not _prev_ultimate_down) and (holding_ult or Input.is_action_just_pressed(&"ultimate"))
 	_prev_ultimate_down = holding_ult
-	if just_ult and player != null and player.overcharge_energy >= EevoPlayer.ULTIMATE_COST - 0.001 and not player.has_swallowed_projectile and player.current_state != EevoPlayer.MoveState.RESPAWN:
+	if just_ult and player != null and player.overcharge_energy >= EevoPlayer.ULTIMATE_COST - 0.001 and not player.has_swallowed_projectile and player.current_state != EevoPlayer.MoveState.RESPAWN and not player.is_parry_whiff_locked():
 		if trigger_lt_force_bay():
 			_pending_restore_oc = maxf(0.0, player.overcharge_energy - EevoPlayer.ULTIMATE_COST)
 			player.overcharge_energy = 0.0
@@ -240,6 +264,7 @@ func _physics_process(delta: float) -> void:
 	arc_cooldown = maxf(0.0, arc_cooldown - delta)
 	pressure_burst_active_timer = maxf(0.0, pressure_burst_active_timer - delta)
 	empty_slot_red_lock_timer = maxf(0.0, empty_slot_red_lock_timer - delta)
+	opening_demo_timer = maxf(0.0, opening_demo_timer - delta)
 
 	_tick_p2_red_lock(delta)
 	_tick_slide_state(delta)
@@ -248,6 +273,7 @@ func _physics_process(delta: float) -> void:
 	_check_capacitor_arc()
 	_tick_wedges(delta)
 	_tick_fx_nodes(delta)
+	_tick_room_animations(delta)
 	_update_highlighted_room()
 	_update_empty_slot_visual()
 	_update_d48_claw_visual(delta)
@@ -341,11 +367,11 @@ func _build_dock_backdrop_and_rungs() -> void:
 		hbeam.set_surface_override_material(0, rail_mat)
 		dock_parts.add_child(hbeam)
 
-	# 两侧外缘黄铜爬梯踏板（0 蓝从 y=0 无痛爬至 y=8！不阻挡门口）
+	# 两侧外缘黄铜爬梯踏板（0 蓝从 y=0 无痛爬至 y=8！首阶 2.45m 留出坦克 2.24m 通行净空！）
 	var step_mesh := BoxMesh.new()
 	step_mesh.size = Vector3(1.15, 0.22, 1.45)
 	for side_x in [-12.8, 12.8]:
-		for sy in [2.1, 4.2, 6.3, 8.0]:
+		for sy in [2.45, 4.35, 6.25, 8.0]:
 			var st := WallSurface.new()
 			st.surface_kind = WallSurface.SurfaceKind.SOLID
 			st.position = Vector3(side_x, sy, 0.0)
@@ -434,9 +460,29 @@ func _build_d48_silhouette_claw() -> void:
 
 
 ## ── 4. 构建 5 间可滑行舱室（零跨父级重挂，每间挂独立 Node3D 平滑移动）──
+## ── 1b. D-85 / D-92 生态兼容接口（重力 & 真空模式）──
+func set_chamber_gravity(g_ratio: float) -> void:
+	chamber_gravity_ratio = clampf(g_ratio, 0.0, 2.5)
+	if player != null:
+		player.gravity_strength = BASE_GRAVITY * chamber_gravity_ratio
+	if boss != null and boss.has_method("set_gravity_ratio"):
+		boss.set_gravity_ratio(chamber_gravity_ratio)
+	_refresh_boss_hud()
+
+
+func set_vacuum_mode(vac: bool) -> void:
+	chamber_in_vacuum = vac
+	if player != null:
+		player.set_in_vacuum(vac)
+	_refresh_boss_hud()
+
+
 func _build_sliding_rooms() -> void:
 	rooms.clear()
 	_cell_border_mats.clear()
+	_blower_blades.clear()
+	_vacuum_rings.clear()
+	_capacitor_orbs.clear()
 
 	for spec in INITIAL_ROOM_SPECS:
 		var rid: int = int(spec["id"])
@@ -505,6 +551,8 @@ func _build_sliding_rooms() -> void:
 			fs.add_child(fc)
 			var fm := MeshInstance3D.new()
 			fm.mesh = floor_m
+			# 轻微抬后 z 偏移防与 Arena/Floor y=0 表面重叠闪烁（z-fighting）
+			fm.position = Vector3(0.0, -0.02, 0.02)
 			fm.set_surface_override_material(0, wall_mat)
 			fs.add_child(fm)
 
@@ -621,19 +669,32 @@ func _decorate_room_by_kind(rnode: Node3D, kind: StringName, accent: Color) -> v
 	glow_mat.emission_energy_multiplier = 1.65
 
 	if kind == &"blower":
-		# 青白鼓风机巨型叶片
-		var fan := MeshInstance3D.new()
-		var fm := CylinderMesh.new()
-		fm.top_radius = 1.85
-		fm.bottom_radius = 1.85
-		fm.height = 0.35
-		fan.mesh = fm
-		fan.rotation = Vector3(PI * 0.5, 0.0, 0.0)
-		fan.position = Vector3(0.0, 2.75, -1.25)
-		fan.set_surface_override_material(0, glow_mat)
-		rnode.add_child(fan)
+		# 青白鼓风机巨型旋翼（持续旋转，一眼看出这是鼓风推进舱！）
+		var shroud := MeshInstance3D.new()
+		var stm := TorusMesh.new()
+		stm.inner_radius = 1.72
+		stm.outer_radius = 2.02
+		shroud.mesh = stm
+		shroud.rotation = Vector3(PI * 0.5, 0.0, 0.0)
+		shroud.position = Vector3(0.0, 2.75, -1.20)
+		shroud.set_surface_override_material(0, glow_mat)
+		rnode.add_child(shroud)
+
+		var fan_hub := Node3D.new()
+		fan_hub.name = "BlowerBladeRotor"
+		fan_hub.position = Vector3(0.0, 2.75, -1.16)
+		rnode.add_child(fan_hub)
+		var blade_m := BoxMesh.new()
+		blade_m.size = Vector3(3.35, 0.42, 0.14)
+		for bi in range(2):
+			var bl := MeshInstance3D.new()
+			bl.mesh = blade_m
+			bl.rotation = Vector3(0.0, 0.0, float(bi) * PI * 0.5)
+			bl.set_surface_override_material(0, glow_mat)
+			fan_hub.add_child(bl)
+		_blower_blades.append(fan_hub)
 	elif kind == &"vacuum":
-		# ③ 泄压真空舱：内嵌黄铜爬梯 + 3 级实体防软锁踏板（0 蓝可无痛登顶！）
+		# 抽气真空舱：内嵌黄铜爬梯 + 3 级实体防软锁踏板（0 蓝可无痛登顶！）
 		var brass_mat := StandardMaterial3D.new()
 		brass_mat.albedo_color = Color(0.92, 0.72, 0.26)
 		brass_mat.metallic = 0.84
@@ -667,29 +728,50 @@ func _decorate_room_by_kind(rnode: Node3D, kind: StringName, accent: Color) -> v
 			sm.set_surface_override_material(0, brass_mat)
 			step.add_child(sm)
 
+		var vortex_pivot := Node3D.new()
+		vortex_pivot.name = "VacuumVortex"
+		vortex_pivot.position = Vector3(0.0, 3.0, -1.25)
+		rnode.add_child(vortex_pivot)
 		var core := MeshInstance3D.new()
 		var cm := TorusMesh.new()
 		cm.inner_radius = 1.15
 		cm.outer_radius = 1.55
 		core.mesh = cm
 		core.rotation = Vector3(PI * 0.5, 0.0, 0.0)
-		core.position = Vector3(0.0, 3.0, -1.25)
 		core.set_surface_override_material(0, glow_mat)
-		rnode.add_child(core)
+		vortex_pivot.add_child(core)
+		var inner_ring := MeshInstance3D.new()
+		var irm := TorusMesh.new()
+		irm.inner_radius = 0.55
+		irm.outer_radius = 0.78
+		inner_ring.mesh = irm
+		inner_ring.rotation = Vector3(PI * 0.5, 0.0, 0.0)
+		inner_ring.set_surface_override_material(0, glow_mat)
+		vortex_pivot.add_child(inner_ring)
+		_vacuum_rings.append(vortex_pivot)
 	elif kind == &"capacitor":
-		# ②/⑤ 高压电容双柱电弧线圈
+		# 高压电舱双柱特斯拉线圈 + 脉冲放电球
 		var coil_m := CylinderMesh.new()
 		coil_m.top_radius = 0.36
 		coil_m.bottom_radius = 0.48
 		coil_m.height = 3.2
+		var orb_m := SphereMesh.new()
+		orb_m.radius = 0.34
+		orb_m.height = 0.68
 		for cx in [-2.35, 2.35]:
 			var coil := MeshInstance3D.new()
 			coil.mesh = coil_m
 			coil.position = Vector3(cx, 2.2, -1.15)
 			coil.set_surface_override_material(0, glow_mat)
 			rnode.add_child(coil)
+			var orb := MeshInstance3D.new()
+			orb.mesh = orb_m
+			orb.position = Vector3(cx, 4.05, -1.15)
+			orb.set_surface_override_material(0, glow_mat)
+			rnode.add_child(orb)
+			_capacitor_orbs.append(orb)
 	else:
-		# ④ 中立检修舱：简约瓷白十字检修标线
+		# 中立检修舱：简约瓷白十字检修标线
 		var trim := MeshInstance3D.new()
 		var tm := BoxMesh.new()
 		tm.size = Vector3(3.4, 0.28, 0.16)
@@ -697,6 +779,13 @@ func _decorate_room_by_kind(rnode: Node3D, kind: StringName, accent: Color) -> v
 		trim.position = Vector3(0.0, 2.6, -1.45)
 		trim.set_surface_override_material(0, glow_mat)
 		rnode.add_child(trim)
+		var vtrim := MeshInstance3D.new()
+		var vtm := BoxMesh.new()
+		vtm.size = Vector3(0.28, 2.2, 0.16)
+		vtrim.mesh = vtm
+		vtrim.position = Vector3(0.0, 2.6, -1.45)
+		vtrim.set_surface_override_material(0, glow_mat)
+		rnode.add_child(vtrim)
 
 
 func _build_empty_slot_indicator() -> void:
@@ -740,6 +829,44 @@ func _build_effect_beams() -> void:
 	_hurricane_beam.visible = false
 	dock_parts.add_child(_hurricane_beam)
 
+	# 鼓风机 × 抽气舱同排压差预告气流带（让玩家一眼看懂“风道就差中间挡着的房间！”）
+	_wind_preview_mat = StandardMaterial3D.new()
+	_wind_preview_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	_wind_preview_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	_wind_preview_mat.albedo_color = Color(0.38, 0.94, 1.0, 0.0)
+	_wind_preview_beam = MeshInstance3D.new()
+	var wpm := BoxMesh.new()
+	wpm.size = Vector3(1.0, 0.34, 0.12)
+	_wind_preview_beam.mesh = wpm
+	_wind_preview_beam.set_surface_override_material(0, _wind_preview_mat)
+	_wind_preview_beam.visible = false
+	dock_parts.add_child(_wind_preview_beam)
+
+	# 金色滑房箭头（指向：当前高亮房 → 空滑槽！）
+	_slide_guide_root = Node3D.new()
+	_slide_guide_root.name = "SlideGuideArrow"
+	_slide_guide_root.visible = false
+	dock_parts.add_child(_slide_guide_root)
+	_slide_guide_mat = StandardMaterial3D.new()
+	_slide_guide_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	_slide_guide_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	_slide_guide_mat.albedo_color = Color(1.0, 0.92, 0.24, 0.88)
+	_slide_guide_line = MeshInstance3D.new()
+	var glm := BoxMesh.new()
+	glm.size = Vector3(1.0, 0.18, 0.12)
+	_slide_guide_line.mesh = glm
+	_slide_guide_line.set_surface_override_material(0, _slide_guide_mat)
+	_slide_guide_root.add_child(_slide_guide_line)
+	_slide_guide_head = MeshInstance3D.new()
+	var ghm := CylinderMesh.new()
+	ghm.top_radius = 0.0
+	ghm.bottom_radius = 0.45
+	ghm.height = 0.92
+	_slide_guide_head.mesh = ghm
+	_slide_guide_head.rotation = Vector3(0.0, 0.0, -PI * 0.5)
+	_slide_guide_head.set_surface_override_material(0, _slide_guide_mat)
+	_slide_guide_root.add_child(_slide_guide_head)
+
 	_arc_mat = StandardMaterial3D.new()
 	_arc_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	_arc_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
@@ -755,6 +882,14 @@ func _build_effect_beams() -> void:
 
 ## ── 5. 单键滑房状态机（0.30s 琥珀预警 → 0.38s 平滑移位 + 0.15s 防夹护栏！）──
 func _on_player_chime_started() -> void:
+	# D-85 / D-13：真空中须脚踩钢板/踏板骨传导才能敲响滑轨锁
+	if chamber_in_vacuum and player != null and not player.is_on_floor():
+		vacuum_chime_blocked_count += 1
+		_show_toast("真空无空气传声！落回地面/黄铜梯再按 [Y] 骨导移房！", Color(0.46, 0.86, 1.0))
+		return
+	# 趁 Boss 劫持前摇抢先按 Y 移房，也可打断劫持！
+	if boss != null and boss.state == BossSlidingBay.BossState.HIJACK_WINDUP:
+		boss.interrupt_hijack()
 	request_y_slide()
 
 
@@ -856,6 +991,8 @@ func _tick_slide_state(delta: float) -> void:
 
 
 ## 严格零跨父级重挂：同步位于当前滑行舱室内的玩家与 Boss 位置！
+## - 保护固定在外框边缘（|x| >= 12.10）的黄铜爬梯玩家不被横拉摔落
+## - 底部舱室向上抬升时，如升降梯般稳稳托起踩在左右底板段上的玩家！
 func _sync_actors_with_room(room_prev_origin: Vector3, step_delta: Vector3, room_row: int) -> void:
 	if step_delta.length_squared() < 0.000001:
 		return
@@ -867,17 +1004,33 @@ func _sync_actors_with_room(room_prev_origin: Vector3, step_delta: Vector3, room
 	if player != null and is_instance_valid(player):
 		var px: float = player.global_position.x
 		var py: float = player.global_position.y
+		var on_outer_ladder: bool = absf(px) >= OUTER_LADDER_SAFE_X
 		var in_room: bool = (px >= min_x and px <= max_x and py >= min_y and py <= max_y)
-		# 若房间位于第 0 行则地面整块连续，仅在玩家处于门口柱外或该房内跟随
-		if in_room and (room_row == 1 or absf(step_delta.y) < 0.001):
-			player.global_position.x = clampf(px + step_delta.x, DOCK_MIN_X + 0.65, DOCK_MAX_X - 0.65)
-			player.global_position.y = clampf(py + step_delta.y, 0.0, DOCK_MAX_Y - 1.2)
+		if in_room and not on_outer_ladder:
+			var is_vertical: bool = absf(step_delta.y) >= 0.001
+			if not is_vertical:
+				# 水平滑房：二层全跟；底层仅在站在本房高度内水平带走（防跳过门头被莫名拉扯）
+				if room_row == 1 or py <= min_y + 2.4:
+					player.global_position.x = clampf(px + step_delta.x, DOCK_MIN_X + 0.65, DOCK_MAX_X - 0.65)
+			elif room_row == 1:
+				# 二层往下落：完整跟随降落
+				player.global_position.y = clampf(py + step_delta.y, 0.0, DOCK_MAX_Y - 1.2)
+			elif absf(px - room_prev_origin.x) >= 1.55 and py >= min_y - 0.25 and py <= min_y + 1.65:
+				# 底层往上抬且玩家脚踩左右底板段（避开中央升降井口）：按目标底板面稳稳托起如升降梯，避免 floor_snap 拉回底层！
+				var target_py: float = clampf(room_prev_origin.y + step_delta.y + 0.63, 0.0, DOCK_MAX_Y - 1.2)
+				if player.global_position.y < target_py:
+					player.global_position.y = target_py
+				if chamber_gravity_ratio > 0.05:
+					player.velocity.y = maxf(player.velocity.y, 1.5)
+				else:
+					player.velocity.y = maxf(player.velocity.y, 0.0)
+				player.floor_snap_length = 0.0
 
 	if boss != null and is_instance_valid(boss) and not boss.is_defeated:
 		var bx: float = boss.global_position.x
 		var by: float = boss.global_position.y
 		var b_in_room: bool = (bx >= min_x and bx <= max_x and by >= min_y and by <= max_y)
-		if b_in_room and room_row == 0:
+		if b_in_room and room_row == 0 and absf(step_delta.y) < 0.001:
 			boss.global_position.x = clampf(bx + step_delta.x, BossSlidingBay.ARENA_MIN_X, BossSlidingBay.ARENA_MAX_X)
 
 
@@ -889,6 +1042,9 @@ func _apply_anti_pinch_guard(r: Dictionary) -> void:
 	var seam_offsets: Array[float] = [-CELL_W * 0.5, CELL_W * 0.5]
 
 	if player != null and is_instance_valid(player):
+		# 位于外框固定黄铜爬梯（|x| >= 12.10）时跳过防夹横推，防把梯上玩家误拉进房间！
+		if absf(player.global_position.x) >= OUTER_LADDER_SAFE_X:
+			return
 		var py: float = player.global_position.y
 		if py >= base_y + DOOR_HEIGHT - 0.5 and py <= base_y + CELL_H:
 			for off in seam_offsets:
@@ -923,21 +1079,59 @@ func _update_highlighted_room() -> void:
 			best_id = rid
 
 	highlighted_room_id = best_id
+	var can_slide_now: bool = (slide_state == SlideState.IDLE and empty_slot_red_lock_timer <= 0.0)
 	for r in rooms:
 		var rid: int = int(r["id"])
 		var hl := r["highlight_root"] as Node3D
+		var lnode := r["lock_node"] as Node3D
 		var lmat := r["lock_mat"] as StandardMaterial3D
-		var is_hl: bool = (rid == highlighted_room_id and slide_state == SlideState.IDLE and empty_slot_red_lock_timer <= 0.0)
+		var is_eligible: bool = eligible.has(rid) and can_slide_now
+		var is_hl: bool = (rid == highlighted_room_id and can_slide_now)
 		hl.visible = is_hl
+		# 仅给可滑相邻滑轨锁挂 swallow_targets 组，方便 D-60 时停微吸，无输入仍优先锁 Boss！
+		if is_eligible:
+			if not lnode.is_in_group(&"swallow_targets"):
+				lnode.add_to_group(&"swallow_targets")
+		else:
+			if lnode.is_in_group(&"swallow_targets"):
+				lnode.remove_from_group(&"swallow_targets")
 		if lmat != null:
 			if is_hl:
 				lmat.albedo_color = Color(1.0, 0.90, 0.24)
 				lmat.emission_enabled = true
 				lmat.emission = Color(1.0, 0.84, 0.18)
 				lmat.emission_energy_multiplier = 2.0
+			elif is_eligible:
+				lmat.albedo_color = Color(0.86, 0.72, 0.26)
+				lmat.emission_enabled = true
+				lmat.emission = Color(0.76, 0.62, 0.18)
+				lmat.emission_energy_multiplier = 0.65
 			else:
 				lmat.albedo_color = Color(0.55, 0.46, 0.22)
 				lmat.emission_enabled = false
+
+	# 更新「高亮房 → 空滑槽」金色导向箭头！
+	if _slide_guide_root != null:
+		var show_arrow: bool = can_slide_now and highlighted_room_id >= 0
+		_slide_guide_root.visible = show_arrow
+		if show_arrow:
+			var hr: Dictionary = get_room_by_id(highlighted_room_id)
+			var src_p: Vector3 = (hr["node"] as Node3D).position + Vector3(0.0, CELL_H * 0.56, 0.78)
+			var dst_p: Vector3 = cell_origin(empty_cell.x, empty_cell.y) + Vector3(0.0, CELL_H * 0.56, 0.78)
+			var diff: Vector3 = dst_p - src_p
+			var dist: float = diff.length()
+			var dir: Vector3 = diff / maxf(0.01, dist)
+			var start_p: Vector3 = src_p + dir * 2.15
+			var end_p: Vector3 = dst_p - dir * 1.45
+			var span: Vector3 = end_p - start_p
+			var ang: float = atan2(dir.y, dir.x)
+			_slide_guide_line.position = (start_p + end_p) * 0.5
+			_slide_guide_line.scale = Vector3(maxf(0.6, span.length()), 1.0, 1.0)
+			_slide_guide_line.rotation = Vector3(0.0, 0.0, ang)
+			var pulse_off: float = 0.22 * sin(_anim_time * (14.0 if opening_demo_timer > 0.0 else 7.0))
+			_slide_guide_head.position = end_p + dir * pulse_off
+			_slide_guide_head.rotation = Vector3(0.0, 0.0, ang - PI * 0.5)
+			_slide_guide_mat.albedo_color.a = 0.65 + 0.30 * absf(sin(_anim_time * 8.0))
 
 
 ## ── 7. D-60 远射滑轨锁遥控滑房 ──
@@ -1060,7 +1254,7 @@ func trigger_lt_force_bay() -> bool:
 
 	lt_welds_triggered += 1
 	var src_pos: Vector3 = (best_room["node"] as Node3D).position + Vector3(0.0, 2.4, 0.6)
-	_fire_arc_beam_between(src_pos, boss.get_hit_center())
+	_fire_arc_beam_between(src_pos, boss.get_hit_center(), Color(0.42, 0.98, 1.0, 0.95))
 	var res: Dictionary = boss.apply_capacitor_arc(true, LT_WELD_STUN_DUR)
 	if not bool(res.get("shattered", false)):
 		boss.apply_lt_weld_stun(LT_WELD_STUN_DUR)
@@ -1073,22 +1267,57 @@ func _can_boss_hijack_now() -> bool:
 	return slide_state == SlideState.IDLE and empty_slot_red_lock_timer <= 0.0 and pressure_burst_active_timer <= 0.0
 
 
-func _on_boss_hijack_requested() -> void:
+func _pick_boss_hijack_room_id() -> int:
 	if not _can_boss_hijack_now():
-		return
+		return -1
 	var eligible: Array[int] = get_eligible_slide_room_ids()
 	if eligible.is_empty():
-		return
-	# 智能劫持：重甲态优先推走电容舱，否则优先打乱鼓风/真空或把风口怼玩家脸！
+		return -1
+	# 智能劫持：重甲态优先推走电舱，否则优先打乱鼓风/抽气舱！
 	var target_id: int = eligible[0]
 	for rid in eligible:
 		var r: Dictionary = get_room_by_id(rid)
 		if boss != null and boss.heavy_armor and r["kind"] == &"capacitor":
-			target_id = rid
-			break
+			return rid
 		if r["kind"] == &"blower" or r["kind"] == &"vacuum":
 			target_id = rid
-	start_room_slide(target_id, &"boss_hijack")
+	return target_id
+
+
+func _get_room_lock_global_pos(room_id: int) -> Vector3:
+	var r: Dictionary = get_room_by_id(room_id)
+	if r.is_empty():
+		return Vector3(0.0, 8.0, 0.0)
+	return (r["lock_node"] as Node3D).global_position
+
+
+func _on_boss_hijack_requested(target_room_id: int = -1) -> void:
+	if not _can_boss_hijack_now():
+		return
+	var rid: int = target_room_id
+	if rid < 0 or not is_room_adjacent_to_empty(rid):
+		rid = _pick_boss_hijack_room_id()
+	if rid >= 0:
+		start_room_slide(rid, &"boss_hijack")
+
+
+func _on_boss_hijack_cancelled() -> void:
+	hijacks_cancelled_by_player += 1
+	if player != null and is_instance_valid(player):
+		player.normal_energy = minf(player.max_normal_energy, player.normal_energy + HIJACK_CANCEL_ENERGY)
+		_refresh_player_hud()
+	if boss != null:
+		_spawn_spark_burst(boss.get_hit_center(), 12, Color(1.0, 0.90, 0.28))
+
+
+func _on_boss_skid_entered_dock() -> void:
+	# B+LB 打滑失控进入舱区时立刻清零风/电冷却，让玩家借弹反顺畅触发连套！
+	pressure_cooldown = 0.0
+	arc_cooldown = 0.0
+
+
+func _on_boss_skid_wall_slam(wall_x: float, _bonus_dmg: int) -> void:
+	_spawn_spark_burst(Vector3(wall_x, 1.35, 0.6), 18, Color(1.0, 0.78, 0.22))
 
 
 func _tick_p2_red_lock(delta: float) -> void:
@@ -1108,7 +1337,7 @@ func _tick_p2_red_lock(delta: float) -> void:
 		_show_toast("P2 警报！空滑槽红锁 3.0s（暂不可移房）！", Color(1.0, 0.30, 0.22))
 
 
-## ── 11. 可破坏门口钢楔（X/J 一鞭劈碎！）──
+## ── 11. 可破坏门口钢楔（真实实体障碍！X/J 一鞭、B 黑铁球、D-60 反吐均可劈碎并回 +20 蓝！）──
 func _spawn_steel_wedge(target_x: float, row_y: float) -> void:
 	while _wedges.size() >= MAX_WEDGES:
 		var old_w: Dictionary = _wedges.pop_front()
@@ -1116,11 +1345,18 @@ func _spawn_steel_wedge(target_x: float, row_y: float) -> void:
 		if is_instance_valid(onode):
 			onode.queue_free()
 
-	var wn := Node3D.new()
+	var wn := StaticBody3D.new()
 	wn.name = "SteelDoorWedge"
 	wn.add_to_group(&"door_wedges")
 	wn.position = Vector3(target_x, row_y, 0.0)
 	dock_parts.add_child(wn)
+
+	var col := CollisionShape3D.new()
+	var bx := BoxShape3D.new()
+	bx.size = Vector3(1.08, 1.18, 1.8)
+	col.shape = bx
+	col.position = Vector3(0.0, 0.59, 0.0)
+	wn.add_child(col)
 
 	var mat := StandardMaterial3D.new()
 	mat.albedo_color = Color(0.92, 0.56, 0.16)
@@ -1132,7 +1368,7 @@ func _spawn_steel_wedge(target_x: float, row_y: float) -> void:
 
 	var mesh_n := MeshInstance3D.new()
 	var pm := CylinderMesh.new()
-	pm.top_radius = 0.05
+	pm.top_radius = 0.08
 	pm.bottom_radius = 0.68
 	pm.height = 1.25
 	pm.radial_segments = 4
@@ -1141,13 +1377,25 @@ func _spawn_steel_wedge(target_x: float, row_y: float) -> void:
 	mesh_n.set_surface_override_material(0, mat)
 	wn.add_child(mesh_n)
 
+	var stripe_mat := StandardMaterial3D.new()
+	stripe_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	stripe_mat.albedo_color = Color(1.0, 0.88, 0.24)
+	var stripe := MeshInstance3D.new()
+	var sm := BoxMesh.new()
+	sm.size = Vector3(1.04, 0.12, 0.85)
+	stripe.mesh = sm
+	stripe.position = Vector3(0.0, 0.32, 0.05)
+	stripe.set_surface_override_material(0, stripe_mat)
+	wn.add_child(stripe)
+
 	_wedges.append({"node": wn, "x": target_x, "y": row_y})
 
 
 func _tick_wedges(_delta: float) -> void:
 	if player == null or not is_instance_valid(player):
 		return
-	var whip_active: bool = Input.is_action_just_pressed(&"attack")
+	var whip_active: bool = Input.is_action_just_pressed(&"attack") and not player.is_parry_whiff_locked()
+	var iron_ram: bool = (player.current_state == EevoPlayer.MoveState.IRON_BALL or player.current_state == EevoPlayer.MoveState.IRON_JET) and player.velocity.length() >= 7.0
 	var i: int = _wedges.size() - 1
 	while i >= 0:
 		var w: Dictionary = _wedges[i]
@@ -1156,9 +1404,20 @@ func _tick_wedges(_delta: float) -> void:
 			_wedges.remove_at(i)
 			i -= 1
 			continue
-		var dx: float = absf(player.global_position.x - float(w["x"]))
-		var dy: float = absf(player.global_position.y - (float(w["y"]) + 0.6))
-		if whip_active and dx <= 3.1 and dy <= 1.8:
+		var wx: float = float(w["x"])
+		var wy: float = float(w["y"])
+		var dx: float = absf(player.global_position.x - wx)
+		var dy: float = absf(player.global_position.y - (wy + 0.6))
+		var hit_by_proj: bool = false
+		for node in get_tree().get_nodes_in_group(&"enemy_projectiles"):
+			if not (node is EnemyProjectile) or not is_instance_valid(node) or node.is_queued_for_deletion():
+				continue
+			var proj := node as EnemyProjectile
+			if proj.is_player_reflected and absf(proj.global_position.x - wx) <= 0.95 and absf(proj.global_position.y - (wy + 0.6)) <= 1.15:
+				hit_by_proj = true
+				proj.queue_free()
+				break
+		if (whip_active and dx <= 3.1 and dy <= 1.8) or (iron_ram and dx <= 1.25 and dy <= 1.2) or hit_by_proj:
 			_destroy_wedge_at(i)
 		i -= 1
 
@@ -1171,9 +1430,13 @@ func _destroy_wedge_at(idx: int) -> void:
 		wn.queue_free()
 	_wedges.remove_at(idx)
 	wedges_destroyed += 1
+	if player != null and is_instance_valid(player):
+		player.normal_energy = minf(player.max_normal_energy, player.normal_energy + WEDGE_SHATTER_ENERGY)
+		_refresh_player_hud()
 	if audio_chime != null:
 		audio_chime.play_brittle_shatter()
-	_show_toast("劈碎封门钢楔！", Color(1.0, 0.88, 0.34))
+	_on_hitstop(0.03)
+	_show_toast("劈碎封门钢楔！+20 能量", Color(1.0, 0.88, 0.34))
 
 
 ## ── 12. 视觉更新（D-48 巨爪跟随、空槽警告框、风电光束、火星 VFX）──
@@ -1208,7 +1471,7 @@ func _update_d48_claw_visual(delta: float) -> void:
 	_d48_jaw_r.position.x = lerpf(_d48_jaw_r.position.x, jaw_x, minf(1.0, delta * 16.0))
 
 
-func _fire_arc_beam_between(a: Vector3, b: Vector3) -> void:
+func _fire_arc_beam_between(a: Vector3, b: Vector3, tint: Color = Color(0.92, 0.54, 1.0, 0.95)) -> void:
 	if _arc_beam == null or _arc_mat == null:
 		return
 	var mid: Vector3 = (a + b) * 0.5
@@ -1218,10 +1481,27 @@ func _fire_arc_beam_between(a: Vector3, b: Vector3) -> void:
 	_arc_beam.scale = Vector3(length, 1.0, 1.0)
 	_arc_beam.rotation = Vector3(0.0, 0.0, atan2(diff.y, diff.x))
 	_arc_beam.visible = true
-	_arc_mat.albedo_color = Color(0.92, 0.54, 1.0, 0.95)
+	_arc_mat.albedo_color = tint
 	var tw := create_tween()
 	tw.tween_property(_arc_mat, "albedo_color:a", 0.0, 0.42)
 	tw.chain().tween_callback(func(): _arc_beam.visible = false)
+
+
+func _tick_room_animations(delta: float) -> void:
+	for rotor in _blower_blades:
+		if is_instance_valid(rotor):
+			rotor.rotation.z -= delta * 6.5
+	for ring in _vacuum_rings:
+		if is_instance_valid(ring):
+			ring.rotation.z += delta * 2.2
+			var s: float = 0.92 + 0.08 * sin(_anim_time * 7.5)
+			ring.scale = Vector3(s, s, 1.0)
+	var amp_cap: float = 1.24 if (boss != null and boss.heavy_armor and not boss.is_defeated) else 1.0
+	for i in range(_capacitor_orbs.size()):
+		var orb := _capacitor_orbs[i]
+		if is_instance_valid(orb):
+			var ps: float = amp_cap * (0.90 + 0.16 * sin(_anim_time * 12.0 + float(i)))
+			orb.scale = Vector3.ONE * ps
 
 
 func _update_beam_visuals() -> void:
@@ -1230,6 +1510,37 @@ func _update_beam_visuals() -> void:
 		_hurricane_beam.visible = active
 		if active:
 			_hurricane_mat.albedo_color.a = clampf(pressure_burst_active_timer / 0.72, 0.0, 1.0) * 0.62
+
+	# 鼓风机 × 抽气舱同排时的压差走廊预告光带（挡住 1 间时淡青闪烁；畅通时高亮）
+	if _wind_preview_beam != null and _wind_preview_mat != null:
+		var rb: Dictionary = get_room_by_id(0)
+		var rv: Dictionary = get_room_by_id(1)
+		var show_preview: bool = (
+			not rb.is_empty() and not rv.is_empty()
+			and int(rb["row"]) == int(rv["row"])
+			and (boss == null or not boss.is_defeated)
+		)
+		_wind_preview_beam.visible = show_preview and pressure_burst_active_timer <= 0.0
+		if _wind_preview_beam.visible:
+			var row_idx: int = int(rb["row"])
+			var lo: int = mini(int(rb["col"]), int(rv["col"]))
+			var hi: int = maxi(int(rb["col"]), int(rv["col"]))
+			var blocked: bool = false
+			for c in range(lo + 1, hi):
+				if _get_room_at_cell(c, row_idx) != -1:
+					blocked = true
+					break
+			var p_lo: Vector3 = cell_origin(lo, row_idx)
+			var p_hi: Vector3 = cell_origin(hi, row_idx)
+			_wind_preview_beam.position = Vector3((p_lo.x + p_hi.x) * 0.5, float(row_idx) * CELL_H + 2.65, 0.55)
+			_wind_preview_beam.scale = Vector3((p_hi.x - p_lo.x) + CELL_W * 0.35, 1.0, 1.0)
+			if blocked:
+				var demo_boost: float = 0.25 if opening_demo_timer > 0.0 else 0.0
+				_wind_preview_mat.albedo_color = Color(0.36, 0.90, 1.0, 0.16 + demo_boost + 0.12 * sin(_anim_time * 9.0))
+			elif boss != null and boss.heavy_armor:
+				_wind_preview_mat.albedo_color = Color(0.56, 0.72, 0.92, 0.18)
+			else:
+				_wind_preview_mat.albedo_color = Color(0.42, 0.98, 1.0, 0.42 + 0.20 * sin(_anim_time * 14.0))
 
 
 func _spawn_spark_burst(origin: Vector3, count: int, color: Color) -> void:
@@ -1327,6 +1638,7 @@ func reset_fight() -> void:
 	arc_cooldown = 0.0
 	last_slid_room_id = -1
 	last_slid_fresh = false
+	opening_demo_timer = OPENING_DEMO_DURATION
 	_p2_lock_cd = P2_EMPTY_RED_LOCK_INTERVAL
 	_escape_hold_timer = 0.0
 	_last_hurricane_time = -10.0
@@ -1335,11 +1647,13 @@ func reset_fight() -> void:
 	y_slides_count = 0
 	d60_remote_slides = 0
 	boss_hijack_slides = 0
+	hijacks_cancelled_by_player = 0
 	anti_pinch_pushes = 0
 	hurricanes_fired = 0
 	arc_shatters_fired = 0
 	lt_welds_triggered = 0
 	wedges_destroyed = 0
+	vacuum_chime_blocked_count = 0
 	combo_chain_count = 0
 	red_locks_triggered = 0
 	last_chain_damage = 0
@@ -1347,7 +1661,10 @@ func reset_fight() -> void:
 	if player != null:
 		player.reset_for_playground(PLAYER_START_POS)
 		player.collision_mask = 1
+		player.gravity_strength = BASE_GRAVITY * chamber_gravity_ratio
+		player.set_in_vacuum(chamber_in_vacuum)
 	if boss != null:
+		boss.set_gravity_ratio(chamber_gravity_ratio)
 		boss.force_retry_reset()
 
 	_update_highlighted_room()
@@ -1355,7 +1672,7 @@ func reset_fight() -> void:
 	_update_d48_claw_visual(0.016)
 	_refresh_player_hud()
 	_refresh_boss_hud()
-	_show_toast("已重置！3×2 调配坞归位，按 [Y] 滑房开启风电双态连套！", Color(1.0, 0.88, 0.34))
+	_show_toast("已重置！先按 [Y] 挪开下高压电舱 → 打通鼓风×抽气风道轰 14 HP！", Color(1.0, 0.88, 0.34))
 
 
 func _on_escape_entered(body: Node3D) -> void:
@@ -1491,6 +1808,38 @@ func _refresh_boss_hud() -> void:
 		combo_status_label.text = "飓风 %d · 劈甲 %d · 连套 %d" % [hurricanes_fired, arc_shatters_fired, combo_chain_count]
 	if boss_state_label != null:
 		boss_state_label.text = boss.get_state_display_text()
+	if priority_label != null:
+		var env_tag: String = ""
+		if chamber_gravity_ratio <= 0.01:
+			env_tag += " · [0.0g]"
+		elif absf(chamber_gravity_ratio - 1.0) > 0.05:
+			env_tag += " · [%.1fg]" % chamber_gravity_ratio
+		if chamber_in_vacuum:
+			env_tag += " · [真空:踩地敲Y]"
+		if boss.is_defeated:
+			priority_label.text = "✓ 已停机安息！按 [R] 再战或高位 [RT] 退出" + env_tag
+			priority_label.add_theme_color_override("font_color", Color(0.46, 0.98, 0.68))
+		elif boss.state == BossSlidingBay.BossState.DOOR_RAM_WINDUP:
+			priority_label.text = "▶ 红激光冲门！快按 [B+LB] 震履带打滑撞墙/入舱" + env_tag
+			priority_label.add_theme_color_override("font_color", Color(1.0, 0.36, 0.24))
+		elif boss.state == BossSlidingBay.BossState.HIJACK_WINDUP:
+			priority_label.text = "▶ Boss 正在劫持滑轨！快按 [X] 抽击或 [Y] 抢先打断" + env_tag
+			priority_label.add_theme_color_override("font_color", Color(1.0, 0.70, 0.20))
+		elif player != null and player.overcharge_energy >= EevoPlayer.ULTIMATE_COST - 0.001 and boss.heavy_armor:
+			priority_label.text = "▶ 爆槽满格！按 [LT/Q] 强启电焊劈甲 -12 HP + 定身 2.2s" + env_tag
+			priority_label.add_theme_color_override("font_color", Color(0.46, 0.98, 1.0))
+		elif boss.heavy_armor:
+			priority_label.text = "▶ 蓝甲免风！按 [Y] 把电舱滑到 Boss 邻格劈甲 -12 HP" + env_tag
+			priority_label.add_theme_color_override("font_color", Color(0.86, 0.60, 1.0))
+		elif boss.brittle_timer > 0.0:
+			priority_label.text = "▶ 脆甲破绽！快贴身 [X] 连砍 (3 HP) 或再吹风！" + env_tag
+			priority_label.add_theme_color_override("font_color", Color(1.0, 0.92, 0.30))
+		elif empty_slot_red_lock_timer > 0.0:
+			priority_label.text = "▶ 空槽红锁中！躲激光 / 吞电丸反轰 / 砍钢楔回蓝" + env_tag
+			priority_label.add_theme_color_override("font_color", Color(1.0, 0.42, 0.30))
+		else:
+			priority_label.text = "▶ 按 [Y] 沿金箭头滑房！打通鼓风×抽气风道轰 -14 HP" + env_tag
+			priority_label.add_theme_color_override("font_color", Color(1.0, 0.92, 0.34))
 
 
 func _show_toast(message: String, color: Color) -> void:
