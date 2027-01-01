@@ -603,8 +603,8 @@ size_flags_horizontal = 3
 size_flags_vertical = 4
 theme_override_styles/background = SubResource("Style_bar_bg")
 theme_override_styles/fill = SubResource("Style_boss_fill")
-max_value = 92.0
-value = 92.0
+max_value = 220.0
+value = 220.0
 show_percentage = false
 
 [node name="BossHpText" type="Label" parent="HUD/BossBarWrap/Panel/VBox/HpBarWrap"]
@@ -612,7 +612,7 @@ custom_minimum_size = Vector2(76, 0)
 layout_mode = 2
 theme_override_colors/font_color = Color(0.98, 0.94, 0.86, 1)
 theme_override_font_size = 14
-text = "92 / 92"
+text = "220 / 220"
 horizontal_alignment = 2
 
 [node name="MetaRow" type="HBoxContainer" parent="HUD/BossBarWrap/Panel/VBox"]

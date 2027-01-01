@@ -55,8 +55,8 @@ enum BossState {
 	NPC_IDLE,
 }
 
-const MAX_HP: int = 92
-const PHASE_2_THRESHOLD: int = 46
+const MAX_HP: int = 220
+const PHASE_2_THRESHOLD: int = 110
 const HIT_CENTER_OFFSET_Y: float = 1.65
 const ARENA_MIN_X: float = -10.8
 const ARENA_MAX_X: float = 11.4
@@ -1267,7 +1267,7 @@ func take_damage(amount: int, _hit_dir: Vector3, cause_stun: bool = false, ignor
 	if (hit_source == &"whip" or is_ultimate) and (state == BossState.REPAIR_WELD_CHANNEL or state == BossState.REPAIR_WELD_MOVE) and hp > 0:
 		interrupt_repair_weld()
 
-	# 46 HP 硬锁二阶段（防止跳过 P2）
+	# 110 HP 硬锁二阶段（防止跳过 P2）
 	if phase == 1 and prev_hp > PHASE_2_THRESHOLD and hp <= PHASE_2_THRESHOLD and hp > 0 and not _phase2_triggered:
 		hp = PHASE_2_THRESHOLD
 		enter_phase_2()

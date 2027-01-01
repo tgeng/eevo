@@ -43,11 +43,17 @@ const ALARM_DURATION: float = 2.7
 const MAX_TOPPLES: int = 3
 const MAX_BOLT_PULLS: int = 2
 const BEAM_HIT_COOLDOWN: float = 0.25
-const STANDING_LOCKED_HP: int = 4
-const STANDING_UNSLEEVED_HP: int = 2
+const STANDING_LOCKED_HP: int = 8
+const STANDING_UNSLEEVED_HP: int = 4
 const DOMINO_CASCADE_STEP: float = 0.095
 const DOMINO_FALL_DURATION: float = 0.16
-const DOMINO_HOLD_AFTER_FALL: float = 0.65
+const DOMINO_HOLD_AFTER_FALL: float = 0.45
+const MINION_LIFT_DURATION: float = 1.6
+const MINION_MAX_HP: int = 2
+const MINION_RESPAWN_P1: float = 2.6
+const MINION_RESPAWN_P2: float = 1.9
+const MINION_CAP_P1: int = 5
+const MINION_CAP_P2: int = 6
 const RESONANCE_STUN_DURATION: float = 1.4
 const RESONANCE_WAVE_RADIUS_X: float = 14.2
 const RESONANCE_WAVE_MAX_Y: float = 10.0
@@ -77,11 +83,13 @@ enum SlotState {
 	EMPTY,
 	STANDING_LOCKED,
 	STANDING_UNSLEEVED,
+	FALLEN,
 }
 
 enum MinionState {
 	FETCH_SPARE,
 	CARRY_TO_SLOT,
+	LIFT_FALLEN,
 	STUNNED,
 	HIDE_PEEK,
 	CHEER_IDLE,
@@ -145,6 +153,8 @@ var _slot_x: Array[float] = []
 var _slot_states: Array[int] = []
 var _slot_hp: Array[int] = []
 var _slot_cooldowns: Array[float] = []
+var _slot_lift_progress: Array[float] = []
+var _slot_fallen_angles: Array[float] = []
 var _slot_nodes: Array[Node3D] = []
 var _slot_pivots: Array[Node3D] = []
 var _slot_beam_meshes: Array[MeshInstance3D] = []
@@ -202,7 +212,8 @@ var _bell_swing_vel: float = 0.0
 var _iron_jet_popped_sleeve_this_pass: bool = false
 var _prev_player_attack_cd: float = 0.0
 var _chime_cd: float = 0.0
-var _minion_spawn_timer: float = 5.5
+var _minion_spawn_timer: float = 2.6
+var minions_defeated_count: int = 0
 var _pending_ending_check: bool = false
 var _npc_bubble_timer: float = 0.0
 
@@ -342,8 +353,10 @@ func _physics_process(delta: float) -> void:
 	if ending_type == "":
 		_minion_spawn_timer -= delta
 		if _minion_spawn_timer <= 0.0:
-			_minion_spawn_timer = 5.4 if boss.phase == 2 else 7.2
-			if _minions.size() < (4 if boss.phase == 2 else 3):
+			var is_p2: bool = (boss != null and boss.phase == 2)
+			_minion_spawn_timer = MINION_RESPAWN_P2 if is_p2 else MINION_RESPAWN_P1
+			var cap: int = MINION_CAP_P2 if is_p2 else MINION_CAP_P1
+			if _minions.size() < cap:
 				spawn_minion(true)
 
 
@@ -512,6 +525,8 @@ func _build_bridge_slots() -> void:
 	_slot_states.clear()
 	_slot_hp.clear()
 	_slot_cooldowns.clear()
+	_slot_lift_progress.clear()
+	_slot_fallen_angles.clear()
 	_slot_nodes.clear()
 	_slot_pivots.clear()
 	_slot_beam_meshes.clear()
@@ -559,6 +574,8 @@ func _build_bridge_slots() -> void:
 		_slot_states.append(SlotState.EMPTY)
 		_slot_hp.append(0)
 		_slot_cooldowns.append(0.0)
+		_slot_lift_progress.append(0.0)
+		_slot_fallen_angles.append(1.26)
 
 		var root := Node3D.new()
 		root.name = "BridgeSlot_%02d" % i
@@ -879,7 +896,15 @@ func get_slot_hp(slot_idx: int) -> int:
 func get_standing_count() -> int:
 	var c: int = 0
 	for st in _slot_states:
-		if st != SlotState.EMPTY:
+		if st == SlotState.STANDING_LOCKED or st == SlotState.STANDING_UNSLEEVED:
+			c += 1
+	return c
+
+
+func get_fallen_count() -> int:
+	var c: int = 0
+	for st in _slot_states:
+		if st == SlotState.FALLEN:
 			c += 1
 	return c
 
@@ -901,7 +926,7 @@ func get_minion_count() -> int:
 
 
 func get_conservation_total() -> int:
-	return get_standing_count() + rack_spare_count + get_carrying_beam_count() + _cracked_beams.size() + destroyed_beams
+	return get_standing_count() + get_fallen_count() + rack_spare_count + get_carrying_beam_count() + _cracked_beams.size() + destroyed_beams
 
 
 func _recompute_inventory_metrics() -> void:
@@ -941,6 +966,8 @@ func _reset_inventory_and_visuals() -> void:
 	_cascade_wave_fired = false
 	_cascade_reset_timer = 0.0
 	_resonance_wave_timer = 0.0
+	minions_defeated_count = 0
+	_minion_spawn_timer = MINION_RESPAWN_P1
 	if _resonance_wave_mesh != null:
 		_resonance_wave_mesh.visible = false
 	if _resonance_line_mat != null:
@@ -982,6 +1009,8 @@ func _reset_inventory_and_visuals() -> void:
 		_slot_states[i] = SlotState.STANDING_LOCKED if standing else SlotState.EMPTY
 		_slot_hp[i] = STANDING_LOCKED_HP if standing else 0
 		_slot_cooldowns[i] = 0.0
+		_slot_lift_progress[i] = 1.0 if standing else 0.0
+		_slot_fallen_angles[i] = 1.26
 		_update_slot_visual(i)
 
 	_recompute_inventory_metrics()
@@ -999,6 +1028,18 @@ func _update_slot_visual(i: int) -> void:
 		sleeve.visible = false
 		if pivot != null:
 			pivot.rotation.z = 0.0
+		return
+	if st == SlotState.FALLEN:
+		beam.visible = true
+		sleeve.visible = false
+		beam.rotation.z = 0.0
+		if pivot != null and not cascade_active:
+			var prog: float = clampf(_slot_lift_progress[i], 0.0, 1.0)
+			pivot.rotation.z = lerpf(_slot_fallen_angles[i], 0.0, prog)
+		mat.albedo_color = Color(0.96, 0.72, 0.28)
+		mat.emission_enabled = true
+		mat.emission = Color(0.35, 0.86, 0.94)
+		mat.emission_energy_multiplier = 0.65
 		return
 	beam.visible = true
 	if st == SlotState.STANDING_LOCKED:
@@ -1074,10 +1115,23 @@ func damage_standing_beam(slot_idx: int, source: StringName = &"whip") -> String
 		_slot_cooldowns[slot_idx] = BEAM_HIT_COOLDOWN
 		_update_slot_visual(slot_idx)
 		_spawn_spark_burst(Vector3(_slot_x[slot_idx], 1.25, 0.5), Color(0.84, 0.92, 0.98), 10)
-		_show_toast("铁球喷气震飞锁套！再打 1 下落成裂梁", Color(1.0, 0.84, 0.34))
+		_show_toast("铁球喷气震飞锁套！骨牌仍结实，再打 2 下落成裂梁", Color(1.0, 0.84, 0.34))
 		if audio_chime != null:
 			audio_chime.play_brass_band_snap()
 		return "unsleeved"
+
+	if st == SlotState.FALLEN:
+		# 倒在地上的骨牌趁小弟还没扶起来可直接敲成裂梁！
+		_slot_states[slot_idx] = SlotState.EMPTY
+		_slot_hp[slot_idx] = 0
+		_slot_lift_progress[slot_idx] = 0.0
+		_slot_cooldowns[slot_idx] = BEAM_HIT_COOLDOWN
+		_update_slot_visual(slot_idx)
+		_spawn_cracked_floor_beam(_slot_x[slot_idx], true)
+		_spawn_spark_burst(Vector3(_slot_x[slot_idx], 0.65, 0.5), Color(1.0, 0.62, 0.18), 12)
+		if audio_chime != null:
+			audio_chime.play_iron_clang()
+		return "cracked"
 
 	if source == &"mag_clamp_snap":
 		# 磁钳弹反震断固定 1 根立梁 → 直接转为 CRACKED（仍计入 live_beams！）
@@ -1089,7 +1143,7 @@ func damage_standing_beam(slot_idx: int, source: StringName = &"whip") -> String
 		_spawn_spark_burst(Vector3(_slot_x[slot_idx], 1.0, 0.5), Color(1.0, 0.62, 0.18), 14)
 		return "cracked"
 
-	# 普通 X/J 鞭击：4 → 2（去套筒）→ CRACKED
+	# 普通 X/J 鞭击：8 -> 6 -> 4（去套筒）-> 2 -> 0（CRACKED），更结实！
 	_slot_cooldowns[slot_idx] = BEAM_HIT_COOLDOWN
 	_slot_hp[slot_idx] -= 2
 	if _slot_hp[slot_idx] <= 0:
@@ -1103,13 +1157,19 @@ func damage_standing_beam(slot_idx: int, source: StringName = &"whip") -> String
 		if _alarm_slot_idx == slot_idx and bell_alarm_active:
 			cancel_bell_alarm(&"whip_beam")
 		return "cracked"
-	else:
+	elif st == SlotState.STANDING_LOCKED and _slot_hp[slot_idx] <= STANDING_UNSLEEVED_HP:
 		_slot_states[slot_idx] = SlotState.STANDING_UNSLEEVED
 		_update_slot_visual(slot_idx)
 		_spawn_spark_burst(Vector3(_slot_x[slot_idx], 1.3, 0.5), Color(1.0, 0.86, 0.32), 8)
 		if audio_chime != null:
 			audio_chime.play_brass_band_snap()
 		return "unsleeved"
+	else:
+		_update_slot_visual(slot_idx)
+		_spawn_spark_burst(Vector3(_slot_x[slot_idx], 1.3, 0.5), Color(0.84, 0.90, 0.96), 6)
+		if audio_chime != null:
+			audio_chime.play_iron_clang()
+		return "damaged"
 
 
 ## 永久粉碎 1 根躺地 CRACKED 梁（唯一会扣断料灯的入口！）
@@ -1198,6 +1258,7 @@ func fill_slot_from_spare(slot_idx: int, use_source: String = "auto") -> bool:
 	_slot_states[slot_idx] = SlotState.STANDING_LOCKED
 	_slot_hp[slot_idx] = STANDING_LOCKED_HP
 	_slot_cooldowns[slot_idx] = 0.0
+	_slot_lift_progress[slot_idx] = 1.0
 	_update_slot_visual(slot_idx)
 	if get_standing_count() >= SLOT_COUNT and not bell_alarm_active:
 		trigger_bell_alarm(slot_idx)
@@ -1404,12 +1465,17 @@ func _tick_domino_cascade(delta: float) -> void:
 
 func _finish_domino_cascade_and_reopen() -> void:
 	cascade_active = false
-	for i in range(SLOT_COUNT):
-		if i < _slot_pivots.size():
-			_slot_pivots[i].rotation.z = 0.0
 	if _resonance_line_mat != null:
 		_resonance_line_mat.emission_energy_multiplier = 0.65
-	# 短暂重置：抽回 2 根立梁回架保持 18 梁绝对守恒，继续下一轮！
+	# 绝不魔法般自动站起！所有倒下的骨牌进入 FALLEN 状态，等待小弟赶去逐根耗时扶起！
+	var n: int = _cascade_order.size()
+	for k in range(n):
+		var sidx: int = _cascade_order[k]
+		if _slot_states[sidx] != SlotState.EMPTY:
+			_slot_states[sidx] = SlotState.FALLEN
+			_slot_lift_progress[sidx] = 0.0
+			_slot_fallen_angles[sidx] = 1.48 if k == (n - 1) else 1.26
+	# 短暂重置：抽回 2 根倒地骨牌回备架保持 18 梁绝对守恒
 	var reopened: int = 0
 	for idx in [11, 6, 3, 9]:
 		if reopened >= 2:
@@ -1417,12 +1483,20 @@ func _finish_domino_cascade_and_reopen() -> void:
 		if _slot_states[idx] != SlotState.EMPTY:
 			_slot_states[idx] = SlotState.EMPTY
 			_slot_hp[idx] = 0
+			_slot_lift_progress[idx] = 0.0
 			rack_spare_count += 1
 			reopened += 1
 	for i in range(SLOT_COUNT):
 		_update_slot_visual(i)
 	_refresh_rack_visuals()
-	_show_toast("2 根谐振骨牌退回备架！继续抢在下一轮倒塌前破坏断料！", Color(1.0, 0.72, 0.30))
+	# 立刻招呼小弟们赶快去扶骨牌！
+	for m in _minions:
+		if int(m["state"]) in [MinionState.FETCH_SPARE] and not bool(m.get("carrying", false)):
+			var fslot: int = _pick_fallen_slot_near(float(m["x"]))
+			if fslot >= 0:
+				m["target_slot"] = fslot
+				m["state"] = MinionState.LIFT_FALLEN
+	_show_toast("骨牌全倒！小弟们正在赶去逐根扶起（扶起需时间，趁现在击退或打碎！）", Color(1.0, 0.72, 0.30))
 
 
 func _fire_resonance_shockwave() -> void:
@@ -1518,12 +1592,25 @@ func spawn_minion(from_vent: bool = true) -> void:
 		"beam_mesh": beam_carry,
 		"lamp_mat": lamp_mat,
 		"state": MinionState.FETCH_SPARE,
+		"hp": MINION_MAX_HP,
 		"x": start_x,
 		"y": start_y,
 		"carrying": false,
 		"target_slot": -1,
 		"timer": 0.0,
 	})
+
+
+func _pick_fallen_slot_near(x_pos: float) -> int:
+	var best_idx: int = -1
+	var best_d: float = 999.0
+	for i in range(SLOT_COUNT):
+		if _slot_states[i] == SlotState.FALLEN:
+			var d: float = absf(_slot_x[i] - x_pos)
+			if d < best_d:
+				best_d = d
+				best_idx = i
+	return best_idx
 
 
 func _pick_empty_slot_near(x_pos: float) -> int:
@@ -1538,21 +1625,43 @@ func _pick_empty_slot_near(x_pos: float) -> int:
 	return best_idx
 
 
-func interrupt_minion_near(world_x: float, radius: float) -> int:
+## 攻击小弟（血脆：1 下 X/J 直接打掉，掉落手里背的梁为 CRACKED，稍后无限刷新！）
+func damage_minion_near(world_x: float, radius: float, dmg: int = 2) -> int:
 	var hit_count: int = 0
-	for m in _minions:
+	var i: int = _minions.size() - 1
+	while i >= 0:
+		var m: Dictionary = _minions[i]
 		if int(m["state"]) in [MinionState.HIDE_PEEK, MinionState.CHEER_IDLE]:
+			i -= 1
 			continue
 		if absf(float(m["x"]) - world_x) <= radius:
 			hit_count += 1
-			if bool(m["carrying"]):
-				m["carrying"] = false
-				(m["beam_mesh"] as MeshInstance3D).visible = false
-				_spawn_cracked_floor_beam(float(m["x"]), true)
-				_show_toast("打断运梁小工！备梁掉成裂梁（再敲碎即 -1 灯）", Color(1.0, 0.84, 0.34))
-			m["state"] = MinionState.STUNNED
-			m["timer"] = 1.6
+			m["hp"] = int(m.get("hp", MINION_MAX_HP)) - dmg
+			if int(m["hp"]) <= 0:
+				var mx: float = float(m["x"])
+				if bool(m["carrying"]):
+					m["carrying"] = false
+					(m["beam_mesh"] as MeshInstance3D).visible = false
+					_spawn_cracked_floor_beam(mx, true)
+					_show_toast("击退运梁小工！备梁掉成裂梁（会不断刷新补员）", Color(1.0, 0.84, 0.34))
+				else:
+					_spawn_spark_burst(Vector3(mx, 0.55, 0.45), Color(0.56, 0.94, 0.98), 8)
+				var mn := m.get("node") as Node
+				if mn != null and is_instance_valid(mn):
+					mn.queue_free()
+				_minions.remove_at(i)
+				minions_defeated_count += 1
+				if audio_chime != null:
+					audio_chime.play_porcelain_shatter()
+			else:
+				m["state"] = MinionState.STUNNED
+				m["timer"] = 1.2
+		i -= 1
 	return hit_count
+
+
+func interrupt_minion_near(world_x: float, radius: float) -> int:
+	return damage_minion_near(world_x, radius, 2)
 
 
 func _tick_minions(delta: float) -> void:
@@ -1576,6 +1685,48 @@ func _tick_minions(delta: float) -> void:
 			continue
 
 		var spd: float = 2.6 if (boss != null and boss.phase == 2) else 2.0
+		# 只要桥上有倒下的骨牌，空手小弟优先赶过去扶起来！
+		if st == MinionState.FETCH_SPARE and not bool(m.get("carrying", false)) and get_fallen_count() > 0:
+			var urgent_slot: int = _pick_fallen_slot_near(float(m["x"]))
+			if urgent_slot >= 0:
+				m["target_slot"] = urgent_slot
+				m["state"] = MinionState.LIFT_FALLEN
+				st = MinionState.LIFT_FALLEN
+
+		if st == MinionState.LIFT_FALLEN:
+			var lslot: int = int(m["target_slot"])
+			if lslot < 0 or _slot_states[lslot] != SlotState.FALLEN:
+				lslot = _pick_fallen_slot_near(float(m["x"]))
+				m["target_slot"] = lslot
+			if lslot < 0:
+				m["state"] = MinionState.FETCH_SPARE
+			else:
+				var lx: float = _slot_x[lslot]
+				var dx_l: float = lx - float(m["x"])
+				var rush_spd: float = 4.0 if (boss != null and boss.phase == 2) else 3.2
+				if absf(dx_l) > 0.42:
+					m["x"] = float(m["x"]) + signf(dx_l) * rush_spd * delta
+					node.position = Vector3(float(m["x"]), 0.0, 0.22)
+				else:
+					# 花费真实时间慢慢把倒地的骨牌抬立起来
+					_slot_lift_progress[lslot] = minf(1.0, _slot_lift_progress[lslot] + delta / MINION_LIFT_DURATION)
+					_update_slot_visual(lslot)
+					node.position = Vector3(float(m["x"]), absf(sin(_anim_time * 12.0 + idx)) * 0.08, 0.22)
+					if _slot_lift_progress[lslot] >= 1.0:
+						_slot_states[lslot] = SlotState.STANDING_LOCKED
+						_slot_hp[lslot] = STANDING_LOCKED_HP
+						_slot_cooldowns[lslot] = 0.0
+						_update_slot_visual(lslot)
+						_spawn_spark_burst(Vector3(lx, 1.15, 0.45), Color(0.46, 0.96, 0.92), 6)
+						if get_standing_count() >= SLOT_COUNT and not bell_alarm_active:
+							trigger_bell_alarm(lslot)
+						var next_fallen: int = _pick_fallen_slot_near(float(m["x"]))
+						if next_fallen >= 0:
+							m["target_slot"] = next_fallen
+						else:
+							m["state"] = MinionState.FETCH_SPARE
+			continue
+
 		if st == MinionState.FETCH_SPARE:
 			var fetch_x: float = -11.4
 			if rack_spare_count <= 0 and not _cracked_beams.is_empty():
@@ -2071,7 +2222,7 @@ func full_retry_reset() -> void:
 	spawn_minion(false)
 	spawn_minion(false)
 	_refresh_all_hud()
-	_show_toast("已重打！18 梁就位 · 断料槽 7 灯 · 监工 92/92 HP", Color(1.0, 0.88, 0.42))
+	_show_toast("已重打！18 梁就位 · 断料槽 7 灯 · 监工 220/220 HP", Color(1.0, 0.88, 0.42))
 
 
 func _update_camera(delta: float) -> void:
@@ -2212,7 +2363,7 @@ func _refresh_shaft_hud() -> void:
 	if hammer_label != null:
 		hammer_label.text = "敲锤 %d / %d%s" % [topples_completed, MAX_TOPPLES, (" · 导轨" if hammer_on_rail else "")]
 	if rack_stat_label != null:
-		rack_stat_label.text = "备梁 %d · 在槽 %d/%d · 裂梁 %d" % [rack_spare_count, get_standing_count(), SLOT_COUNT, _cracked_beams.size()]
+		rack_stat_label.text = "备梁 %d · 立 %d/%d · 倒 %d · 裂 %d" % [rack_spare_count, get_standing_count(), SLOT_COUNT, get_fallen_count(), _cracked_beams.size()]
 	if alarm_label != null:
 		if bell_alarm_active:
 			alarm_label.text = "警铃 %.2fs！" % bell_alarm_timer

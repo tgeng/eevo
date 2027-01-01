@@ -41,24 +41,32 @@ func _run_checks() -> void:
 	_assert(not ((boss as Node) is TestEnemy), "BossDomino must NOT extend TestEnemy")
 	_assert(scene.get_node_or_null("Arena/EscapeZone") == null, "D-77: mid-fight EscapeZone MUST be removed")
 
-	# 1. Exact initial inventory (12 slots: 8 standing + 4 open, 10 rack spares = 18 live beams, 7 bulbs, HP 92)
-	_assert(boss.max_hp == 92 and BossDomino.PHASE_2_THRESHOLD == 46, "Boss HP must be 92 (46+46)")
+	# 1. Exact initial inventory (12 slots: 8 standing + 4 open, 10 rack spares = 18 live beams, 7 bulbs, HP 220)
+	_assert(boss.max_hp == 220 and BossDomino.PHASE_2_THRESHOLD == 110, "Boss HP must be 220 (110+110)")
 	_assert(int(scene.get("live_beams")) == 18, "Initial live_beams must be 18")
 	_assert(int(scene.get("bulbs_left")) == 7, "Initial 断料槽 bulbs_left must be 7")
 	_assert(int(scene.call("get_standing_count")) == 8, "Initial standing beams must be 8")
 	_assert(int(scene.get("rack_spare_count")) == 10, "Initial rack spares must be 10")
 	_assert(int(scene.call("get_conservation_total")) == 18, "Conservation total must equal 18")
 
-	# 2. Beam state machine + zero bulb drift (CRACKED does NOT dim bulb; SHATTERED does!)
+	# 2. Sturdier beam state machine (8 -> 6 -> 4 unsleeved -> 2 -> CRACKED) + zero bulb drift
 	boss.state = BossDomino.BossState.DORMANT
 	var r1: String = String(scene.call("damage_standing_beam", 0, &"whip"))
-	_assert(r1 == "unsleeved" and int(scene.call("get_slot_hp", 0)) == 2, "X/J #1 must unsleeve standing beam (4->2)")
-	_assert(int(scene.get("bulbs_left")) == 7, "Unsleeving must NOT dim bulb")
+	_assert(r1 == "damaged" and int(scene.call("get_slot_hp", 0)) == 6, "X/J #1 must chip sturdy locked beam (8->6)")
+	_assert(int(scene.get("bulbs_left")) == 7, "Damaging standing beam must NOT dim bulb")
 	_assert(String(scene.call("damage_standing_beam", 0, &"whip")) == "cooldown", "0.25s per-beam cooldown must reject immediate repeat hit")
 	for _f in range(20):
 		await physics_frame
 	var r2: String = String(scene.call("damage_standing_beam", 0, &"whip"))
-	_assert(r2 == "cracked" and int(scene.call("get_cracked_floor_count")) == 1, "X/J #2 must drop beam to CRACKED floor debris")
+	_assert(r2 == "unsleeved" and int(scene.call("get_slot_hp", 0)) == 4, "X/J #2 must unsleeve sturdy beam (6->4)")
+	for _f in range(20):
+		await physics_frame
+	var r3: String = String(scene.call("damage_standing_beam", 0, &"whip"))
+	_assert(r3 == "damaged" and int(scene.call("get_slot_hp", 0)) == 2, "X/J #3 must chip unsleeved beam (4->2)")
+	for _f in range(20):
+		await physics_frame
+	var r4: String = String(scene.call("damage_standing_beam", 0, &"whip"))
+	_assert(r4 == "cracked" and int(scene.call("get_cracked_floor_count")) == 1, "X/J #4 must drop sturdy beam to CRACKED floor debris")
 	_assert(int(scene.get("live_beams")) == 18 and int(scene.get("bulbs_left")) == 7, "CRACKED floor beam MUST remain in live_beams and NOT dim bulb!")
 	_assert(int(scene.call("get_conservation_total")) == 18, "Conservation total must stay 18 when cracked")
 	var sh_ok: bool = bool(scene.call("shatter_cracked_beam", 0, &"whip"))
@@ -226,14 +234,24 @@ func _run_checks() -> void:
 	_assert(absf(player.global_position.x - start_x_before_topple) <= 0.15, "Player MUST be unable to walk while resonance-stunned (dx=%.2f)" % absf(player.global_position.x - start_x_before_topple))
 	var fallen_angle_11: float = float(scene.call("get_slot_pivot_angle", 11))
 	_assert(fallen_angle_11 > 0.8, "Domino #11 must visibly tip over from bottom pivot (got %.2f rad)" % fallen_angle_11)
-	# Wait for cascade to finish falling & reopen 2 slots for next round
-	for _f in range(135):
+	# Wait for cascade to finish falling → dominoes MUST stay FALLEN (NOT magically stand back up!)
+	for _f in range(120):
 		await physics_frame
-	_assert(not bool(scene.get("cascade_active")), "Cascade must complete and reset for next round")
-	_assert(int(scene.call("get_standing_count")) == 10, "After cascade reopen, 10 dominoes remain standing (2 returned to rack)")
+	_assert(not bool(scene.get("cascade_active")), "Cascade must complete and enter FALLEN state")
+	_assert(int(scene.call("get_fallen_count")) >= 8, "Fallen dominoes MUST remain fallen waiting for minions to lift (got %d)" % int(scene.call("get_fallen_count")))
 	_assert(int(scene.call("get_conservation_total")) == 18, "Conservation total must remain 18 after domino cascade")
-	_assert(absf(float(scene.call("get_slot_pivot_angle", 0))) < 0.01, "Remaining dominoes must stand back upright after reopen")
+	_assert(float(scene.call("get_slot_pivot_angle", 0)) > 0.5, "Domino #0 MUST still be lying down before minion finishes lifting it (got %.2f rad)" % float(scene.call("get_slot_pivot_angle", 0)))
 	_assert(not player.is_resonance_stunned(), "Player resonance stun must expire cleanly after duration")
+
+	# 8c. Fragile minions (1-hit X/J defeat) & infinite respawn
+	var m_before_kill: int = int(scene.call("get_minion_count"))
+	_assert(m_before_kill >= 1, "Must have at least 1 active minion")
+	var killed: int = int(scene.call("damage_minion_near", 0.0, 20.0, 2))
+	_assert(killed == m_before_kill and int(scene.call("get_minion_count")) == 0, "1-hit 2 dmg must defeat fragile minions")
+	_assert(int(scene.get("minions_defeated_count")) == m_before_kill, "minions_defeated_count must track defeated minions")
+	for _f in range(175):
+		await physics_frame
+	_assert(int(scene.call("get_minion_count")) >= 1, "Defeated minions MUST infinitely respawn from vents")
 
 	# 9. Environment hooks: 0.0g hydraulic piston rail & vacuum bone-conduction bell
 	scene.call("full_retry_reset")
