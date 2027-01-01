@@ -26,10 +26,23 @@ func _unhandled_input(event: InputEvent) -> void:
 	var ke := event as InputEventKey
 	if not ke.pressed or ke.echo:
 		return
+	if ke.physical_keycode == KEY_ENTER and ke.alt_pressed:
+		toggle_fullscreen()
+		get_viewport().set_input_as_handled()
+		return
 	if SCENE_MAP.has(ke.physical_keycode):
 		var target_path: String = SCENE_MAP[ke.physical_keycode]
 		switch_to(target_path)
 		get_viewport().set_input_as_handled()
+
+
+## Alt+Enter 一键切换全屏 / 最大化窗口（不与 F1~F12 原型键冲突）
+func toggle_fullscreen() -> void:
+	var cur := DisplayServer.window_get_mode()
+	if cur == DisplayServer.WINDOW_MODE_FULLSCREEN or cur == DisplayServer.WINDOW_MODE_EXCLUSIVE_FULLSCREEN:
+		DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_MAXIMIZED)
+	else:
+		DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_FULLSCREEN)
 
 
 ## 安全切换场景（恢复可能被短顿帧改低的 time_scale）
