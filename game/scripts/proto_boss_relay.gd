@@ -3,36 +3,40 @@ extends Node3D
 ## C-02 / 12 · 跳电高塔 Boss「律钟继电塔」彩绘玻璃继电大厅总控
 ## 场地：34.0m × 18.0m，0.5g 增压（gravity_strength = 17.0, in_vacuum = false, SOLID(0)）
 ## 机关与核心循环：
-## - 左/中/右 3 座高位蓝白断路支闸：同一时刻仅 1 座亮蓝，其余 2 座暗青铜灰；提前 1.0s 铜线跑灯预告切换！
+## - 左/中/右 3 座高位蓝白断路支闸：同一时刻仅 1 座亮蓝，其余 2 座暗青铜灰；切闸立即跳闸断电并提前 1.0s 铜线跑灯预告切换至最远支闸！
 ## - 2 座中层炽橙电容炮桩 + 3 座右侧/地面翠青泄压小桩（均经铜母排直连中央高塔）
 ## - 5 枚高空黄铜 GrappleAnchor 拉环（RT）横贯 34m 大厅，配合 0.5g 丝滑荡跳！
-## - 双向中立：Boss 贴地扫电弧擦到橙/青桩 → 反向给 Boss 聚能加速！
+## - 双向中立：Boss 贴地扫电弧（BossGroundWave, D-87 can_parry=false, 0.55s 地面预警轨）擦过橙/青桩 → 反向给 Boss 聚能加速！
 ## - 4 种反击：
-##   1) X/J 砍塔脚 2 HP；Y 远敲蓝闸 (≤14.0m) 5 HP 断招无串联窗无硬直
-##   2) D-60 吞过载电球：时停期间冷却暗桩亮起青金虚线提示，喂进瞬间满充 100%（轰塔 4 HP）
-##   3) B+LB 弹偏白瓷摆锤球：9 HP（8–10 HP 适中）+ 震亮近旁电桩
+##   1) X/J 砍塔脚 2 HP；Y 远敲蓝闸 (≤9.0m，真空须落地骨导) 5 HP 断招无串联窗无硬直
+##   2) 单按 LB 吞过载电球（D-60/D-87）：时停期间冷却暗桩亮起青金虚线提示，喂进瞬间满充 100%（轰塔 4 HP）
+##   3) B+LB 弹偏红激光白瓷摆锤球：9 HP（8–10 HP 适中）+ 金色弧线震亮近旁电桩
 ##   4) ★ 贴身 X/J 剪断亮蓝闸 (12 HP + 2.8s 串联窗) → 跑/荡/挥击串联橙青桩触发白炽母排连爆
 ##      (18–22 HP!) → Boss 绝不瘫倒，赠送 eevo 3.5s 满蓝 + 移速提升 + 冲刺半耗青辉超频窗！
-## - LT（1 格爆槽）：无视串联窗，强行接入全部充能 ≥50% 的电桩立即爆发白炽母排连爆！
+## - B（黑铁球）：蹲压冷却暗桩可 2.5× 加速恢复；LT（1 格爆槽）：无视串联窗强连 ≥50% 电桩！
+## - D-77 高位撤离阀：左上壁龛按住 B 泄压 0.6s（完全错开 RT 抓钩主操作）
+## - 生态兼容（D-85 / exp-29）：预留 set_chamber_gravity(g_ratio) 与 set_vacuum_mode(vac)
 ## - 击败：温和日晷灯转翡翠绿 + 全厅永久通电区。
 
 const HALL_MIN_X: float = -17.0
 const HALL_MAX_X: float = 17.0
+const BASE_FULL_GRAVITY: float = 34.0
 const HALL_GRAVITY: float = 17.0 # 0.5g 增压
+const DEFAULT_GRAVITY_RATIO: float = 0.5
 
 const BREAKER_POSITIONS: Array[Vector3] = [
-	Vector3(-11.5, 7.35, 0.0),
-	Vector3(0.0, 12.55, 0.0),
-	Vector3(11.5, 7.35, 0.0),
+	Vector3(-11.5, 6.95, 0.0),
+	Vector3(0.0, 12.15, 0.0),
+	Vector3(11.5, 6.95, 0.0),
 ]
 const BREAKER_PLATFORM_POSITIONS: Array[Vector3] = [
-	Vector3(-11.5, 6.2, 0.0),
-	Vector3(0.0, 11.4, 0.0),
-	Vector3(11.5, 6.2, 0.0),
+	Vector3(-11.5, 5.8, 0.0),
+	Vector3(0.0, 11.0, 0.0),
+	Vector3(11.5, 5.8, 0.0),
 ]
 const BREAKER_PREVIEW_DURATION: float = 1.0
 const BREAKER_CLOSE_RADIUS: float = 3.1
-const BREAKER_REMOTE_RADIUS: float = 14.0
+const BREAKER_REMOTE_RADIUS: float = 9.0 # 禁止站中场无脑摇铃，迫使跑动/拉环靠近该侧！
 const BREAKER_CLOSE_DMG: int = 12
 const BREAKER_REMOTE_DMG: int = 5
 const CHAIN_WINDOW_DURATION: float = 2.8
@@ -45,28 +49,29 @@ const PYLON_SPECS: Array[Dictionary] = [
 	{"kind": &"cyan", "pos": Vector3(12.8, 0.0, 0.0), "pedestal": false, "ped_y": 0.0, "label": "青泄压"},
 ]
 const GRAPPLE_POSITIONS: Array[Vector3] = [
-	Vector3(-11.5, 11.0, 0.0),
-	Vector3(-5.8, 10.2, 0.0),
-	Vector3(0.0, 14.5, 0.0),
-	Vector3(5.8, 10.2, 0.0),
-	Vector3(11.5, 11.0, 0.0),
+	Vector3(-11.5, 10.4, 0.0),
+	Vector3(-5.8, 9.6, 0.0),
+	Vector3(0.0, 13.8, 0.0),
+	Vector3(5.8, 9.6, 0.0),
+	Vector3(11.5, 10.4, 0.0),
 ]
 
 const PYLON_LINK_TOUCH_RADIUS: float = 2.35
 const PYLON_LINK_SLASH_RADIUS: float = 3.15
-const PYLON_COOLING_RECHARGE_PER_SEC: float = 11.2 # ~9s 自然满充，D-60 喂弹瞬满！
+const PYLON_COOLING_RECHARGE_PER_SEC: float = 11.2 # ~9s 自然满充；按 B 蹲桩 2.5× 加速；D-60 喂弹瞬满！
+const PYLON_IRON_CHARGE_RADIUS: float = 2.25
+const PYLON_IRON_CHARGE_MULT: float = 2.5
 const CASCADE_STEP_INTERVAL: float = 0.12
 const OVERCLOCK_DURATION: float = 3.5
 const OVERCLOCK_SPEED_MULT: float = 1.32
 const SWALLOW_PYLON_HIT_RADIUS: float = 1.85
-const SWALLOW_TOWER_HIT_RADIUS: float = 2.25
+const SWALLOW_TOWER_HIT_RADIUS: float = 2.35
 const ARC_SPEED_P1: float = 10.5
 const ARC_SPEED_P2: float = 12.6
 const ARC_PYLON_TOUCH_RADIUS: float = 0.95
-const ARC_PLAYER_HIT_X: float = 0.85
-const ARC_PLAYER_HIT_Y: float = 1.15
 const ESCAPE_HOLD_DURATION: float = 0.60
 const PLAYER_START_POS := Vector3(-8.5, 0.85, 0.0)
+const SKY_BOLT_XS: Array[float] = [-14.0, -8.5, -3.5, 3.5, 8.5, 14.0]
 
 @onready var camera: Camera3D = $Camera3D
 @onready var hall_light: DirectionalLight3D = $DirectionalLight3D
@@ -107,6 +112,8 @@ var last_cascade_count: int = 0
 var overclock_active: bool = false
 var overclock_timer: float = 0.0
 var permanent_power_zone_active: bool = false
+var chamber_gravity_ratio: float = DEFAULT_GRAVITY_RATIO
+var chamber_in_vacuum: bool = false
 
 # 统计指标
 var close_breaker_cuts: int = 0
@@ -116,12 +123,27 @@ var lt_cascades_triggered: int = 0
 var swallow_pylon_refills: int = 0
 var boss_arc_pylon_hits: int = 0
 var arm_deflect_pylon_lights: int = 0
+var arc_telegraphs_shown: int = 0
+var iron_charge_boost_ticks: int = 0
 
 # 数据池
 var breakers: Array[Dictionary] = []
 var pylons: Array[Dictionary] = []
 var grapple_rings: Array[GrappleAnchor] = []
 var ground_arcs: Array[Dictionary] = []
+var _drop_bar_mats: Dictionary = {} # pylon_idx -> StandardMaterial3D
+var _bolt_beams: Array[Dictionary] = []
+var _arc_warn_left: MeshInstance3D
+var _arc_warn_right: MeshInstance3D
+var _arc_warn_mat: StandardMaterial3D
+var _arc_warn_left_timer: float = 0.0
+var _arc_warn_right_timer: float = 0.0
+var _sky_bolts: Array[MeshInstance3D] = []
+var _sky_bolt_mat: StandardMaterial3D
+var _sky_warning_active: bool = false
+var _sky_strike_flash_timer: float = 0.0
+var _first_wave_hint_shown: bool = false
+var _visit_mid_next: bool = true
 
 var _cascade_queue: Array[Dictionary] = []
 var _cascade_step_timer: float = 0.0
@@ -166,14 +188,15 @@ func _ready() -> void:
 	_build_platforms_and_grapple_rings()
 	_build_blue_breakers()
 	_build_pylons_and_busbars()
+	_build_telegraph_and_lightning_fx()
 	_build_overclock_aura_and_sundial()
 	_build_hp_pips()
 	_apply_cjk_system_font()
 
 	if player != null:
 		player.collision_mask = 1
-		player.gravity_strength = HALL_GRAVITY
-		player.set_in_vacuum(false)
+		player.gravity_strength = BASE_FULL_GRAVITY * chamber_gravity_ratio
+		player.set_in_vacuum(chamber_in_vacuum)
 		player.audio_chime = audio_chime
 		_base_run_speed = player.run_speed
 		_base_dash_cost = player.dash_cost
@@ -190,11 +213,16 @@ func _ready() -> void:
 	if boss != null:
 		boss.audio_chime = audio_chime
 		boss.set_player_ref(player)
+		boss.set_vacuum_mode(chamber_in_vacuum)
 		boss.hp_changed.connect(_on_boss_hp_changed)
 		boss.phase_changed.connect(_on_boss_phase_changed)
+		boss.opening_demo_started.connect(_on_opening_demo_started)
 		boss.cast_started.connect(_on_boss_cast_started)
+		boss.sky_warning_changed.connect(_on_sky_warning_changed)
 		boss.room_lightning_fired.connect(_on_boss_room_lightning)
 		boss.ball_deflected.connect(_on_boss_ball_deflected)
+		boss.ground_arc_telegraph_requested.connect(_on_ground_arc_telegraph)
+		boss.ground_arc_telegraph_cancelled.connect(_on_ground_arc_telegraph_cancelled)
 		boss.ground_arc_spawned.connect(_spawn_ground_arc)
 		boss.boss_feedback.connect(_show_toast)
 		boss.camera_shake_requested.connect(_on_camera_shake)
@@ -247,8 +275,8 @@ func _physics_process(delta: float) -> void:
 		return
 	_prev_retry_down = r_down
 
-	# 高位撤离门（按住 RT 0.6s 退出，地面零误触）
-	if _player_in_escape_zone and Input.is_action_pressed(&"tether_magnet"):
+	# D-77 高位撤离泄压阀：按住 B（黑铁球）0.6s 退出，彻底错开 RT 拉环与 X/J 剪闸！
+	if _player_in_escape_zone and Input.is_action_pressed(&"iron_ball"):
 		_escape_hold_timer += delta
 		if _escape_hold_timer >= ESCAPE_HOLD_DURATION:
 			_escape_to_hub()
@@ -284,6 +312,7 @@ func _physics_process(delta: float) -> void:
 	_tick_cascade(delta)
 	_tick_overclock(delta)
 	_tick_ground_arcs(delta)
+	_tick_telegraph_and_bolts(delta)
 	_check_swallow_orb_hits()
 	_refresh_pylon_visuals()
 	_update_hall_lighting(delta)
@@ -293,10 +322,28 @@ func _physics_process(delta: float) -> void:
 
 func _restore_player_overcharge() -> void:
 	if _pending_restore_oc >= 0.0 and player != null:
-		player.overcharge_energy = _pending_restore_oc
+		player.overcharge_energy = minf(float(player.overcharge_max) * 100.0, player.overcharge_energy + _pending_restore_oc)
 		_pending_restore_oc = -1.0
 		player.stats_changed.emit()
 		_refresh_player_hud()
+
+
+## 对外生态接口（D-85 / exp-29）：调节舱室重力比例（0.5 = 0.5g，0.0 = 0.0g，1.0 = 1.0g）
+func set_chamber_gravity(g_ratio: float) -> void:
+	chamber_gravity_ratio = clampf(g_ratio, 0.0, 2.5)
+	if player != null:
+		player.gravity_strength = BASE_FULL_GRAVITY * chamber_gravity_ratio
+	_refresh_boss_hud()
+
+
+## 对外生态接口（D-85 / exp-29）：切换真空态（真空半空 Y 远敲失效，须落地骨导或贴身 X/J 剪断）
+func set_vacuum_mode(vac: bool) -> void:
+	chamber_in_vacuum = vac
+	if player != null:
+		player.set_in_vacuum(vac)
+	if boss != null:
+		boss.set_vacuum_mode(vac)
+	_refresh_boss_hud()
 
 
 ## ── 1. 构建 34×18m 彩绘玻璃继电大厅背景与铜构拱廊 ──
@@ -433,13 +480,18 @@ func _build_platforms_and_grapple_rings() -> void:
 		mesh.set_surface_override_material(0, plat_mat)
 		plat.add_child(mesh)
 
-		# 垂直铜收集立柱直通地面：使扫地电弧擦过底部时物理诚实地充入该中层电容桩！
+		# 垂直铜收集立柱直通地面：使扫地电弧擦过底部时物理诚实地充入该中层电容桩，并同步爆红提示！
+		var drop_mat := trim_mat.duplicate() as StandardMaterial3D
+		drop_mat.emission_enabled = true
+		drop_mat.emission = Color(1.0, 0.34, 0.14)
+		drop_mat.emission_energy_multiplier = 0.0
+		_drop_bar_mats[i] = drop_mat
 		var drop_bar := MeshInstance3D.new()
 		var dbm := BoxMesh.new()
-		dbm.size = Vector3(0.24, float(sp["ped_y"]), 0.24)
+		dbm.size = Vector3(0.28, float(sp["ped_y"]), 0.28)
 		drop_bar.mesh = dbm
 		drop_bar.position = Vector3(0.0, -float(sp["ped_y"]) * 0.5, -0.35)
-		drop_bar.set_surface_override_material(0, trim_mat)
+		drop_bar.set_surface_override_material(0, drop_mat)
 		plat.add_child(drop_bar)
 
 	# 5 枚高空黄铜 RT 抓钩拉环（横跨 34m 大厅，配合 0.5g 荡跳！）
@@ -495,6 +547,26 @@ func _build_blue_breakers() -> void:
 		core.set_surface_override_material(0, core_mat)
 		holder.add_child(core)
 
+		# 实体铜闸刀拨杆（亮蓝合闸向上，剪断跳闸瞬甩向下！）
+		var lever_pivot := Node3D.new()
+		lever_pivot.name = "BladeLever"
+		lever_pivot.position = Vector3(0.0, 0.0, 0.44)
+		holder.add_child(lever_pivot)
+		var lever_arm := MeshInstance3D.new()
+		var lvm := BoxMesh.new()
+		lvm.size = Vector3(0.20, 0.95, 0.16)
+		lever_arm.mesh = lvm
+		lever_arm.position = Vector3(0.0, 0.42, 0.0)
+		lever_arm.set_surface_override_material(0, wire_base_mat)
+		lever_pivot.add_child(lever_arm)
+		var lever_grip := MeshInstance3D.new()
+		var lgm := BoxMesh.new()
+		lgm.size = Vector3(0.68, 0.20, 0.24)
+		lever_grip.mesh = lgm
+		lever_grip.position = Vector3(0.0, 0.88, 0.06)
+		lever_grip.set_surface_override_material(0, core_mat)
+		lever_pivot.add_child(lever_grip)
+
 		var halo_mat := StandardMaterial3D.new()
 		halo_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 		halo_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
@@ -513,7 +585,7 @@ func _build_blue_breakers() -> void:
 
 		var lbl := Label3D.new()
 		lbl.text = names[i]
-		lbl.position = Vector3(0.0, 1.48, 0.48)
+		lbl.position = Vector3(0.0, 1.52, 0.48)
 		lbl.billboard = BaseMaterial3D.BILLBOARD_ENABLED
 		lbl.no_depth_test = true
 		lbl.font_size = 24
@@ -533,6 +605,7 @@ func _build_blue_breakers() -> void:
 			"active": (i == 0),
 			"node": holder,
 			"core_mat": core_mat,
+			"lever_pivot": lever_pivot,
 			"halo": halo,
 			"label": lbl,
 		})
@@ -624,6 +697,18 @@ func _build_pylons_and_busbars() -> void:
 		charge_bar.set_surface_override_material(0, bar_mat)
 		holder.add_child(charge_bar)
 
+		var state_lbl := Label3D.new()
+		state_lbl.position = Vector3(0.0, pylon_h + 0.72, 0.45)
+		state_lbl.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+		state_lbl.no_depth_test = true
+		state_lbl.font_size = 22
+		state_lbl.pixel_size = 0.01
+		state_lbl.outline_size = 6
+		state_lbl.outline_modulate = Color(0.04, 0.06, 0.10, 0.95)
+		state_lbl.visible = false
+		state_lbl.add_to_group(&"cjk_label3d")
+		holder.add_child(state_lbl)
+
 		# 可见铜母排直连中央高塔底部（连爆时依次炽白闪亮！）
 		var bus_mat := StandardMaterial3D.new()
 		bus_mat.albedo_color = Color(0.76, 0.46, 0.18)
@@ -678,6 +763,8 @@ func _build_pylons_and_busbars() -> void:
 			"bulb_mat": bulb_mat,
 			"bar_mesh": charge_bar,
 			"bar_mat": bar_mat,
+			"state_lbl": state_lbl,
+			"iron_boost_active": false,
 			"bus_mat": bus_mat,
 			"bus_segs": bus_segs,
 			"base_color": bulb_color,
@@ -700,6 +787,105 @@ func _add_copper_segment(a: Vector3, b: Vector3, thickness: float, mat: Standard
 	seg.set_surface_override_material(0, mat)
 	parts_root.add_child(seg)
 	return seg
+
+
+## ── 4b. 构建地面预警轨、高空落雷柱与电弧光束特效 ──
+func _build_telegraph_and_lightning_fx() -> void:
+	_arc_warn_mat = StandardMaterial3D.new()
+	_arc_warn_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	_arc_warn_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	_arc_warn_mat.albedo_color = Color(1.0, 0.62, 0.16, 0.72)
+	var warn_mesh := BoxMesh.new()
+	warn_mesh.size = Vector3(14.8, 0.16, 0.55)
+	_arc_warn_left = MeshInstance3D.new()
+	_arc_warn_left.mesh = warn_mesh
+	_arc_warn_left.position = Vector3(-8.8, 0.12, 0.25)
+	_arc_warn_left.set_surface_override_material(0, _arc_warn_mat)
+	_arc_warn_left.visible = false
+	parts_root.add_child(_arc_warn_left)
+
+	_arc_warn_right = MeshInstance3D.new()
+	_arc_warn_right.mesh = warn_mesh
+	_arc_warn_right.position = Vector3(8.8, 0.12, 0.25)
+	_arc_warn_right.set_surface_override_material(0, _arc_warn_mat)
+	_arc_warn_right.visible = false
+	parts_root.add_child(_arc_warn_right)
+
+	_sky_bolt_mat = StandardMaterial3D.new()
+	_sky_bolt_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	_sky_bolt_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	_sky_bolt_mat.albedo_color = Color(0.75, 0.94, 1.0, 0.28)
+	_sky_bolts.clear()
+	var bolt_mesh := BoxMesh.new()
+	bolt_mesh.size = Vector3(0.45, 18.0, 0.30)
+	for bx in SKY_BOLT_XS:
+		var bolt := MeshInstance3D.new()
+		bolt.mesh = bolt_mesh
+		bolt.position = Vector3(bx, 9.0, -0.35)
+		bolt.set_surface_override_material(0, _sky_bolt_mat)
+		bolt.visible = false
+		parts_root.add_child(bolt)
+		_sky_bolts.append(bolt)
+
+
+func _spawn_bolt_beam(from_pos: Vector3, to_pos: Vector3, color: Color, thickness: float, duration: float) -> void:
+	var beam := MeshInstance3D.new()
+	var diff: Vector3 = to_pos - from_pos
+	var length: float = maxf(0.2, diff.length())
+	var bm := BoxMesh.new()
+	bm.size = Vector3(length, thickness, thickness)
+	beam.mesh = bm
+	var mat := StandardMaterial3D.new()
+	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	mat.albedo_color = Color(color.r, color.g, color.b, 0.95)
+	beam.set_surface_override_material(0, mat)
+	beam.position = (from_pos + to_pos) * 0.5 + Vector3(0.0, 0.0, 0.55)
+	beam.rotation = Vector3(0.0, 0.0, atan2(diff.y, diff.x))
+	parts_root.add_child(beam)
+	_bolt_beams.append({"node": beam, "mat": mat, "timer": duration, "dur": duration})
+
+
+func _tick_telegraph_and_bolts(delta: float) -> void:
+	_arc_warn_left_timer = maxf(0.0, _arc_warn_left_timer - delta)
+	_arc_warn_right_timer = maxf(0.0, _arc_warn_right_timer - delta)
+	if _arc_warn_left != null:
+		_arc_warn_left.visible = _arc_warn_left_timer > 0.0
+	if _arc_warn_right != null:
+		_arc_warn_right.visible = _arc_warn_right_timer > 0.0
+	if _arc_warn_mat != null and (_arc_warn_left_timer > 0.0 or _arc_warn_right_timer > 0.0):
+		_arc_warn_mat.albedo_color.a = 0.42 + 0.48 * absf(sin(_anim_time * 28.0))
+
+	_sky_strike_flash_timer = maxf(0.0, _sky_strike_flash_timer - delta)
+	var show_sky: bool = _sky_warning_active or _sky_strike_flash_timer > 0.0
+	for i in range(_sky_bolts.size()):
+		var bolt := _sky_bolts[i]
+		bolt.visible = show_sky
+		if _sky_strike_flash_timer > 0.0:
+			bolt.scale = Vector3(2.8, 1.0, 1.2)
+		elif _sky_warning_active:
+			bolt.scale = Vector3(0.55 + 0.35 * absf(sin(_anim_time * 24.0 + float(i))), 1.0, 1.0)
+	if _sky_bolt_mat != null:
+		if _sky_strike_flash_timer > 0.0:
+			_sky_bolt_mat.albedo_color = Color(1.0, 0.98, 0.90, clampf(_sky_strike_flash_timer * 3.5, 0.0, 0.95))
+		elif _sky_warning_active:
+			_sky_bolt_mat.albedo_color = Color(1.0, 0.62, 0.24, 0.22 + 0.26 * absf(sin(_anim_time * 22.0)))
+
+	var keep_bolts: Array[Dictionary] = []
+	for item in _bolt_beams:
+		var t: float = float(item["timer"]) - delta
+		var node := item["node"] as MeshInstance3D
+		if t <= 0.0:
+			if node != null:
+				node.queue_free()
+		else:
+			item["timer"] = t
+			var frac: float = t / maxf(0.01, float(item["dur"]))
+			(item["mat"] as StandardMaterial3D).albedo_color.a = frac
+			if node != null:
+				node.scale.y = maxf(0.25, frac)
+			keep_bolts.append(item)
+	_bolt_beams = keep_bolts
 
 
 ## ── 5. 超频青辉光环与击败后永久通电日晷地面光带 ──
@@ -742,14 +928,44 @@ func _build_overclock_aura_and_sundial() -> void:
 	parts_root.add_child(_sundial_floor_glow)
 
 
-## ── 6. 蓝闸轮换（1.0s 铜线跑灯预告）与切断反击 ──
-func queue_next_breaker_rotation(target_idx: int = -1) -> void:
-	var next_i: int = target_idx if (target_idx >= 0 and target_idx < breakers.size()) else (active_breaker_idx + 1) % breakers.size()
-	if next_i == active_breaker_idx:
-		next_i = (active_breaker_idx + 1) % breakers.size()
+## ── 6. 蓝闸轮换（智能挑较远支闸 + 1.0s 铜线跑灯预告）与切断反击 ──
+func queue_next_breaker_rotation(target_idx: int = -1, trip_current: bool = false) -> void:
+	var next_i: int = target_idx
+	if next_i < 0 or next_i >= breakers.size() or next_i == active_breaker_idx:
+		# exp-26 R2：翼位交替跳转「顶梁中蓝闸(1)」与「最远翼位」，中闸跳最远翼位——确保 3 座高台都被充分利用！
+		if active_breaker_idx != 1 and _visit_mid_next:
+			next_i = 1
+			_visit_mid_next = false
+		else:
+			if active_breaker_idx != 1:
+				_visit_mid_next = true
+			var best_dist: float = -1.0
+			var fallback_i: int = (active_breaker_idx + 1) % breakers.size()
+			for i in range(breakers.size()):
+				if i == active_breaker_idx or (active_breaker_idx != 1 and i == 1):
+					continue
+				if player != null:
+					var bp: Vector3 = breakers[i]["pos"]
+					var d: float = absf(bp.x - player.global_position.x)
+					if d > best_dist:
+						best_dist = d
+						next_i = i
+				else:
+					next_i = fallback_i
+					break
+			if next_i < 0 or next_i == active_breaker_idx:
+				next_i = fallback_i
+	if trip_current and active_breaker_idx >= 0 and active_breaker_idx < breakers.size():
+		breakers[active_breaker_idx]["active"] = false
+		_apply_active_breaker_visuals()
 	preview_breaker_idx = next_i
 	breaker_preview_timer = BREAKER_PREVIEW_DURATION
 	breaker_preview_progress = 0.0
+	if next_i >= 0 and next_i < breakers.size():
+		var dest_lbl := breakers[next_i]["label"] as Label3D
+		if dest_lbl != null:
+			dest_lbl.text = "→ 跳电!"
+			dest_lbl.modulate = Color(0.68, 0.98, 1.0)
 
 
 func _tick_breaker_preview(delta: float) -> void:
@@ -774,37 +990,50 @@ func _tick_breaker_preview(delta: float) -> void:
 		breaker_preview_progress = 0.0
 		if _preview_bead != null:
 			_preview_bead.visible = false
-		_apply_active_breaker_visuals()
+		_apply_active_breaker_visuals(true)
 
 
-func _apply_active_breaker_visuals() -> void:
+func _apply_active_breaker_visuals(force_slot_active: bool = false) -> void:
+	var boss_dead: bool = (boss != null and boss.is_defeated)
 	for i in range(breakers.size()):
 		var b: Dictionary = breakers[i]
-		var is_act: bool = (i == active_breaker_idx) and not (boss != null and boss.is_defeated)
+		var is_act: bool = (not boss_dead) and (i == active_breaker_idx) and (force_slot_active or bool(b["active"]))
 		b["active"] = is_act
 		var cmat := b["core_mat"] as StandardMaterial3D
+		var lever := b.get("lever_pivot") as Node3D
 		var halo := b["halo"] as MeshInstance3D
 		var lbl := b["label"] as Label3D
 		if is_act:
 			cmat.albedo_color = Color(0.28, 0.88, 1.0)
 			cmat.emission = Color(0.24, 0.86, 1.0)
 			cmat.emission_energy_multiplier = 3.2
+			if lever != null:
+				lever.rotation.x = 0.25 # 合闸昂起
 			halo.visible = true
+			lbl.text = String(b["name"]) + " [X/J剪!]"
 			lbl.modulate = Color(0.46, 0.98, 1.0)
 		else:
-			# 非激活蓝闸调暗成暗青铜灰
+			# 非激活/已跳闸蓝闸调暗成暗青铜灰并压下闸刀
 			cmat.albedo_color = Color(0.32, 0.30, 0.27)
 			cmat.emission = Color(0.24, 0.22, 0.20)
 			cmat.emission_energy_multiplier = 0.08
+			if lever != null:
+				lever.rotation.x = 1.95 # 跳闸折下
 			halo.visible = false
+			lbl.text = String(b["name"])
 			lbl.modulate = Color(0.56, 0.54, 0.48)
 		breakers[i] = b
 
 
-## 贴身 X/J 剪断当前亮蓝闸：12 HP + 2.8s 串联窗 + 1.0s 预告轮换下一座蓝闸！
+## 贴身 X/J 剪断当前亮蓝闸：12 HP + 2.8s 串联窗 + 立即跳闸并 1.0s 预告轮换至下一座蓝闸！
 func cut_active_breaker_close() -> bool:
 	if boss == null or boss.is_defeated:
 		return false
+	if preview_breaker_idx >= 0 or not bool(breakers[active_breaker_idx]["active"]):
+		_show_toast("蓝闸已跳闸！快追铜线光珠前往下一座蓝闸！", Color(0.62, 0.88, 0.96))
+		return false
+	var cut_pos: Vector3 = breakers[active_breaker_idx]["pos"]
+	_spawn_bolt_beam(cut_pos, Vector3(0.0, 5.2, 0.0), Color(0.42, 0.98, 1.0), 0.34, 0.35)
 	close_breaker_cuts += 1
 	boss.interrupt_cast(BREAKER_CLOSE_DMG, &"breaker_close")
 	chain_window_active = true
@@ -812,25 +1041,32 @@ func cut_active_breaker_close() -> bool:
 	linked_pylon_indices.clear()
 	for i in range(pylons.size()):
 		pylons[i]["linked"] = false
-	queue_next_breaker_rotation()
+	queue_next_breaker_rotation(-1, true)
 	_show_toast("✂ 剪断亮蓝闸 -12 HP！2.8s 内跑/荡接触橙青电桩触发母排连爆！", Color(0.40, 0.98, 1.0))
 	return true
 
 
-## Y 键远敲急救切断（≤14.0m）：5 HP 打断读条，无串联窗、无眩晕硬直！
+## Y 键远敲急救切断（≤9.0m；真空须落地骨导）：5 HP 打断读条，无串联窗、无眩晕硬直！
 func try_remote_cut_breaker() -> bool:
 	if boss == null or boss.is_defeated or player == null:
+		return false
+	if chamber_in_vacuum and not player.is_on_floor():
+		_show_toast("真空半空无法传音！请落地借甲板敲 Y，或贴身 X/J 剪断！", Color(1.0, 0.62, 0.34))
+		return false
+	if preview_breaker_idx >= 0 or not bool(breakers[active_breaker_idx]["active"]):
+		_show_toast("当前蓝闸已断开！追光珠切下一座！", Color(0.62, 0.88, 0.96))
 		return false
 	var b_pos: Vector3 = breakers[active_breaker_idx]["pos"]
 	var dist: float = Vector2(player.global_position.x - b_pos.x, player.global_position.y - b_pos.y).length()
 	if dist > BREAKER_REMOTE_RADIUS:
-		_show_toast("距亮蓝闸 %.1fm（> 14m），请拉近再按 Y！" % dist, Color(0.95, 0.62, 0.36))
+		_show_toast("距亮蓝闸 %.1fm（> %.0fm），请靠近再按 Y！" % [dist, BREAKER_REMOTE_RADIUS], Color(0.95, 0.62, 0.36))
 		return false
+	_spawn_bolt_beam(player.global_position + Vector3(0.0, 0.35, 0.0), b_pos, Color(0.76, 0.96, 1.0), 0.18, 0.28)
 	remote_breaker_cuts += 1
 	boss.interrupt_cast(BREAKER_REMOTE_DMG, &"breaker_remote")
 	chain_window_active = false
 	chain_window_timer = 0.0
-	queue_next_breaker_rotation()
+	queue_next_breaker_rotation(-1, true)
 	_show_toast("Y 远敲断闸 -5 HP（保命断招，无串联窗）", Color(0.72, 0.92, 1.0))
 	return true
 
@@ -972,6 +1208,7 @@ func _tick_cascade(delta: float) -> void:
 		var dmg: int = int(item["dmg"])
 		var is_final: bool = bool(item["is_final"])
 		pylons[p_idx]["busbar_flash"] = 1.0
+		_spawn_bolt_beam(pylons[p_idx]["hit_center"] as Vector3, Vector3(0.0, 2.5 if not is_final else 3.8, 0.0), Color(0.78, 1.0, 1.0), 0.36 if is_final else 0.24, 0.28)
 		if boss != null and not boss.is_defeated:
 			boss.apply_cascade_pulse(dmg, is_final)
 		if is_final:
@@ -1042,17 +1279,26 @@ func _update_overclock_aura_visual() -> void:
 			_overclock_light.position = player.global_position + Vector3(0.0, 0.4, 0.9)
 
 
-## ── 8. 电桩自然回充、D-60 喂弹满充与 B+LB 震亮近旁电桩 ──
+## ── 8. 电桩自然回充、按 B 蹲桩 ×2.5 充能、D-60 喂弹满充与 B+LB 震亮近旁电桩 ──
 func _tick_pylons(delta: float) -> void:
+	var iron_holding: bool = (player != null and not player.energy_exhausted and player.has_method("is_holding_iron_ball") and bool(player.call("is_holding_iron_ball")))
+	var p_xy := Vector2(player.global_position.x, player.global_position.y) if player != null else Vector2(999.0, 999.0)
 	for i in range(pylons.size()):
 		var py: Dictionary = pylons[i]
 		py["boss_boost_flash"] = maxf(0.0, float(py["boss_boost_flash"]) - delta * 2.2)
 		py["busbar_flash"] = maxf(0.0, float(py["busbar_flash"]) - delta * 2.2)
+		var boosting: bool = false
 		if float(py["charge"]) < 100.0:
-			py["charge"] = minf(100.0, float(py["charge"]) + PYLON_COOLING_RECHARGE_PER_SEC * delta)
+			var rate: float = PYLON_COOLING_RECHARGE_PER_SEC
+			if iron_holding and p_xy.distance_to(Vector2((py["hit_center"] as Vector3).x, (py["hit_center"] as Vector3).y)) <= PYLON_IRON_CHARGE_RADIUS:
+				rate *= PYLON_IRON_CHARGE_MULT
+				boosting = true
+				iron_charge_boost_ticks += 1
+			py["charge"] = minf(100.0, float(py["charge"]) + rate * delta)
 			py["cooling"] = float(py["charge"]) < 100.0
 		else:
 			py["cooling"] = false
+		py["iron_boost_active"] = boosting
 		var proxy := py["proxy"] as Node3D
 		if proxy != null:
 			if bool(py["cooling"]):
@@ -1100,6 +1346,7 @@ func _on_boss_ball_deflected(hit_x: float) -> void:
 		if best_idx >= 0:
 			break
 	if best_idx >= 0:
+		_spawn_bolt_beam(Vector3(hit_x, 1.8, 0.0), pylons[best_idx]["hit_center"] as Vector3, Color(1.0, 0.88, 0.28), 0.30, 0.34)
 		refill_pylon_full(best_idx, &"arm_deflect")
 
 
@@ -1126,8 +1373,7 @@ func _check_swallow_orb_hits() -> void:
 		if consumed:
 			continue
 		if boss != null and not boss.is_defeated:
-			var bc: Vector3 = boss.get_hit_center()
-			if p_xy.distance_to(Vector2(bc.x, bc.y)) <= SWALLOW_TOWER_HIT_RADIUS:
+			if p_xy.distance_to(Vector2(0.0, 2.6)) <= SWALLOW_TOWER_HIT_RADIUS:
 				boss.take_damage(4, proj.velocity.normalized(), false, true, &"swallow_shot")
 				proj.queue_free()
 
@@ -1161,46 +1407,49 @@ func _update_swallow_target_lines() -> void:
 			dmat.albedo_color.a = 0.65 + 0.30 * sin(Time.get_ticks_msec() * 0.018)
 
 
-## ── 9. 双向中立贴地扫电弧波（擦到橙/青桩反向给 Boss 加速！）──
+## ── 9. 双向中立贴地扫电弧波（D-87 BossGroundWave, can_parry=false + 0.55s 预警轨）──
+func _on_ground_arc_telegraph(dir_x: float, warn_duration: float) -> void:
+	arc_telegraphs_shown += 1
+	if dir_x < 0.0:
+		_arc_warn_left_timer = maxf(_arc_warn_left_timer, warn_duration)
+	else:
+		_arc_warn_right_timer = maxf(_arc_warn_right_timer, warn_duration)
+	if not _first_wave_hint_shown:
+		_first_wave_hint_shown = true
+		_show_toast("⚠ 贴地电波不可弹反！按 A 跳躲（防蹭桩给高塔加速！）", Color(1.0, 0.72, 0.24))
+
+
+func _on_ground_arc_telegraph_cancelled() -> void:
+	_arc_warn_left_timer = 0.0
+	_arc_warn_right_timer = 0.0
+
+
 func _spawn_ground_arc(dir_x: float) -> void:
-	var arc_root := Node3D.new()
-	arc_root.name = "GroundArc_%s" % ("R" if dir_x > 0.0 else "L")
-	arc_root.position = Vector3(dir_x * 1.4, 0.55, 0.15)
-	parts_root.add_child(arc_root)
-
-	var mat := StandardMaterial3D.new()
-	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	mat.albedo_color = Color(1.0, 0.48, 0.12, 0.94)
-
-	var core := MeshInstance3D.new()
-	var cm := BoxMesh.new()
-	cm.size = Vector3(0.95, 1.05, 0.48)
-	core.mesh = cm
-	core.set_surface_override_material(0, mat)
-	arc_root.add_child(core)
-
+	if dir_x < 0.0:
+		_arc_warn_left_timer = 0.0
+	else:
+		_arc_warn_right_timer = 0.0
 	var spd: float = ARC_SPEED_P2 if (boss != null and boss.phase == 2) else ARC_SPEED_P1
+	var wave := BossGroundWave.new()
+	wave.name = "RelayGroundArc_%s" % ("R" if dir_x > 0.0 else "L")
+	wave.setup_wave(dir_x, spd, boss, HALL_MIN_X + 0.5, HALL_MAX_X - 0.5)
+	wave.position = Vector3(dir_x * 1.4, 0.0, 0.0)
+	parts_root.add_child(wave)
 	ground_arcs.append({
-		"node": arc_root,
-		"x": dir_x * 1.4,
+		"node": wave,
 		"dir": dir_x,
-		"speed": spd,
 		"hit_pylons": {},
-		"hit_player": false,
 	})
 
 
-func _tick_ground_arcs(delta: float) -> void:
+func _tick_ground_arcs(_delta: float) -> void:
 	var keep: Array[Dictionary] = []
 	for arc in ground_arcs:
-		var x: float = float(arc["x"]) + float(arc["dir"]) * float(arc["speed"]) * delta
-		arc["x"] = x
-		var node := arc["node"] as Node3D
-		if node != null:
-			node.position.x = x
-			node.scale.y = 0.88 + 0.22 * sin(_anim_time * 36.0)
-		# 擦过橙/青中立电桩 → 反向加速 Boss 充能！
+		var node := arc["node"] as BossGroundWave
+		if node == null or not is_instance_valid(node) or node.is_queued_for_deletion():
+			continue
+		var x: float = node.global_position.x
+		# 擦过橙/青中立电桩（含橙桩垂直铜收集柱）→ 反向加速 Boss 充能并回传红橙脉冲！
 		var hit_map: Dictionary = arc["hit_pylons"]
 		for i in range(pylons.size()):
 			if hit_map.has(i):
@@ -1210,22 +1459,15 @@ func _tick_ground_arcs(delta: float) -> void:
 				hit_map[i] = true
 				boss_arc_pylon_hits += 1
 				pylons[i]["boss_boost_flash"] = 1.0
+				_spawn_bolt_beam(pylons[i]["hit_center"] as Vector3, Vector3(0.0, 3.3, 0.0), Color(1.0, 0.30, 0.14), 0.24, 0.30)
 				if boss != null and not boss.is_defeated:
 					boss.boost_charge_speed()
-		# 可跳过的贴地电弧（高于 1.15m 即可安然越过）
-		if not bool(arc["hit_player"]) and player != null:
-			if absf(player.global_position.x - x) <= ARC_PLAYER_HIT_X and player.global_position.y <= ARC_PLAYER_HIT_Y:
-				arc["hit_player"] = true
-				player.take_damage(1, Vector3(float(arc["dir"]), 0.45, 0.0), &"ground_arc")
-		if absf(x) >= HALL_MAX_X - 0.5:
-			if node != null:
-				node.queue_free()
-		else:
-			keep.append(arc)
+		keep.append(arc)
 	ground_arcs = keep
 
 
 func _refresh_pylon_visuals() -> void:
+	var in_swallow: bool = (player != null and player.has_swallowed_projectile)
 	for i in range(pylons.size()):
 		var py: Dictionary = pylons[i]
 		var charge_ratio: float = clampf(float(py["charge"]) / 100.0, 0.0, 1.0)
@@ -1234,6 +1476,7 @@ func _refresh_pylon_visuals() -> void:
 		var boost_f: float = float(py["boss_boost_flash"])
 		var bus_f: float = float(py["busbar_flash"])
 		var is_linked: bool = bool(py["linked"])
+		var iron_boost: bool = bool(py.get("iron_boost_active", false))
 
 		if boost_f > 0.05:
 			bmat.albedo_color = Color(1.0, 0.24, 0.14)
@@ -1247,12 +1490,37 @@ func _refresh_pylon_visuals() -> void:
 			bmat.albedo_color = base_c
 			bmat.emission = base_c
 			bmat.emission_energy_multiplier = 2.8 if chain_window_active else 2.0
+		elif iron_boost:
+			bmat.albedo_color = Color(1.0, 0.88, 0.36)
+			bmat.emission = Color(1.0, 0.80, 0.24)
+			bmat.emission_energy_multiplier = 2.4
 		else:
-			# 冷却暗桩明显变暗（引导 D-60 喂弹！）
+			# 冷却暗桩明显变暗（引导 D-60 喂弹或按 B 蹲充！）
 			var dim := Color(0.24, 0.24, 0.26).lerp(base_c, charge_ratio * 0.65)
 			bmat.albedo_color = dim
 			bmat.emission = dim
 			bmat.emission_energy_multiplier = 0.15 + charge_ratio * 0.6
+
+		var drop_mat := _drop_bar_mats.get(i) as StandardMaterial3D
+		if drop_mat != null:
+			drop_mat.emission_energy_multiplier = boost_f * 4.5 if boost_f > 0.05 else 0.0
+
+		var state_lbl := py.get("state_lbl") as Label3D
+		if state_lbl != null:
+			if in_swallow and charge_ratio < 0.99:
+				state_lbl.text = "喂弹!"
+				state_lbl.modulate = Color(0.46, 1.0, 1.0)
+				state_lbl.visible = true
+			elif chain_window_active and not is_linked and charge_ratio >= 0.99:
+				state_lbl.text = "串!"
+				state_lbl.modulate = Color(0.72, 1.0, 1.0)
+				state_lbl.visible = true
+			elif iron_boost:
+				state_lbl.text = "B×2.5 充!"
+				state_lbl.modulate = Color(1.0, 0.88, 0.32)
+				state_lbl.visible = true
+			else:
+				state_lbl.visible = false
 
 		var bar_mesh := py["bar_mesh"] as MeshInstance3D
 		if bar_mesh != null:
@@ -1273,12 +1541,23 @@ func _refresh_pylon_visuals() -> void:
 
 
 ## ── 10. 灯光、震屏、事件与秒重打 ──
+func _on_opening_demo_started() -> void:
+	if breakers.size() > 0:
+		_spawn_bolt_beam(breakers[active_breaker_idx]["pos"] as Vector3, Vector3(0.0, 5.2, 0.0), Color(0.45, 0.96, 1.0), 0.22, 0.95)
+	_show_toast("看铜线 → 追亮蓝闸按 X/J 剪断(12) 再串橙青桩爆 18–22 HP！", Color(0.46, 0.96, 1.0))
+
+
 func _on_boss_cast_started(_duration: float) -> void:
 	_show_toast("⚠ 塔腰三环开始聚能 (2.8s)！快切亮蓝闸！", Color(1.0, 0.78, 0.28))
 
 
+func _on_sky_warning_changed(active: bool) -> void:
+	_sky_warning_active = active
+
+
 func _on_boss_room_lightning() -> void:
 	_lightning_flash_rect_timer = 0.28
+	_sky_strike_flash_timer = 0.32
 
 
 func _on_boss_hp_changed(_hp: int, _max_hp: int, _phase: int) -> void:
@@ -1286,7 +1565,7 @@ func _on_boss_hp_changed(_hp: int, _max_hp: int, _phase: int) -> void:
 
 
 func _on_boss_phase_changed(_new_phase: int) -> void:
-	queue_next_breaker_rotation()
+	queue_next_breaker_rotation(-1, false)
 	_refresh_boss_hud()
 
 
@@ -1295,11 +1574,14 @@ func _on_boss_defeated() -> void:
 	overclock_active = false
 	chain_window_active = false
 	chain_window_timer = 0.0
+	_sky_warning_active = false
+	_arc_warn_left_timer = 0.0
+	_arc_warn_right_timer = 0.0
 	_cascade_queue.clear()
 	cascade_active = false
 	for arc in ground_arcs:
-		if arc["node"] != null:
-			(arc["node"] as Node3D).queue_free()
+		if arc["node"] != null and is_instance_valid(arc["node"]):
+			(arc["node"] as Node).queue_free()
 	ground_arcs.clear()
 	_apply_active_breaker_visuals()
 	if _sundial_floor_glow != null:
@@ -1359,6 +1641,12 @@ func reset_fight() -> void:
 	_pending_restore_oc = -1.0
 	_escape_hold_timer = 0.0
 	_lightning_flash_rect_timer = 0.0
+	_arc_warn_left_timer = 0.0
+	_arc_warn_right_timer = 0.0
+	_sky_warning_active = false
+	_sky_strike_flash_timer = 0.0
+	_first_wave_hint_shown = false
+	_visit_mid_next = true
 
 	close_breaker_cuts = 0
 	remote_breaker_cuts = 0
@@ -1367,11 +1655,24 @@ func reset_fight() -> void:
 	swallow_pylon_refills = 0
 	boss_arc_pylon_hits = 0
 	arm_deflect_pylon_lights = 0
+	arc_telegraphs_shown = 0
+	iron_charge_boost_ticks = 0
 
 	for arc in ground_arcs:
-		if arc["node"] != null:
-			(arc["node"] as Node3D).queue_free()
+		if arc["node"] != null and is_instance_valid(arc["node"]):
+			(arc["node"] as Node).queue_free()
 	ground_arcs.clear()
+
+	for item in _bolt_beams:
+		if item["node"] != null and is_instance_valid(item["node"]):
+			(item["node"] as Node).queue_free()
+	_bolt_beams.clear()
+	if _arc_warn_left != null:
+		_arc_warn_left.visible = false
+	if _arc_warn_right != null:
+		_arc_warn_right.visible = false
+	for bolt in _sky_bolts:
+		bolt.visible = false
 
 	for node in get_tree().get_nodes_in_group(&"enemy_projectiles"):
 		if is_instance_valid(node):
@@ -1384,6 +1685,7 @@ func reset_fight() -> void:
 		py["linked"] = false
 		py["boss_boost_flash"] = 0.0
 		py["busbar_flash"] = 0.0
+		py["iron_boost_active"] = false
 		var proxy := py["proxy"] as Node3D
 		if proxy != null and proxy.is_in_group(&"swallow_targets"):
 			proxy.remove_from_group(&"swallow_targets")
@@ -1400,24 +1702,25 @@ func reset_fight() -> void:
 	if player != null:
 		_restore_player_baseline_stats()
 		player.reset_for_playground(PLAYER_START_POS)
-		player.gravity_strength = HALL_GRAVITY
-		player.set_in_vacuum(false)
+		player.gravity_strength = BASE_FULL_GRAVITY * chamber_gravity_ratio
+		player.set_in_vacuum(chamber_in_vacuum)
 		player.in_power_zone = false
 		player.collision_mask = 1
 	if boss != null:
+		boss.set_vacuum_mode(chamber_in_vacuum)
 		boss.force_retry_reset()
 
-	_apply_active_breaker_visuals()
+	_apply_active_breaker_visuals(true)
 	_refresh_pylon_visuals()
 	_refresh_player_hud()
 	_refresh_boss_hud()
-	_show_toast("已重置！12 · 跳电高塔 Boss（0.5g · 102 HP = 51+51）", Color(0.46, 0.96, 1.0))
+	_show_toast("已重置！12 · 跳电高塔 Boss（%.1fg %s · 102 HP = 51+51）" % [chamber_gravity_ratio, "真空" if chamber_in_vacuum else "增压"], Color(0.46, 0.96, 1.0))
 
 
 func _on_escape_entered(body: Node3D) -> void:
 	if body == player:
 		_player_in_escape_zone = true
-		_show_toast("高位撤离龛：按住 [RT] 0.6s 返回总菜单", Color(0.46, 0.96, 1.0))
+		_show_toast("高位泄压阀：按住 [B] 黑铁球 0.6s 返回总菜单", Color(1.0, 0.56, 0.44))
 
 
 func _on_escape_exited(body: Node3D) -> void:
@@ -1532,7 +1835,7 @@ func _refresh_boss_hud() -> void:
 			overclock_status_label.text = "超频 %.1fs" % overclock_timer
 			overclock_status_label.add_theme_color_override("font_color", Color(0.36, 0.98, 1.0))
 		else:
-			overclock_status_label.text = "0.5g 增压"
+			overclock_status_label.text = "%.1fg %s" % [chamber_gravity_ratio, "真空" if chamber_in_vacuum else "增压"]
 			overclock_status_label.add_theme_color_override("font_color", Color(0.92, 0.78, 0.42))
 	if boss_state_label != null:
 		boss_state_label.text = boss.get_state_display_text()
