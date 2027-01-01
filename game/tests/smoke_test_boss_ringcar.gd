@@ -2,14 +2,15 @@ extends SceneTree
 
 ## 08 · 双环飞车 Boss（A3 · 司辰轮廊车）Headless 冒烟测试
 ## 完整校验：
-## 1. 同心双环结构：外环 24 段 SOLID(0)、4 座 ◉ 充电坞、4 段 55° 内环钢桥（35° 豁口）、左右无磁环攀爬阶梯、2 块 BRITTLE 捷径板、4 个 GrappleAnchor
-## 2. 0.0g 核心井进出重力切换（进入 gravity_strength == 0.0，离开恢复 34.0）
+## 1. 同心双环结构 + 开场无害示范（OPENING_DEMO → 0 伤脉波 → 自动切入 RACING_OUTER）
+## 2. 0.0g 核心井进出重力切换 + RoomEnv set_chamber_gravity() / set_vacuum_mode()（D-85 / D-92 不被覆写！）
 ## 3. Y 敲钟触发内环平滑旋转 90°（0.8s 金箭头 + 3.0s CD，冷却期拒绝重复触发）
-## 4. D-60 吞镖熄灭正在充能的 ◉ 充电坞 + 直击 Boss 4 HP
-## 5. LT 锁轮磁爆原地刹停 Boss（3.2s 硬直、单次 4 HP 不叠伤）& 清零 Y 内环冷却
-## 6. B+LB 迎面埋伏截停：13 HP（12~14 HP）+ 3.2s 侧翻硬直 + 联动内环转 90° + X/J 侧翻连斩 3 HP/刀
-## 7. P2 半血硬锁 48 HP → 全舱永久 0.0g（外环边缘亦 0.0g！）+ 钢桥导磁制动抱死拦截（12 HP + 3.2s 硬直）
-## 8. 击杀温柔停靠翠眸安息 + R 秒重打全归位 + Engine.time_scale == 1.0
+## 4. D-83 外环巡航非重击 → 红激光加速段才标记 heavy；充电坞停稳即甩射可吞铜镖 + 熄灭反噬 Boss 4 HP
+## 5. D-87 环道电浪不可弹反（不送免费爆槽）；INNER_DART_RUSH 经 INNER_DART_EXIT 平滑切回外环（零瞬移）
+## 6. LT 锁轮磁爆原地刹停 Boss（3.2s 硬直、单次 4 HP 不叠伤）& 清零 Y 内环冷却
+## 7. B+LB 迎面埋伏截停：13 HP（12~14 HP）+ 3.2s 侧翻硬直 + 联动内环转 90° + X/J 侧翻连斩 3 HP/刀
+## 8. P2 半血硬锁 48 HP → 全舱永久 0.0g + 磁能钢桥视觉亮起 + 末段白金锁线 + 钢桥导磁制动拦截（12 HP + 3.2s 硬直）
+## 9. 击杀温柔停靠翠眸安息 + R 秒重打全归位 + Engine.time_scale == 1.0 + Top PriorityBanner 非空
 
 var _failures: Array[String] = []
 
@@ -47,7 +48,7 @@ func _run_checks() -> void:
 	_assert(not ((boss as Node) is TestEnemy), "BossRingCar must NOT extend TestEnemy")
 	_assert(boss.max_hp == 96 and boss.hp == 96 and BossRingCar.PHASE_2_THRESHOLD == 48, "BossRingCar must be 96 HP (48+48)")
 
-	# 1. 双环结构校验
+	# 1. 双环结构 + 置顶优先反击横幅 + 无害开场示范校验
 	_assert(get_nodes_in_group(&"outer_ring_segments").size() == 24, "Outer ring must have 24 SOLID segments")
 	_assert(get_nodes_in_group(&"charging_docks").size() == 4, "Must have exactly 4 charging docks")
 	_assert(get_nodes_in_group(&"inner_ring_bridges").size() == 4, "Must have exactly 4 inner arc bridges")
@@ -57,8 +58,28 @@ func _run_checks() -> void:
 	_assert(get_nodes_in_group(&"brittle_walls").size() == 2, "Must have 2 optional BRITTLE shortcut plates")
 	_assert(get_nodes_in_group(&"grapple_anchors").size() == 4, "Must have 4 GrappleAnchor spoke rings")
 	_assert(cam.position.z >= 32.0 and cam.position.z <= 40.0, "Camera must frame entire double ring cleanly")
+	var banner := scene.get_node_or_null("HUD/PriorityBanner/Panel/Label") as Label
+	_assert(banner != null and banner.text.length() > 6, "Top PriorityBanner must exist with plain-Chinese counter hint")
+	_assert(boss.state == BossRingCar.CarState.OPENING_DEMO, "Boss must start in harmless OPENING_DEMO")
+	var laser_mat := boss.get("_laser_mat") as StandardMaterial3D
+	_assert(laser_mat != null and laser_mat.albedo_color.b > laser_mat.albedo_color.r, "D-83: Opening demo preview guide must be cyan-blue, NOT red laser")
+	var hp_at_open: int = player.hp
+	for _i in range(105):
+		await physics_frame
+		if boss.state == BossRingCar.CarState.RACING_OUTER:
+			break
+	_assert(boss.demo_pulse_count == 1 and int(scene.get("demo_pulse_spawn_count")) == 1, "Opening demo must emit 1 harmless preview pulse")
+	_assert(player.hp == hp_at_open, "Opening demo pulse must deal 0 damage")
+	_assert(boss.state == BossRingCar.CarState.RACING_OUTER, "Opening demo must transition cleanly to RACING_OUTER")
+	_assert(boss.attack_weight == &"light" and not boss.is_parryable, "D-83: Outer cruise must NOT start secretly heavy before red laser overdrive")
+	# 推进到外环红激光加速段，验证 D-83 标记同步
+	for _i in range(45):
+		await physics_frame
+		if boss.outer_overdrive_active:
+			break
+	_assert(boss.outer_overdrive_active and boss.is_telegraphing and boss.attack_weight == &"heavy", "D-83: Outer overdrive must light red laser & mark heavy")
 
-	# 2. P1 核心井 0.0g 进出重力切换
+	# 2. P1 核心井 0.0g 进出重力切换 + RoomEnv set_chamber_gravity / set_vacuum_mode 校验
 	boss.set_physics_process(false)
 	player.global_position = Vector3(0.0, 0.0, 0.0)
 	player.velocity = Vector3.ZERO
@@ -70,6 +91,17 @@ func _run_checks() -> void:
 	await _step_frames(3)
 	_assert(not bool(scene.get("player_in_core_well")), "Exiting center must flag player_in_core_well=false")
 	_assert(is_equal_approx(player.gravity_strength, 34.0), "Outside core well in P1 gravity_strength must restore to 34.0")
+	# RoomEnv D-85 / D-92 兼容校验
+	scene.call("set_chamber_gravity", 0.5)
+	scene.call("set_vacuum_mode", true)
+	await _step_frames(2)
+	_assert(is_equal_approx(player.gravity_strength, 17.0), "set_chamber_gravity(0.5) must scale outer gravity to 17.0")
+	_assert(player.in_vacuum, "set_vacuum_mode(true) must set player.in_vacuum=true")
+	player.global_position = Vector3(0.0, 0.0, 0.0)
+	await _step_frames(3)
+	_assert(player.in_vacuum, "Entering core well must NOT overwrite chamber vacuum mode to false")
+	scene.call("set_vacuum_mode", false)
+	scene.call("set_chamber_gravity", 1.0)
 
 	# 3. Y 敲钟触发内环平滑旋转 90° + 3.0s CD
 	scene.call("reset_fight")
@@ -92,7 +124,7 @@ func _run_checks() -> void:
 	_assert(float(scene.get("inner_ring_rotate_cd")) > 1.5, "Cooldown must remain active right after 0.8s rotation")
 	_assert(not bool(scene.call("request_rotate_inner_ring", &"player_y")), "Y rotate during 3s CD must be blocked")
 
-	# 4. D-60 吞镖熄灭正在充能的 ◉ 充电坞 + 直击 Boss 4 HP
+	# 4. 充电坞停稳甩镖 + D-60 吞镖熄灭反噬 Boss 4 HP + 直击 Boss 4 HP + D-87 环道电浪不可弹反
 	scene.call("reset_fight")
 	boss.set_physics_process(false)
 	await _step_frames(2)
@@ -100,6 +132,14 @@ func _run_checks() -> void:
 	_assert(boss.active_charging_dock == 1, "Boss must activate dock 1 charging")
 	var dock_node := scene.get_node("RingParts/ChargingDock_1") as Node3D
 	_assert(dock_node.is_in_group(&"swallow_targets"), "Charging dock must enter swallow_targets group for D-60 auto-aim")
+	# 确认停坞即甩射可吞铜镖（无需干等几座坞！）
+	boss.call("_tick_charging_dock", 0.35)
+	_assert(boss.dock_darts_fired_count == 1, "Charging dock must launch a swallowable copper dart shortly after docking")
+	for proj in get_nodes_in_group(&"enemy_projectiles"):
+		if is_instance_valid(proj):
+			proj.queue_free()
+	await _step_frames(1)
+	var hp_before_ext: int = boss.hp
 	var dart := EnemyProjectile.new()
 	dart.can_swallow = true
 	var d_col := CollisionShape3D.new()
@@ -113,11 +153,29 @@ func _run_checks() -> void:
 	await _step_frames(4)
 	_assert(int(scene.get("dock_extinguish_count")) == 1, "Reflected D-60 dart must extinguish charging dock")
 	_assert(boss.active_charging_dock == -1, "Charging dock must be cancelled after extinguish")
+	_assert(hp_before_ext - boss.hp == 4, "Extinguishing charging dock must back-feed 4 HP to Boss")
 	_assert(not dock_node.is_in_group(&"swallow_targets"), "Extinguished dock must leave swallow_targets group")
 	# D-60 直击 Boss = 4 HP
 	var hp_before_dart: int = boss.hp
 	boss.take_damage(2, Vector3.RIGHT, false, true, &"swallow_shot")
 	_assert(hp_before_dart - boss.hp == 4, "D-60 swallow shot direct hit must deal 4 HP (got %d)" % (hp_before_dart - boss.hp))
+
+	# D-87 环道电浪不可弹反校验 + INNER_DART_EXIT 平滑退轨校验
+	var oc_before_wave: float = player.overcharge_energy
+	var hp_before_wave: int = player.hp
+	player.global_position = Vector3(11.4 - 1.2, 0.0, 0.0)
+	player._parry_window_timer = 0.28
+	player._parry_tier = &"light"
+	scene.call("_spawn_ring_wave", Vector3(11.4, 0.0, 0.0))
+	await _step_frames(6)
+	_assert(is_equal_approx(player.overcharge_energy, oc_before_wave), "D-87: Unparryable ring wave must NOT grant free overcharge on LB")
+	_assert(player.hp == hp_before_wave - 1, "D-87: Unparryable ring wave must still hit player despite LB parry window")
+	player._parry_window_timer = 0.0
+	player._parry_tier = &""
+	boss.state = BossRingCar.CarState.INNER_DART_RUSH
+	boss.set("_inner_dive_traveled", deg_to_rad(134.0))
+	boss.call("_tick_inner_dart_rush", 0.05)
+	_assert(boss.state == BossRingCar.CarState.INNER_DART_EXIT, "INNER_DART_RUSH must exit smoothly via INNER_DART_EXIT instead of teleporting")
 
 	# 5. LT 锁轮磁爆原地刹停 Boss（单次 4 HP 不叠伤 + 3.2s 硬直）& 清零 Y 内环 CD
 	scene.call("reset_fight")
@@ -154,17 +212,29 @@ func _run_checks() -> void:
 	_assert(hp_before_slash - boss.hp == 3, "X/J slash on toppled Boss must deal 3 HP (got %d)" % (hp_before_slash - boss.hp))
 	_assert(boss.allows_safe_bounce(), "Toppled Boss must allow pogo bounce")
 
-	# 7. P2 半血硬锁 48 HP → 全舱永久 0.0g + 钢桥导磁制动抱死拦截（12 HP + 3.2s 硬直）
+	# 7. P2 半血硬锁 48 HP → 全舱永久 0.0g + 钢桥磁盾点亮 + 真空保持 + 钢桥导磁制动抱死拦截（12 HP + 3.2s 硬直）
 	scene.call("reset_fight")
 	boss.set_physics_process(false)
 	await _step_frames(2)
+	scene.call("set_vacuum_mode", true)
 	boss.hp = 52
 	boss.take_damage(13, Vector3.RIGHT, false, true, &"heavy_parry")
 	_assert(boss.hp == 48 and boss.phase == 2, "P1 crossing 48 HP must hard-lock at 48 HP and transition to P2")
 	_assert(bool(scene.get("arena_all_zero_g")), "P2 must set arena_all_zero_g=true")
+	_assert(bool(scene.get("p2_bridge_shield_active")), "P2 must energize magnetic bridge shield visuals")
 	player.global_position = Vector3(10.0, 0.0, 0.0) # 外环边缘
 	await _step_frames(3)
 	_assert(player.gravity_strength <= 0.001, "In P2 player.gravity_strength must be 0.0 EVERYWHERE including outer ring")
+	_assert(player.in_vacuum, "P2 transition must preserve RoomEnv vacuum mode")
+	# 检验 P2 CROSS_CORE_LOCK 末段 0.30s 白金锁线不随玩家乱跑
+	boss.global_position = Vector3(9.8, 0.0, 0.0)
+	boss.call("_enter_cross_core_lock")
+	boss.call("_tick_cross_core_lock", 0.65)
+	_assert(boss.cross_beam_locked, "CROSS_CORE_LOCK must lock beam angle during final 0.30s window")
+	var locked_dir: Vector3 = boss.cross_charge_dir
+	player.global_position = Vector3(-5.0, 6.0, 0.0)
+	boss.call("_tick_cross_core_lock", 0.10)
+	_assert(boss.cross_charge_dir.is_equal_approx(locked_dir), "Locked beam direction must NOT keep aimbot-tracking during final 0.30s")
 	# 测试钢桥导磁制动拦截（inner_ring_angle_deg == 0 -> 0° / 3 点钟方向有钢桥）
 	boss.state = BossRingCar.CarState.CROSS_CORE_CHARGE
 	boss.global_position = Vector3(6.8, 0.0, 0.0)

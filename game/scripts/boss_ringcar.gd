@@ -3,22 +3,23 @@ extends CharacterBody3D
 
 ## A3 Boss「司辰轮廊车（双环飞车 Boss · 96 HP = 48 + 48）」
 ## 独立工业机械人设（严禁继承 TestEnemy）：
-## - 黄铜径向配重飞轮巡检车：瓷白外壳 + 旋转重铜配重飞轮 + 琥珀单眸 + 车尾亮琥珀充电导线
+## - 黄铜径向配重飞轮巡检车：瓷白整流罩 + 旋转重铜配重飞轮 + 侧向导向轮组 + 琥珀单眸 + 车尾亮琥珀充电导线
+## - OPENING_DEMO（1.45s 无害开场示范）：亮起 6 点钟充电导线与无害预览脉波 + 切线红箭预告，玩家抢攻可直接切入实战
 ## - P1（hp > 48，硬锁 48 转阶段）：
-##   1) RACING_OUTER：沿外环轨道（R=10.6m）高速巡行至下一座 ◉ 充电坞，车尾亮琥珀导线相连
-##   2) CHARGING_DOCK：停坞充能 1.6s（D-60 吞镖可熄灭打断！否则放出低矮环形冲击波）
-##   3) FLING_DARTS：甩射 2 枚可吞铜火花镖（can_swallow = true）
-##   4) INNER_DART_IN：沿红激光锁定短促切入内环疾冲（可顺手拨转内环闸挡玩家抄近道！）
-##   5) TOPPLED_STUN：遭 B+LB 迎面截停 / LT 锁轮磁爆 → 侧翻冒金火花 3.2s（X/J 每刀 3 HP！）
+##   1) RACING_OUTER：前 0.45s 铜轮巡航（非重击，可追斩 X/J 2HP）→ 随后切入红激光加速突进（D-83：唯一重威胁态，可 B+LB 埋伏截停！）
+##   2) CHARGING_DOCK：停坞充能 2.15s，停稳即甩射 1~2 枚可吞铜火花镖（LB 吞镖反吐可熄灭坞并顺导线反噬 Boss 4 HP！）
+##   3) INNER_DART_LOCK / RUSH / EXIT：红激光切入内环疾冲（顺手拨桥），结束经 0.42s 平滑导轨切回外环（绝不瞬移）
+##   4) TOPPLED_STUN：遭 B+LB 迎面截停 / LT 锁轮磁爆 → 侧翻抖动冒火花 3.2s（X/J 每刀 3 HP！）
 ## - P2（hp <= 48，全舱刹停切 0.0g 保压）：
-##   1) CROSS_CORE_LOCK：脱离轨道悬浮外缘，红激光死锁玩家穿过 0.0g 中轴井（D-83）
+##   1) CROSS_CORE_LOCK：脱离轨道停外缘，0.62s 红激光追踪 + 0.30s 白金死锁（D-83 公平闪避/转桥窗）
 ##   2) CROSS_CORE_CHARGE：斜向穿心高速飞冲！可被 B+LB 截停（13 HP + 3.2s 晕），
-##      或被玩家 Y 拨转的 55° 内环钢桥「导磁制动拦截 / 电磁抱死」（12 HP + 3.2s 晕）！
-##   3) FLING_DARTS：继续甩射可吞铜火花镖，维持 D-60 交互
+##      或被玩家 Y 拨转的 55° 磁能钢桥「导磁制动抱死拦截」（12 HP + 3.2s 晕）！
+##   3) FLING_DARTS：每 2 次穿芯后甩射可吞铜火花镖，维持吞镖交互
 ## - DEFEATED：温柔卸压滑至 6 点钟停靠，飞轮停转、琥珀单眸转翠绿安息
 
 signal hp_changed(hp_left: int, max_hp_val: int, phase_val: int)
 signal phase_changed(new_phase: int)
+signal demo_pulse_requested(world_pos: Vector3)
 signal dock_charge_started(dock_idx: int)
 signal dock_charge_progress(dock_idx: int, ratio: float)
 signal dock_charge_completed(dock_idx: int, world_pos: Vector3)
@@ -32,11 +33,13 @@ signal defeated_signal
 
 enum CarState {
 	DORMANT,
+	OPENING_DEMO,
 	RACING_OUTER,
 	CHARGING_DOCK,
 	FLING_DARTS,
 	INNER_DART_LOCK,
 	INNER_DART_RUSH,
+	INNER_DART_EXIT,
 	CROSS_CORE_LOCK,
 	CROSS_CORE_CHARGE,
 	TOPPLED_STUN,
@@ -55,19 +58,28 @@ const DOCK_ANGLES: Array[float] = [PI * 0.5, 0.0, -PI * 0.5, PI] # 12 / 3 / 6 / 
 const WHIP_DAMAGE_NORMAL: int = 2
 const WHIP_DAMAGE_TOPPLED: int = 3
 const SWALLOW_SHOT_DAMAGE: int = 4
+const DOCK_BACKFEED_DAMAGE: int = 4 # 吞镖熄灭发光充电坞时顺琥珀导线反噬 Boss
 const LT_LOCK_DAMAGE: int = 4
 const AMBUSH_INTERCEPT_DAMAGE: int = 13 # 12~14 HP 区间中值
 const BRIDGE_BRAKE_BLOCK_DAMAGE: int = 12 # P2 钢桥导磁制动抱死
 const TOPPLE_STUN_DURATION: float = 3.2
 const SWALLOW_STAGGER_DURATION: float = 0.75
+const DOCK_EXTINGUISH_STUN: float = 1.25
 
 # 速度与节奏
-const OUTER_RACE_SPEED_RAD: float = 1.15
+const OPENING_DEMO_DURATION: float = 1.45
+const OUTER_RACE_SPEED_RAD: float = 1.12
+const OUTER_OVERDRIVE_SPEED_RAD: float = 1.56
+const OUTER_CRUISE_DURATION: float = 0.45
 const INNER_DART_SPEED_RAD: float = 2.65
-const DOCK_CHARGE_DURATION: float = 1.65
-const FLING_WINDUP_DURATION: float = 0.42
+const INNER_EXIT_DURATION: float = 0.42
+const DOCK_CHARGE_DURATION: float = 2.15
+const DOCK_FIRST_DART_DELAY: float = 0.30
+const DOCK_SECOND_DART_DELAY: float = 1.15
+const FLING_WINDUP_DURATION: float = 0.40
 const INNER_LOCK_DURATION: float = 0.68
 const CROSS_LOCK_DURATION: float = 0.92
+const CROSS_LOCK_FREEZE_AT: float = 0.30 # 末段 0.30s 白金锁定方向，给高机动闪避与转桥留公平窗
 const CROSS_CHARGE_SPEED: float = 19.2
 const PHASE_TRANS_DURATION: float = 1.40
 const DART_SPEED: float = 7.4
@@ -106,23 +118,36 @@ var lt_stall_count: int = 0
 var swallow_hit_count: int = 0
 var topple_slash_count: int = 0
 var shockwave_hit_this_cast: bool = false
+var outer_overdrive_active: bool = false
+var cross_beam_locked: bool = false
+var demo_pulse_count: int = 0
+var dock_darts_fired_count: int = 0
 
 var _player_ref: Node3D = null
 var _state_timer: float = 0.0
+var _demo_pulse_emitted: bool = false
+var _outer_leg_elapsed: float = 0.0
+var _dock_elapsed: float = 0.0
+var _dock_darts_sent: int = 0
 var _darts_left: int = 0
 var _dart_cd: float = 0.0
 var _hit_cooldown: float = 0.0
 var _races_until_dart: int = 1
 var _races_until_inner_dive: int = 2
 var _inner_dive_traveled: float = 0.0
+var _inner_exit_elapsed: float = 0.0
 var _p2_charges_until_dart: int = 2
 var _flywheel_spin: float = 0.0
 var _flash_timer: float = 0.0
+var _topple_wobble_time: float = 0.0
 var _bridge_flick_done: bool = false
 var _pre_topple_state: CarState = CarState.RACING_OUTER
 var _topple_source: StringName = &""
 var _charge_radius_crossed: bool = false
 var _lt_lock_grace_timer: float = 0.0
+var _base_laser_color := Color(1.0, 0.18, 0.16, 0.88)
+var _locked_laser_color := Color(1.0, 0.92, 0.62, 0.96)
+var _preview_guide_color := Color(0.38, 0.94, 1.0, 0.78)
 
 # 视觉部件引用
 var _visual_root: Node3D
@@ -159,10 +184,14 @@ func set_player_ref(player_node: Node3D) -> void:
 func wake_up() -> void:
 	if is_defeated:
 		return
-	state = CarState.RACING_OUTER
 	target_dock_idx = _pick_next_dock_idx()
-	_state_timer = 0.0
-	_races_until_dart = 1
+	state = CarState.OPENING_DEMO
+	_state_timer = OPENING_DEMO_DURATION
+	_demo_pulse_emitted = false
+	_outer_leg_elapsed = 0.0
+	outer_overdrive_active = false
+	cross_beam_locked = false
+	_races_until_dart = 2
 	_races_until_inner_dive = 2
 	is_telegraphing = false
 	is_parryable = false
@@ -194,15 +223,25 @@ func reset_boss() -> void:
 	swallow_hit_count = 0
 	topple_slash_count = 0
 	shockwave_hit_this_cast = false
+	outer_overdrive_active = false
+	cross_beam_locked = false
+	demo_pulse_count = 0
+	dock_darts_fired_count = 0
 	_state_timer = 0.0
+	_demo_pulse_emitted = false
+	_outer_leg_elapsed = 0.0
+	_dock_elapsed = 0.0
+	_dock_darts_sent = 0
 	_darts_left = 0
 	_dart_cd = 0.0
 	_hit_cooldown = 0.0
-	_races_until_dart = 1
+	_races_until_dart = 2
 	_races_until_inner_dive = 2
 	_inner_dive_traveled = 0.0
+	_inner_exit_elapsed = 0.0
 	_p2_charges_until_dart = 2
 	_flash_timer = 0.0
+	_topple_wobble_time = 0.0
 	_bridge_flick_done = false
 	_topple_source = &""
 	_charge_radius_crossed = false
@@ -237,6 +276,8 @@ func _physics_process(delta: float) -> void:
 	match state:
 		CarState.DORMANT:
 			pass
+		CarState.OPENING_DEMO:
+			_tick_opening_demo(delta)
 		CarState.RACING_OUTER:
 			_tick_racing_outer(delta)
 		CarState.CHARGING_DOCK:
@@ -247,6 +288,8 @@ func _physics_process(delta: float) -> void:
 			_tick_inner_dart_lock(delta)
 		CarState.INNER_DART_RUSH:
 			_tick_inner_dart_rush(delta)
+		CarState.INNER_DART_EXIT:
+			_tick_inner_dart_exit(delta)
 		CarState.CROSS_CORE_LOCK:
 			_tick_cross_core_lock(delta)
 		CarState.CROSS_CORE_CHARGE:
@@ -260,16 +303,65 @@ func _physics_process(delta: float) -> void:
 	_update_wire_visual()
 
 
-func _tick_racing_outer(delta: float) -> void:
+func _tick_opening_demo(delta: float) -> void:
+	_state_timer -= delta
+	_flywheel_spin += delta * 6.0 * orbit_dir
 	is_telegraphing = false
-	is_parryable = true # 允许玩家提前在轨道上用 B+LB 埋伏截停！
-	attack_weight = &"heavy"
+	is_parryable = false
+	outer_overdrive_active = false
+	attack_weight = &"light"
+	if not _demo_pulse_emitted and _state_timer <= OPENING_DEMO_DURATION - 0.35:
+		_demo_pulse_emitted = true
+		demo_pulse_count += 1
+		demo_pulse_requested.emit(Vector3(cos(-PI * 0.5) * 11.4, sin(-PI * 0.5) * 11.4, 0.1))
+		if audio_chime != null:
+			audio_chime.play_flipper_snap()
+	# D-83 合规：开场无害示范用青蓝导轨预告，绝不滥用红激光（红激光专指重威胁！）
+	_show_tangent_laser(orbit_angle, OUTER_RAIL_RADIUS, orbit_dir, 6.2, false, true)
+	if _state_timer <= 0.0:
+		_hide_telegraphs()
+		_enter_racing_outer()
+
+
+func _enter_racing_outer() -> void:
+	state = CarState.RACING_OUTER
+	target_dock_idx = _pick_next_dock_idx()
+	_outer_leg_elapsed = 0.0
+	outer_overdrive_active = false
+	is_telegraphing = false
+	is_parryable = false
+	attack_weight = &"light"
+	_hide_telegraphs()
+
+
+func _tick_racing_outer(delta: float) -> void:
+	_outer_leg_elapsed += delta
 	var target_ang: float = DOCK_ANGLES[target_dock_idx]
-	var step: float = OUTER_RACE_SPEED_RAD * delta
 	var ang_diff: float = _shortest_directed_angle_delta(orbit_angle, target_ang, orbit_dir)
-	_flywheel_spin += delta * 9.0 * orbit_dir
+	# D-83 合规：前 0.45s 为普通铜轮巡航（非重击），随后切入红激光加速段才标记 heavy 可被 B+LB 迎头截停！
+	if _outer_leg_elapsed >= OUTER_CRUISE_DURATION and absf(ang_diff) > 0.22:
+		if not outer_overdrive_active:
+			outer_overdrive_active = true
+			if audio_chime != null:
+				audio_chime.play_beetle_steam_chug()
+		is_telegraphing = true
+		is_parryable = true
+		attack_weight = &"heavy"
+		_show_tangent_laser(orbit_angle, OUTER_RAIL_RADIUS, orbit_dir, 6.8, true)
+	else:
+		outer_overdrive_active = false
+		is_telegraphing = false
+		is_parryable = false
+		attack_weight = &"light"
+		_hide_telegraphs()
+
+	var spd: float = OUTER_OVERDRIVE_SPEED_RAD if outer_overdrive_active else OUTER_RACE_SPEED_RAD
+	var step: float = spd * delta
+	_flywheel_spin += delta * (15.5 if outer_overdrive_active else 8.5) * orbit_dir
 	if absf(ang_diff) <= step + 0.015:
 		orbit_angle = target_ang
+		outer_overdrive_active = false
+		_hide_telegraphs()
 		_sync_orbit_position(OUTER_RAIL_RADIUS)
 		_begin_charging_dock(target_dock_idx)
 	else:
@@ -280,16 +372,31 @@ func _tick_racing_outer(delta: float) -> void:
 func _begin_charging_dock(dock_idx: int) -> void:
 	active_charging_dock = dock_idx
 	dock_charge_timer = DOCK_CHARGE_DURATION
+	_dock_elapsed = 0.0
+	_dock_darts_sent = 0
+	outer_overdrive_active = false
 	state = CarState.CHARGING_DOCK
 	is_telegraphing = false
 	is_parryable = false
 	attack_weight = &"light"
+	_hide_telegraphs()
 	dock_charge_started.emit(dock_idx)
 
 
 func _tick_charging_dock(delta: float) -> void:
 	_flywheel_spin += delta * 14.0 * orbit_dir
+	_dock_elapsed += delta
 	dock_charge_timer -= delta
+	# 停坞立刻甩射可吞铜火花镖（第 1 枚 0.18s、第 2 枚 1.05s），消除干等冷场！
+	if _dock_darts_sent == 0 and _dock_elapsed >= DOCK_FIRST_DART_DELAY:
+		_dock_darts_sent = 1
+		dock_darts_fired_count += 1
+		_spawn_spark_dart()
+	elif _dock_darts_sent == 1 and _dock_elapsed >= DOCK_SECOND_DART_DELAY:
+		_dock_darts_sent = 2
+		dock_darts_fired_count += 1
+		_spawn_spark_dart()
+
 	var ratio: float = clampf(1.0 - dock_charge_timer / DOCK_CHARGE_DURATION, 0.0, 1.0)
 	if active_charging_dock >= 0:
 		dock_charge_progress.emit(active_charging_dock, ratio)
@@ -311,15 +418,14 @@ func _choose_next_p1_action() -> void:
 	_races_until_dart -= 1
 	_races_until_inner_dive -= 1
 	if _races_until_inner_dive <= 0:
-		_races_until_inner_dive = 3
+		_races_until_inner_dive = 2
 		_enter_inner_dart_lock()
 		return
 	if _races_until_dart <= 0:
 		_races_until_dart = 2
 		_enter_fling_darts(2)
 		return
-	target_dock_idx = _pick_next_dock_idx()
-	state = CarState.RACING_OUTER
+	_enter_racing_outer()
 
 
 func _enter_fling_darts(count: int) -> void:
@@ -342,8 +448,7 @@ func _tick_fling_darts(delta: float) -> void:
 		if phase == 2:
 			_enter_cross_core_lock()
 		else:
-			target_dock_idx = _pick_next_dock_idx()
-			state = CarState.RACING_OUTER
+			_enter_racing_outer()
 
 
 func _enter_inner_dart_lock() -> void:
@@ -351,6 +456,7 @@ func _enter_inner_dart_lock() -> void:
 	_state_timer = INNER_LOCK_DURATION
 	_inner_dive_traveled = 0.0
 	_bridge_flick_done = false
+	outer_overdrive_active = false
 	is_telegraphing = true
 	is_parryable = true
 	attack_weight = &"heavy"
@@ -366,7 +472,7 @@ func _tick_inner_dart_lock(delta: float) -> void:
 	var t: float = clampf(1.0 - _state_timer / INNER_LOCK_DURATION, 0.0, 1.0)
 	var rad: float = lerpf(OUTER_RAIL_RADIUS, INNER_RAIL_RADIUS, t)
 	_sync_orbit_position(rad)
-	_show_tangent_laser(orbit_angle, rad, orbit_dir)
+	_show_tangent_laser(orbit_angle, rad, orbit_dir, 7.5, false)
 	if _state_timer <= 0.0:
 		state = CarState.INNER_DART_RUSH
 		is_telegraphing = true
@@ -383,18 +489,39 @@ func _tick_inner_dart_rush(delta: float) -> void:
 	_inner_dive_traveled += step
 	_flywheel_spin += delta * 24.0 * orbit_dir
 	_sync_orbit_position(INNER_RAIL_RADIUS)
-	_show_tangent_laser(orbit_angle, INNER_RAIL_RADIUS, orbit_dir)
+	_show_tangent_laser(orbit_angle, INNER_RAIL_RADIUS, orbit_dir, 7.5, false)
 	if _inner_dive_traveled >= deg_to_rad(135.0):
 		_hide_telegraphs()
-		target_dock_idx = _pick_next_dock_idx()
-		state = CarState.RACING_OUTER
+		_enter_inner_dart_exit()
+
+
+func _enter_inner_dart_exit() -> void:
+	state = CarState.INNER_DART_EXIT
+	_inner_exit_elapsed = 0.0
+	is_telegraphing = false
+	is_parryable = false
+	attack_weight = &"light"
+	_hide_telegraphs()
+
+
+func _tick_inner_dart_exit(delta: float) -> void:
+	_inner_exit_elapsed += delta
+	var t: float = clampf(_inner_exit_elapsed / INNER_EXIT_DURATION, 0.0, 1.0)
+	var smooth_t: float = t * t * (3.0 - 2.0 * t)
+	orbit_angle = wrapf(orbit_angle + orbit_dir * 0.65 * delta, -PI, PI)
+	_flywheel_spin += delta * 11.0 * orbit_dir
+	_sync_orbit_position(lerpf(INNER_RAIL_RADIUS, OUTER_RAIL_RADIUS, smooth_t))
+	if t >= 1.0:
 		_sync_orbit_position(OUTER_RAIL_RADIUS)
+		_enter_racing_outer()
 
 
 func _enter_cross_core_lock() -> void:
 	state = CarState.CROSS_CORE_LOCK
 	_state_timer = CROSS_LOCK_DURATION
 	_charge_radius_crossed = false
+	cross_beam_locked = false
+	outer_overdrive_active = false
 	is_telegraphing = true
 	is_parryable = true
 	attack_weight = &"heavy"
@@ -408,13 +535,21 @@ func _enter_cross_core_lock() -> void:
 	orbit_angle = atan2(cur_pos.y, cur_pos.x)
 	cross_charge_start_pos = global_position
 	_update_cross_laser_aim()
-	boss_feedback.emit("红激光跨芯锁定！[B+LB] 截停或 [Y] 转钢桥导磁抱死！", Color(1.0, 0.28, 0.22))
+	boss_feedback.emit("红激光跨芯锁定！[Y] 转钢桥拦路抱死（12伤）或 [B+LB] 截停（13伤）！", Color(1.0, 0.28, 0.22))
 
 
 func _tick_cross_core_lock(delta: float) -> void:
 	_state_timer -= delta
 	_flywheel_spin += delta * 20.0
-	_update_cross_laser_aim()
+	if _state_timer > CROSS_LOCK_FREEZE_AT:
+		cross_beam_locked = false
+		_update_cross_laser_aim()
+	else:
+		if not cross_beam_locked:
+			cross_beam_locked = true
+			if audio_chime != null:
+				audio_chime.play_flipper_snap()
+		_show_line_laser(global_position, cross_charge_target_pos, 0.24, true)
 	if _state_timer <= 0.0:
 		state = CarState.CROSS_CORE_CHARGE
 		_state_timer = 1.6
@@ -435,11 +570,12 @@ func _tick_cross_core_charge(delta: float) -> void:
 	global_position.z = 0.0
 	var next_pos := Vector2(global_position.x, global_position.y)
 	orbit_angle = atan2(next_pos.y, next_pos.x)
-	_show_line_laser(global_position, global_position + cross_charge_dir * 8.0, 0.26)
+	_show_line_laser(global_position, global_position + cross_charge_dir * 8.0, 0.26, false)
 	# 抵达对面外缘时收势并进入下一轮 P2 循环
 	if next_pos.length() >= 9.9 and prev_pos.length() < next_pos.length() and _state_timer < 1.35:
 		global_position = Vector3(next_pos.normalized().x * 9.8, next_pos.normalized().y * 9.8, 0.0)
 		_hide_telegraphs()
+		cross_beam_locked = false
 		_p2_charges_until_dart -= 1
 		if _p2_charges_until_dart <= 0:
 			_p2_charges_until_dart = 2
@@ -449,14 +585,18 @@ func _tick_cross_core_charge(delta: float) -> void:
 		return
 	if _state_timer <= 0.0:
 		_hide_telegraphs()
+		cross_beam_locked = false
 		_enter_cross_core_lock()
 
 
 func _tick_toppled_stun(delta: float) -> void:
 	stun_timer = maxf(0.0, stun_timer - delta)
+	_topple_wobble_time += delta
 	_flywheel_spin = move_toward(_flywheel_spin, 0.0, delta * 18.0)
 	is_telegraphing = false
 	is_parryable = false
+	outer_overdrive_active = false
+	cross_beam_locked = false
 	attack_weight = &"light"
 	if stun_timer <= 0.0:
 		if _body_pivot != null:
@@ -465,8 +605,7 @@ func _tick_toppled_stun(delta: float) -> void:
 			_enter_cross_core_lock()
 		else:
 			_sync_orbit_position(OUTER_RAIL_RADIUS)
-			target_dock_idx = _pick_next_dock_idx()
-			state = CarState.RACING_OUTER
+			_enter_racing_outer()
 
 
 func _tick_phase_transition(delta: float) -> void:
@@ -508,18 +647,22 @@ func get_state_display_text() -> String:
 	match state:
 		CarState.DORMANT:
 			return "待机"
+		CarState.OPENING_DEMO:
+			return "开场示范：亮线预示"
 		CarState.RACING_OUTER:
-			return "外环飙车充电中"
+			return "红激光加速（B+LB 迎头截停！）" if outer_overdrive_active else "外环巡航（可追斩 X/J）"
 		CarState.CHARGING_DOCK:
-			return "◉ 坞蓄能中（D-60 可打断！）"
+			return "◉ 坞蓄能中（LB 吞镖灭坞！）"
 		CarState.FLING_DARTS:
-			return "甩射火花铜镖（LB 吞弹）"
+			return "甩射火花铜镖（LB 吞弹反吐）"
 		CarState.INNER_DART_LOCK:
 			return "切入内环锁轨"
 		CarState.INNER_DART_RUSH:
-			return "内环疾冲（B+LB 埋伏截停！）"
+			return "内环疾冲（B+LB 迎头截停！）"
+		CarState.INNER_DART_EXIT:
+			return "沿导轨切回外环"
 		CarState.CROSS_CORE_LOCK:
-			return "0.0g 跨芯红激光锁定"
+			return "白金锁死！快转桥/闪避" if cross_beam_locked else "0.0g 跨芯红激光追踪"
 		CarState.CROSS_CORE_CHARGE:
 			return "0.0g 跨芯飞冲（钢桥/B+LB 拦截）"
 		CarState.TOPPLED_STUN:
@@ -542,6 +685,9 @@ func take_damage(amount: int, _hit_dir: Vector3 = Vector3.ZERO, cause_stun: bool
 	if hit_source == &"swallow_shot":
 		final_dmg = SWALLOW_SHOT_DAMAGE
 		swallow_hit_count += 1
+	elif hit_source == &"dock_backfeed":
+		final_dmg = DOCK_BACKFEED_DAMAGE
+		swallow_hit_count += 1
 	elif hit_source == &"whip":
 		if state == CarState.TOPPLED_STUN:
 			final_dmg = WHIP_DAMAGE_TOPPLED
@@ -557,6 +703,11 @@ func take_damage(amount: int, _hit_dir: Vector3 = Vector3.ZERO, cause_stun: bool
 	if not ignore_cooldown:
 		_hit_cooldown = 0.08
 	_flash_timer = 0.14
+
+	# 玩家在开场示范期间抢先攻击时，顺滑跳过示范进入战斗（零强制播片锁操控）
+	if state == CarState.OPENING_DEMO:
+		_hide_telegraphs()
+		_enter_racing_outer()
 
 	var prev_hp: int = hp
 	hp = maxi(0, hp - final_dmg)
@@ -576,7 +727,7 @@ func take_damage(amount: int, _hit_dir: Vector3 = Vector3.ZERO, cause_stun: bool
 	if hit_source == &"swallow_shot":
 		if state == CarState.CHARGING_DOCK:
 			cancel_active_dock_charge()
-		boss_feedback.emit("D-60 铜镖命中！-%d HP" % final_dmg, Color(0.45, 0.96, 1.0))
+		boss_feedback.emit("吞镖反吐命中！-%d HP" % final_dmg, Color(0.45, 0.96, 1.0))
 		if state != CarState.TOPPLED_STUN:
 			apply_stun(SWALLOW_STAGGER_DURATION)
 	elif cause_stun and hit_source == &"ultimate_shockwave":
@@ -659,16 +810,18 @@ func apply_magnetic_wheel_lock() -> void:
 		boss_feedback.emit("LT 锁轮磁爆！原地刹停 3.2s & 内环 [Y] 冷却清零！", Color(1.0, 0.88, 0.30))
 
 
-## 被 D-60 铜镖熄灭正在充能的 ◉ 坞
-func cancel_active_dock_charge() -> bool:
+## 被吞镖反吐熄灭正在充能的 ◉ 坞（顺琥珀导线反噬 Boss 4 HP 并震晕 1.25s！）
+func cancel_active_dock_charge(apply_backfeed: bool = false) -> bool:
 	if active_charging_dock < 0:
 		return false
 	var cancelled_dock: int = active_charging_dock
 	active_charging_dock = -1
 	dock_charge_timer = 0.0
 	dock_charge_cancelled.emit(cancelled_dock)
-	if state == CarState.CHARGING_DOCK:
-		apply_stun(0.95)
+	if apply_backfeed and not is_defeated and state != CarState.PHASE_TRANSITION:
+		take_damage(DOCK_BACKFEED_DAMAGE, Vector3.ZERO, false, true, &"dock_backfeed")
+	if not is_defeated and state != CarState.PHASE_TRANSITION and state == CarState.CHARGING_DOCK:
+		apply_stun(DOCK_EXTINGUISH_STUN if apply_backfeed else 0.95)
 	return true
 
 
@@ -685,8 +838,11 @@ func apply_topple_stun(duration: float, source: StringName = &"topple") -> void:
 	_topple_source = source
 	state = CarState.TOPPLED_STUN
 	stun_timer = duration
+	_topple_wobble_time = 0.0
 	is_telegraphing = false
 	is_parryable = false
+	outer_overdrive_active = false
+	cross_beam_locked = false
 	attack_weight = &"light"
 	_hide_telegraphs()
 	toppled_stun_started.emit(duration, source)
@@ -745,7 +901,11 @@ func _spawn_spark_dart() -> void:
 	var target_pos: Vector3 = _player_ref.global_position if (_player_ref != null and is_instance_valid(_player_ref)) else Vector3.ZERO
 	var dir := target_pos - global_position
 	dir.z = 0.0
-	if dir.length_squared() < 0.01:
+	# 贴身停坞时微朝 0.0g 中心井发射，防帧 1 背后生成直接擦伤玩家，也更便于玩家退半步吞镖
+	if dir.length() < 2.2:
+		var inward := -Vector3(global_position.x, global_position.y, 0.0)
+		dir = inward if inward.length_squared() > 0.01 else Vector3.UP
+	elif dir.length_squared() < 0.01:
 		dir = Vector3.LEFT
 	dir = dir.normalized()
 
@@ -818,16 +978,16 @@ func _update_cross_laser_aim() -> void:
 		dir = Vector3.RIGHT
 	cross_charge_dir = dir.normalized()
 	cross_charge_target_pos = global_position + cross_charge_dir * 20.0
-	_show_line_laser(global_position, cross_charge_target_pos, 0.16)
+	_show_line_laser(global_position, cross_charge_target_pos, 0.16, false)
 
 
-func _show_tangent_laser(angle: float, radius: float, dir_sign: float) -> void:
+func _show_tangent_laser(angle: float, radius: float, dir_sign: float, laser_len: float = 7.5, highlight: bool = false, is_preview: bool = false) -> void:
 	var tang := Vector3(-sin(angle) * dir_sign, cos(angle) * dir_sign, 0.0).normalized()
 	var start_p := Vector3(cos(angle) * radius, sin(angle) * radius, 0.0)
-	_show_line_laser(start_p, start_p + tang * 7.5, 0.14)
+	_show_line_laser(start_p, start_p + tang * laser_len, 0.15 if highlight else 0.13, highlight, is_preview)
 
 
-func _show_line_laser(start_p: Vector3, end_p: Vector3, width: float) -> void:
+func _show_line_laser(start_p: Vector3, end_p: Vector3, width: float, locked_flash: bool = false, is_preview: bool = false) -> void:
 	if _laser_line == null:
 		return
 	var diff := end_p - start_p
@@ -837,6 +997,12 @@ func _show_line_laser(start_p: Vector3, end_p: Vector3, width: float) -> void:
 	_laser_line.global_position = (start_p + end_p) * 0.5 + Vector3(0.0, 0.0, 0.35)
 	_laser_line.rotation = Vector3(0.0, 0.0, atan2(diff.y, diff.x))
 	_laser_line.scale = Vector3(length, width, 1.0)
+	if _laser_mat != null:
+		if is_preview:
+			_laser_mat.albedo_color = _preview_guide_color
+		else:
+			var pulse_on: bool = locked_flash and (int(Time.get_ticks_msec() / 55) % 2 == 0)
+			_laser_mat.albedo_color = _locked_laser_color if pulse_on else _base_laser_color
 	if _parry_flash_ring != null:
 		_parry_flash_ring.visible = is_parryable
 		var pulse: float = 1.0 + 0.16 * sin(Time.get_ticks_msec() * 0.025)
@@ -880,12 +1046,18 @@ func _update_visuals(delta: float) -> void:
 			_topple_halo.rotation.z += delta * 6.0
 	if _body_pivot != null:
 		if state == CarState.TOPPLED_STUN:
-			_body_pivot.rotation.z = lerpf(_body_pivot.rotation.z, deg_to_rad(52.0), delta * 14.0)
+			var rattle: float = sin(_topple_wobble_time * 34.0) * deg_to_rad(5.5)
+			_body_pivot.rotation.z = lerpf(_body_pivot.rotation.z, deg_to_rad(52.0), delta * 14.0) + rattle
 		elif state == CarState.CROSS_CORE_CHARGE or state == CarState.CROSS_CORE_LOCK:
 			_body_pivot.rotation.z = atan2(cross_charge_dir.y, cross_charge_dir.x)
 		elif not is_defeated:
 			var tang_ang: float = orbit_angle + (PI * 0.5 if orbit_dir >= 0.0 else -PI * 0.5)
 			_body_pivot.rotation.z = tang_ang
+	if _thruster_mat != null and not is_defeated:
+		var hot: bool = outer_overdrive_active or state == CarState.INNER_DART_RUSH or state == CarState.CROSS_CORE_CHARGE
+		_thruster_mat.emission = Color(1.0, 0.52, 0.18) if hot else Color(0.24, 0.86, 1.0)
+		_thruster_mat.albedo_color = Color(1.0, 0.64, 0.24) if hot else Color(0.28, 0.88, 1.0)
+		_thruster_mat.emission_energy_multiplier = 3.0 if hot else 1.15
 	if _chassis_mat != null:
 		if _flash_timer > 0.0:
 			_chassis_mat.albedo_color = Color(1.0, 0.96, 0.85)
@@ -980,7 +1152,7 @@ func _build_visuals() -> void:
 	eye.set_surface_override_material(0, _eye_mat)
 	_body_pivot.add_child(eye)
 
-	# 5. 推进尾焰喷口
+	# 5. 推进尾焰喷口 + 侧向双黄铜导向轮组（强化轨道巡检车人设）
 	_thruster_mat = StandardMaterial3D.new()
 	_thruster_mat.albedo_color = Color(0.28, 0.88, 1.0)
 	_thruster_mat.emission_enabled = true
@@ -996,6 +1168,22 @@ func _build_visuals() -> void:
 	thruster.position = Vector3(-1.35, 0.0, 0.0)
 	thruster.set_surface_override_material(0, _thruster_mat)
 	_body_pivot.add_child(thruster)
+
+	var wheel_mat := StandardMaterial3D.new()
+	wheel_mat.albedo_color = Color(0.58, 0.44, 0.20)
+	wheel_mat.metallic = 0.85
+	wheel_mat.roughness = 0.28
+	for wx in [-0.72, 0.56]:
+		var wheel := MeshInstance3D.new()
+		var w_mesh := CylinderMesh.new()
+		w_mesh.top_radius = 0.28
+		w_mesh.bottom_radius = 0.28
+		w_mesh.height = 0.32
+		wheel.mesh = w_mesh
+		wheel.rotation.x = PI * 0.5
+		wheel.position = Vector3(wx, -0.52, 0.48)
+		wheel.set_surface_override_material(0, wheel_mat)
+		_body_pivot.add_child(wheel)
 
 	# 6. 侧翻硬直金光晕圈
 	_topple_halo = MeshInstance3D.new()
