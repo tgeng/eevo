@@ -745,10 +745,11 @@ func _run_checks() -> void:
 	Input.action_release(&"dash_jet")
 	await physics_frame
 
-	# 15g. D-57 核心验证：按住 B/F 进入黑铁球滚动时按 LB 弹反 -> 保持 IRON_BALL、球藏金钟、100% 回蓝 +1 爆槽！
+	# 15g. D-57 / D-87 验证：按住 B/F 进入黑铁球时按 LB 开重钟弹反窗，炮弹仅轻弹反 (LB) 可捕获，B+LB 仅震碎弹开不吞弹、不回蓝、不给爆槽！
 	player.reset_for_playground(Vector3(-18.5, 0.7, 0.0))
 	player.normal_energy = 30.0
 	player.overcharge_energy = 0.0
+	player.hp = EevoPlayer.MAX_HP
 	for _f in range(5):
 		await physics_frame
 	Input.action_press(&"iron_ball")
@@ -757,15 +758,16 @@ func _run_checks() -> void:
 	Input.action_press(&"bell_tuck")
 	await physics_frame
 	_assert(player.current_state == EevoPlayer.MoveState.IRON_BALL, "15g: Pressing LB while holding B/F must stay in IRON_BALL")
-	_assert(player._parry_window_timer > 0.0, "15g: Pressing LB while holding B/F must open 0.25s parry window")
+	_assert(player._parry_window_timer > 0.0 and player.get_active_parry_tier() == &"heavy", "15g: Pressing LB while holding B/F must open heavy parry window")
 	await physics_frame
 	_assert(player._iron_ball_root.visible and player._iron_bell_cap.position.y < 0.30 and player._iron_wobble_pivot.scale.x < 0.9, "15g: D-55 parry tuck should lower/widen bell cap and shrink ball inside bell")
 	var iron_parry_proj := EnemyProjectile.new()
 	iron_parry_proj.velocity = Vector3(-6.4, 0.0, 0.0)
 	var iron_parry_res: String = player.receive_projectile(iron_parry_proj)
 	iron_parry_proj.free()
-	_assert(iron_parry_res == "parried", "15g: Projectile while pressing LB inside IRON_BALL must return parried")
-	_assert(is_equal_approx(player.normal_energy, 100.0) and is_equal_approx(player.overcharge_energy, 100.0), "15g: Parry inside IRON_BALL must refill normal_energy to 100 and grant +1 overcharge")
+	_assert(iron_parry_res == "blocked", "15g: D-87 heavy parry (B+LB) must NOT capture swallowable projectile (must return blocked)")
+	_assert(not player.has_swallowed_projectile and is_equal_approx(Engine.time_scale, 1.0), "15g: D-87 heavy parry (B+LB) must NOT enter D-60 swallow time-freeze")
+	_assert(player.hp == EevoPlayer.MAX_HP and is_equal_approx(player.overcharge_energy, 0.0) and player.normal_energy < 35.0, "15g: D-87 heavy parry block must take 0 HP dmg and grant NO refill/overcharge")
 	Input.action_release(&"bell_tuck")
 	Input.action_release(&"iron_ball")
 	await physics_frame

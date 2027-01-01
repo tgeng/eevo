@@ -1,20 +1,20 @@
 extends Node3D
 
-## 03 · 翻房电箱 Boss（F9 · 铁枢柜匠 · D-75 去皮肤化重做）总控脚本
+## 03 · 翻房电箱 Boss（F9 · 铁枢柜匠 · 摇铃翻舱与预告电爆重做）总控脚本
 ## 场景规格：
-## - 22m × 22m 旋转黄铜压载转轮室（1.0g 增压 · 1.5m 厚 SOLID(0) 承重墙 · 零尖刺 D-40）
-## - 巨型黄铜背景齿轮 + 四壁闭合工字钢天车轨 + 四壁导通铜母排（远距保底传导 9–10 HP!）
-## - 3 枚始终正立可打的黄铜翻舱开关：左 +90° / 右 -90° / 顶 180°
-##   * B 铁球/喷气撞速 >= 5.5 m/s 或 D-60 吞弹反吐可触发翻舱
-##   * X/J 围巾挥鞭只迸火星，绝不误触翻舱！
-##   * 顶 180° 开关可通过中央/高位 RT 黄铜吊环荡秋千或 D-60 远程轰开（零喷气可达！）
-## - 4（P1）→ 6（P2）块中性 2.2m 电极电容箱（栖息于内嵌壁龛 + 38° 分流斜楔）
-##   * 落箱前 0.7s 齿轮警示 + 红色落影（D-40 公平预警）
-##   * 任意 3+ 块间距 <= 1.4m 自动拉起青白高压电弧短路引爆：
-##     - 近距（<= 6.5m）：16 / 19 / 22 HP + 2.4s 大眩晕
-##     - 远距（> 6.5m）：四壁铜母排保底传导 9–10 HP + 1.2s 硬直
-##     - 电爆波及玩家最多 1 HP 且可用 LB 精准弹反无伤化险！
-## - 严守 D-18：大厅平滑旋转时 player.gravity_dir 永锁 (0, -1, 0) 朝屏幕正下方！
+## - 22m × 22m 旋转黄铜压载转轮室（默认 1.0g 增压，支持 set_chamber_gravity / set_vacuum_mode）
+## - 3 枚始终正立的转舱铜铃（左 +90° / 右 -90° / 顶 180°）：
+##   * 玩家按 Y 摇铃翻舱（4.5s 冷却；真空中须站稳地面才能骨导摇铃！）
+##   * Boss 摇响胸前黄铜钟触发 90° 翻舱（X/J 挥鞭可打断 3 HP + 晕）
+##   * D-60 吞弹反吐仍可远程轰开铜铃或解扣电容箱！
+## - 4（P1）→ 6（P2）块可站立的 2.2m 电极电容箱：
+##   * 静止/落定/壁龛锁扣态附带 SOLID(0) WallSurface 碰撞体，玩家可稳稳踩上去作跳台！
+##   * 下落/高速（>= 3.5 m/s）砸中玩家扣 1 HP，除非 B+LB 重钟弹反将其 20 m/s 弹飞（撞 Boss -8 HP + 晕！）
+##   * 绝不静默消失！任意 3+ 块间距 <= 1.4m 必先进入 0.90s 明显预告（电弧跳跃 + 红青 5.2m 爆圈 + 脉冲音效）再爆发大爆炸：
+##     - 近距（<= 6.5m）Boss：16 / 19 / 22 HP + 2.4s 大眩晕
+##     - 远距（> 6.5m）Boss：四壁铜母排保底传导 9–10 HP + 1.2s 硬直
+##     - 爆圈内玩家：1 HP（LB 精准弹反无伤回满蓝 + 1 爆槽！）
+##   * 爆炸后才消失，并在 1.65s 后从壁龛上方排箱口带青光滑入补箱！
 
 const HALL_HALF: float = 11.0
 const RAIL_HALF: float = 9.40
@@ -23,14 +23,21 @@ const CRATE_SIZE: float = 2.20
 const CRATE_HALF: float = CRATE_SIZE * 0.5
 const ARC_LINK_GAP: float = 1.40
 const ARC_CLOSE_RADIUS: float = 6.50
-const ARC_PLAYER_BLAST_RADIUS: float = 4.20
+const BLAST_RADIUS: float = 5.20
+const ARC_TELEGRAPH_DURATION: float = 0.90
 const WEDGE_ANGLE_DEG: float = 38.0 # 35°~40° 分流斜楔
 
 const WARNING_DURATION: float = 0.70
 const FLIP_DURATION: float = 0.80
-const SWITCH_COOLDOWN_SEC: float = 1.50
-const SWITCH_IRON_MIN_SPEED: float = 5.50
+const ROTATION_COOLDOWN_SEC: float = 4.50
+const CRATE_HAZARD_MIN_SPEED: float = 3.50
+const CRATE_LAUNCH_SPEED: float = 20.0
+const CRATE_LAUNCH_DAMAGE: int = 8
 const CRATE_RECHARGE_SEC: float = 1.65
+const CHUTE_DROP_DURATION: float = 0.36
+const BASE_PLAYER_GRAVITY: float = 34.0
+const BASE_CRATE_GRAVITY: float = 28.0
+const BASE_CRATE_TERMINAL_VEL: float = 20.0
 
 const CAM_NORMAL_Z: float = 33.5
 const CAM_FLIP_Z: float = 42.0
@@ -169,6 +176,8 @@ class FloorShockWave extends EnemyProjectile:
 
 # 核心状态（供 HUD 与无头测试观测）
 var chamber_angle_deg: float = 0.0
+var chamber_gravity_ratio: float = 1.0
+var chamber_in_vacuum: bool = false
 var is_warning: bool = false
 var is_rotating: bool = false
 var warning_timer: float = 0.0
@@ -176,15 +185,24 @@ var rotation_count: int = 0
 var switches_triggered_count: int = 0
 var switch_spark_count: int = 0
 var arc_detonation_count: int = 0
+var pending_explosion_count: int = 0
 var busbar_fallback_count: int = 0
 var crate_boss_hit_count: int = 0
+var crate_launch_boss_hit_count: int = 0
+var crates_deflected_count: int = 0
+var vacuum_bell_blocked_count: int = 0
+var boss_bell_spin_count: int = 0
+var silent_crate_deletions: int = 0
 var slam_waves_spawned: int = 0
 var p2_extra_crates_dropped: bool = false
 var last_arc_summary: Dictionary = {}
 var last_player_arc_result: String = ""
+var last_crate_player_result: String = ""
 
-# 电容箱集合（每项 Dictionary: id, alcove_idx, local_pos, local_vel, latched, falling, settled, drop_warn_timer, recharge_timer, hit_boss_this_drop, node, body_mat, stud_mat, latch_mesh）
+# 电容箱集合（每项 Dictionary 含位置、速度、锁扣、倒计时、弹飞状态、材质、SOLID 碰撞体与节点引用）
 var crates: Array[Dictionary] = []
+# 进行中的 0.90s 预告爆炸（只有完成倒计时爆炸的箱子才会消失！）
+var pending_explosions: Array[Dictionary] = []
 
 # 旋转流程状态
 var _rot_elapsed: float = 0.0
@@ -214,6 +232,8 @@ var _bg_gears: Array[Node3D] = []
 var _busbar_mats: Array[StandardMaterial3D] = []
 var _switch_nodes: Array[Node3D] = []
 var _switch_mats: Array[StandardMaterial3D] = []
+var _switch_halo_mats: Array[StandardMaterial3D] = []
+var _switch_labels: Array[Label3D] = []
 var _oneway_platforms: Array[Dictionary] = []
 var _drop_shadows_root: Node3D = null
 var _drop_shadow_meshes: Array[MeshInstance3D] = []
@@ -224,6 +244,8 @@ var _crate_box_mesh: BoxMesh = null
 var _crate_band_mesh: BoxMesh = null
 var _crate_stud_mesh: CylinderMesh = null
 var _crate_latch_mesh: BoxMesh = null
+var _crate_top_plate_mesh: BoxMesh = null
+var _crate_col_shape: BoxShape3D = null
 var _crate_band_mat: StandardMaterial3D = null
 
 
@@ -249,6 +271,7 @@ func _ready() -> void:
 	player.flipper_override_active = false
 	player.gravity_dir = Vector3(0.0, -1.0, 0.0) # D-18：屏幕下方永远是重力方向
 	player.respawn_position = PLAYER_START_POS
+	player.chime_started.connect(_on_player_bell_chime)
 	player.stats_changed.connect(_refresh_player_hud)
 	player.state_feedback.connect(_show_toast)
 	player.camera_shake_requested.connect(_on_camera_shake)
@@ -269,8 +292,7 @@ func _ready() -> void:
 	boss.request_spawn_arc_orb.connect(_on_boss_spawn_arc_orb)
 	boss.request_shove_crate.connect(_on_boss_shove_crate)
 	boss.request_floor_slam_wave.connect(_on_boss_floor_slam_wave)
-	boss.request_spin_switch_attempt.connect(_on_boss_spin_switch_attempt)
-	boss.request_derail_switch_flip.connect(_on_boss_derail_switch_flip)
+	boss.request_bell_spin_chamber.connect(_on_boss_bell_spin_chamber)
 	boss.request_phase2_overdrive.connect(_on_boss_phase2_overdrive)
 	boss.camera_shake_requested.connect(_on_camera_shake)
 	boss.hitstop_requested.connect(_on_hitstop)
@@ -283,7 +305,7 @@ func _ready() -> void:
 
 	_spawn_crates_for_count(4)
 	_refresh_all_hud()
-	_show_toast("翻房电箱室！B 猛撞或 D-60 射开关翻舱 → 3+ 电容箱短路引爆！", Color(1.0, 0.88, 0.42))
+	_show_toast("翻房电箱室！箱子可踩当跳台，落箱按 B+LB 弹飞！按 Y 摇铃翻舱 → 3+ 箱 0.9s 预告爆炸！", Color(1.0, 0.88, 0.42))
 
 
 func _exit_tree() -> void:
@@ -307,6 +329,13 @@ func _init_shared_crate_resources() -> void:
 
 	_crate_latch_mesh = BoxMesh.new()
 	_crate_latch_mesh.size = Vector3(0.56, 0.26, 0.42)
+
+	# 顶部平坦黄铜踏板 + SOLID(0) 碰撞体（直观传达“静止电容箱可踩上去当跳台！”）
+	_crate_top_plate_mesh = BoxMesh.new()
+	_crate_top_plate_mesh.size = Vector3(CRATE_SIZE + 0.04, 0.14, 1.84)
+
+	_crate_col_shape = BoxShape3D.new()
+	_crate_col_shape.size = Vector3(CRATE_SIZE, CRATE_SIZE, 2.2)
 
 	_crate_band_mat = StandardMaterial3D.new()
 	_crate_band_mat.albedo_color = Color(0.92, 0.72, 0.24)
@@ -500,19 +529,26 @@ func _build_gyro_platforms() -> void:
 		_oneway_platforms.append({"body": body, "col": col, "top_y": pos.y + sz.y * 0.5})
 
 
-## 构建 3 枚醒目的黄铜翻舱开关（左 +90° / 右 -90° / 顶 180°）
+## 构建 3 枚醒目的转舱铜铃（左 +90° / 右 -90° / 顶 180°，高亮指示下次 Y 摇铃方向）
 func _build_brass_switches() -> void:
 	var sw_root := Node3D.new()
 	sw_root.name = "BrassRotationSwitches"
 	add_child(sw_root)
 	_switch_nodes.clear()
 	_switch_mats.clear()
+	_switch_halo_mats.clear()
+	_switch_labels.clear()
 
 	var torus_mesh := TorusMesh.new()
 	torus_mesh.inner_radius = 0.62
 	torus_mesh.outer_radius = 0.90
 	torus_mesh.rings = 24
 	torus_mesh.ring_segments = 10
+	var halo_mesh := TorusMesh.new()
+	halo_mesh.inner_radius = 1.05
+	halo_mesh.outer_radius = 1.24
+	halo_mesh.rings = 28
+	halo_mesh.ring_segments = 8
 	var plate_mesh := BoxMesh.new()
 	plate_mesh.size = Vector3(1.18, 1.18, 0.28)
 
@@ -529,7 +565,12 @@ func _build_brass_switches() -> void:
 		mat.roughness = 0.22
 		mat.emission_enabled = true
 		mat.emission = Color(1.0, 0.76, 0.22)
-		mat.emission_energy_multiplier = 0.85
+		mat.emission_energy_multiplier = 0.75
+
+		var halo_mat := StandardMaterial3D.new()
+		halo_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		halo_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		halo_mat.albedo_color = Color(0.45, 0.98, 1.0, 0.0)
 
 		var plate := MeshInstance3D.new()
 		plate.mesh = plate_mesh
@@ -543,8 +584,15 @@ func _build_brass_switches() -> void:
 		ring.set_surface_override_material(0, mat)
 		n.add_child(ring)
 
+		var halo := MeshInstance3D.new()
+		halo.mesh = halo_mesh
+		halo.rotation.x = PI * 0.5
+		halo.position = Vector3(0.0, 0.0, 0.26)
+		halo.set_surface_override_material(0, halo_mat)
+		n.add_child(halo)
+
 		var lbl := Label3D.new()
-		lbl.text = "翻舱开关\n" + String(spec["label"])
+		lbl.text = "转舱铜铃\n" + String(spec["label"])
 		lbl.font_size = 32
 		lbl.pixel_size = 0.011
 		lbl.billboard = BaseMaterial3D.BILLBOARD_ENABLED
@@ -552,13 +600,15 @@ func _build_brass_switches() -> void:
 		lbl.outline_size = 6
 		lbl.outline_modulate = Color(0.08, 0.05, 0.02, 0.95)
 		lbl.modulate = Color(1.0, 0.92, 0.44)
-		lbl.position = Vector3(0.0, 1.40, 0.35)
+		lbl.position = Vector3(0.0, 1.48, 0.35)
 		if _sys_font != null:
 			lbl.font = _sys_font
 		n.add_child(lbl)
 
 		_switch_nodes.append(n)
 		_switch_mats.append(mat)
+		_switch_halo_mats.append(halo_mat)
+		_switch_labels.append(lbl)
 
 
 func _build_drop_shadow_pool() -> void:
@@ -647,6 +697,23 @@ func _create_single_crate(id: int, alcove_idx: int) -> Dictionary:
 	latch.set_surface_override_material(0, _crate_band_mat)
 	root.add_child(latch)
 
+	# 顶部与四向加固黄铜踏板（清晰表达静止态可稳稳踩上去作跳台！）
+	for tp_y in [CRATE_HALF - 0.05, -CRATE_HALF + 0.05]:
+		var plate := MeshInstance3D.new()
+		plate.mesh = _crate_top_plate_mesh
+		plate.position = Vector3(0.0, tp_y, 0.0)
+		plate.set_surface_override_material(0, _crate_band_mat)
+		root.add_child(plate)
+
+	# 可站立的 SOLID(0) WallSurface 碰撞体：静止/锁扣态启用，下落/高速飞行/隐藏态禁用以让砸击判定与 B+LB 弹飞干净触发！
+	var solid_body := WallSurface.new()
+	solid_body.name = "CrateSolidBody"
+	solid_body.surface_kind = WallSurface.SurfaceKind.SOLID
+	var solid_col := CollisionShape3D.new()
+	solid_col.shape = _crate_col_shape
+	solid_body.add_child(solid_col)
+	root.add_child(solid_body)
+
 	root.position = Vector3(ap.x, ap.y, 0.0)
 	crates_root.add_child(root)
 
@@ -658,10 +725,16 @@ func _create_single_crate(id: int, alcove_idx: int) -> Dictionary:
 		"latched": true,
 		"falling": false,
 		"settled": false,
+		"detonating": false,
+		"launched_by_player": false,
+		"player_ignore_timer": 0.0,
+		"hit_player_cd": 0.0,
+		"chute_drop_timer": 0.0,
 		"drop_warn_timer": 0.0,
 		"recharge_timer": 0.0,
 		"hit_boss_this_drop": false,
 		"node": root,
+		"solid_col": solid_col,
 		"body_mat": body_mat,
 		"stud_mat": stud_mat,
 		"latch_mesh": latch,
@@ -695,6 +768,24 @@ func crate_world_pos(c: Dictionary) -> Vector3:
 	return hall_pivot.to_global(Vector3(lp.x, lp.y, 0.0))
 
 
+## 对外接口：调节舱室重力比例（默认 1.0g；低/微重力如 0.25/0.0 供 RoomEnv 接入）
+func set_chamber_gravity(g_ratio: float) -> void:
+	chamber_gravity_ratio = clampf(g_ratio, 0.0, 2.5)
+	if player != null:
+		player.gravity_strength = BASE_PLAYER_GRAVITY * chamber_gravity_ratio
+	if boss != null and boss.has_method("set_gravity_ratio"):
+		boss.set_gravity_ratio(chamber_gravity_ratio)
+	_refresh_boss_meta_hud()
+
+
+## 对外接口：切换舱室真空模式（真空时 A 水母失效，Y 摇铃须站稳地面才能骨导翻舱！）
+func set_vacuum_mode(vac: bool) -> void:
+	chamber_in_vacuum = vac
+	if player != null:
+		player.set_in_vacuum(vac)
+	_refresh_boss_meta_hud()
+
+
 func set_crate_local_pos_for_test(idx: int, pos: Vector2, unlatch: bool = true) -> void:
 	if idx < 0 or idx >= crates.size():
 		return
@@ -702,10 +793,34 @@ func set_crate_local_pos_for_test(idx: int, pos: Vector2, unlatch: bool = true) 
 	crates[idx]["local_vel"] = Vector2.ZERO
 	crates[idx]["recharge_timer"] = 0.0
 	crates[idx]["drop_warn_timer"] = 0.0
+	crates[idx]["chute_drop_timer"] = 0.0
+	crates[idx]["detonating"] = false
+	crates[idx]["launched_by_player"] = false
+	crates[idx]["player_ignore_timer"] = 0.0
+	crates[idx]["hit_player_cd"] = 0.0
 	if unlatch:
 		crates[idx]["latched"] = false
 		crates[idx]["falling"] = false
 		crates[idx]["settled"] = true
+	_sync_crate_visual(crates[idx])
+
+
+func set_crate_hazard_for_test(idx: int, pos: Vector2, local_vel: Vector2) -> void:
+	if idx < 0 or idx >= crates.size():
+		return
+	crates[idx]["local_pos"] = pos
+	crates[idx]["local_vel"] = local_vel
+	crates[idx]["latched"] = false
+	crates[idx]["falling"] = true
+	crates[idx]["settled"] = false
+	crates[idx]["detonating"] = false
+	crates[idx]["launched_by_player"] = false
+	crates[idx]["player_ignore_timer"] = 0.0
+	crates[idx]["hit_player_cd"] = 0.0
+	crates[idx]["drop_warn_timer"] = 0.0
+	crates[idx]["recharge_timer"] = 0.0
+	crates[idx]["chute_drop_timer"] = 0.0
+	crates[idx]["hit_boss_this_drop"] = false
 	_sync_crate_visual(crates[idx])
 
 
@@ -758,27 +873,49 @@ func _crate_gap(a: Vector2, b: Vector2) -> float:
 	return Vector2(dx, dy).length()
 
 
-## 更新所有电容箱的重力滑落、38° 分流斜楔汇聚、堆叠分离、砸击 Boss 与重充回位
+## 更新所有电容箱的重力滑落、排箱口补箱、38° 分流斜楔汇聚、堆叠传递动量、砸击 Boss 与预告爆炸
 func _tick_crates_physics(delta: float) -> void:
 	var g_dir: Vector2 = get_chamber_gravity_local()
 	var right_dir := Vector2(-g_dir.y, g_dir.x)
-	var wedge_push_speed: float = 10.5 * cos(deg_to_rad(WEDGE_ANGLE_DEG))
+	var is_zero_g: bool = chamber_gravity_ratio <= 0.01
+	var g_accel: float = BASE_CRATE_GRAVITY * chamber_gravity_ratio
+	var max_fall_spd: float = BASE_CRATE_TERMINAL_VEL * maxf(0.18, sqrt(maxf(0.01, chamber_gravity_ratio)))
+	var wedge_push_speed: float = (0.0 if is_zero_g else 10.5 * cos(deg_to_rad(WEDGE_ANGLE_DEG)) * maxf(0.28, sqrt(maxf(0.01, chamber_gravity_ratio))))
 	var any_just_settled: bool = false
 
 	for i in range(crates.size()):
 		var c: Dictionary = crates[i]
+		c["player_ignore_timer"] = maxf(0.0, float(c["player_ignore_timer"]) - delta)
+		c["hit_player_cd"] = maxf(0.0, float(c["hit_player_cd"]) - delta)
+
 		var rec: float = float(c["recharge_timer"])
 		if rec > 0.0:
 			rec = maxf(0.0, rec - delta)
 			c["recharge_timer"] = rec
 			if rec <= 0.0:
 				var ap: Vector2 = ALCOVE_LOCAL_POS[int(c["alcove_idx"]) % ALCOVE_LOCAL_POS.size()]
-				c["local_pos"] = ap
+				var chute_start := Vector2(ap.x, minf(HALL_HALF - CRATE_HALF, ap.y + 2.2))
+				c["local_pos"] = chute_start
 				c["local_vel"] = Vector2.ZERO
 				c["latched"] = true
 				c["falling"] = false
 				c["settled"] = false
+				c["detonating"] = false
+				c["launched_by_player"] = false
 				c["hit_boss_this_drop"] = false
+				c["chute_drop_timer"] = CHUTE_DROP_DURATION
+				_spawn_spark_burst(hall_pivot.to_global(Vector3(ap.x, ap.y + 1.2, 0.0)), Color(0.45, 0.98, 1.0))
+			_sync_crate_visual(c)
+			continue
+
+		var chute_t: float = float(c["chute_drop_timer"])
+		if chute_t > 0.0:
+			chute_t = maxf(0.0, chute_t - delta)
+			c["chute_drop_timer"] = chute_t
+			var ap_dst: Vector2 = ALCOVE_LOCAL_POS[int(c["alcove_idx"]) % ALCOVE_LOCAL_POS.size()]
+			var ap_src := Vector2(ap_dst.x, minf(HALL_HALF - CRATE_HALF, ap_dst.y + 2.2))
+			var p: float = 1.0 - (chute_t / maxf(0.01, CHUTE_DROP_DURATION))
+			c["local_pos"] = ap_src.lerp(ap_dst, p * p)
 			_sync_crate_visual(c)
 			continue
 
@@ -802,47 +939,103 @@ func _tick_crates_physics(delta: float) -> void:
 		var vu: float = lv.dot(right_dir)
 		var vv: float = lv.dot(g_dir)
 
-		vv = minf(20.0, vv + 28.0 * delta)
-		# 38° 分流斜楔效应：贴近侧边下落时滑向当前底壁中心，方便 3+ 箱聚拢短路！
-		if v > 1.8 and absf(u) > 2.2:
-			var inward: float = -signf(u)
-			vu = lerpf(vu, inward * wedge_push_speed, minf(1.0, delta * 9.0))
+		if is_zero_g:
+			vu = lerpf(vu, 0.0, minf(1.0, delta * 0.45))
+			vv = lerpf(vv, 0.0, minf(1.0, delta * 0.45))
 		else:
-			vu = lerpf(vu, 0.0, minf(1.0, delta * 6.0))
+			# 被 B+LB 弹飞的电容箱处于低重力高平飞态（如炮弹般直轰铁枢，不会被重力秒拖接地）
+			var grav_mult: float = 0.25 if bool(c["launched_by_player"]) else 1.0
+			vv = minf(max_fall_spd, vv + g_accel * grav_mult * delta)
+			# 38° 分流斜楔效应：仅在箱子下落滑行期（falling=true）向中心滑拢，落定后稳稳停住方便踩踏！
+			if bool(c["falling"]) and not bool(c["launched_by_player"]) and v > 1.8 and absf(u) > 2.2:
+				var inward: float = -signf(u)
+				vu = lerpf(vu, inward * wedge_push_speed, minf(1.0, delta * 9.0))
+			elif not bool(c["launched_by_player"]):
+				vu = lerpf(vu, 0.0, minf(1.0, delta * 6.0))
+			else:
+				vu = lerpf(vu, 0.0, minf(1.0, delta * 0.35))
 
 		u += vu * delta
 		v += vv * delta
 
 		var floor_limit: float = HALL_HALF - CRATE_HALF
+		var hit_wall_any: bool = false
 		if v >= floor_limit:
 			v = floor_limit
-			if bool(c["falling"]) and vv > 2.0:
-				any_just_settled = true
-				c["falling"] = false
-				c["settled"] = true
-				if audio_chime != null:
-					audio_chime.play_iron_clang()
-			vv = 0.0
-			vu *= 0.65
+			if bool(c["launched_by_player"]):
+				# 浅擦地面不取消弹飞判定，只有失速后才转为普通落地箱
+				if vv > 4.0:
+					vv = -vv * 0.32
+					hit_wall_any = true
+				else:
+					vv = 0.0
+				vu *= 0.88
+				if Vector2(vu, vv).length() < 7.5:
+					c["launched_by_player"] = false
+			else:
+				if bool(c["falling"]) and vv > 2.0:
+					any_just_settled = true
+					c["falling"] = false
+					c["settled"] = true
+					if audio_chime != null:
+						audio_chime.play_iron_clang()
+				vv = 0.0
+				vu *= 0.65
+		elif v <= -floor_limit:
+			v = -floor_limit
+			vv = absf(vv) * 0.42
+			if Vector2(vu, vv).length() < 7.5:
+				c["launched_by_player"] = false
+			hit_wall_any = true
+
+		if u >= floor_limit:
+			u = floor_limit
+			vu = -absf(vu) * 0.42
+			if Vector2(vu, vv).length() < 7.5:
+				c["launched_by_player"] = false
+			hit_wall_any = true
+		elif u <= -floor_limit:
+			u = -floor_limit
+			vu = absf(vu) * 0.42
+			if Vector2(vu, vv).length() < 7.5:
+				c["launched_by_player"] = false
+			hit_wall_any = true
+
+		if hit_wall_any and audio_chime != null:
+			audio_chime.play_iron_clang()
 
 		u = clampf(u, -floor_limit, floor_limit)
 		v = clampf(v, -floor_limit, floor_limit)
 		c["local_pos"] = right_dir * u + g_dir * v
 		c["local_vel"] = right_dir * vu + g_dir * vv
 
-		# 落箱砸中 Boss → 5 HP！
+		# 电容箱砸中 Boss：B+LB 弹飞箱 = 8 HP + 1.6s 晕；普通落箱 (>= 5.5 m/s) = 5 HP + 0.75s 晕
 		if not bool(c["hit_boss_this_drop"]) and boss != null and not boss.is_defeated:
-			if (c["local_vel"] as Vector2).length() >= 4.0:
+			var speed_now: float = (c["local_vel"] as Vector2).length()
+			var min_boss_spd: float = 4.0 if bool(c["launched_by_player"]) else 5.5
+			if speed_now >= min_boss_spd:
 				var wpos: Vector3 = crate_world_pos(c)
-				if wpos.distance_to(boss.global_position) <= 2.35:
+				if wpos.distance_to(boss.global_position) <= 2.45:
 					c["hit_boss_this_drop"] = true
 					crate_boss_hit_count += 1
-					boss.take_damage(5, Vector3.DOWN, true, true, &"crate_drop")
-					boss.apply_stun(0.75, Vector3.ZERO)
-					_on_camera_shake(0.28, 0.16)
-					_show_toast("电容箱砸中铁枢！-5 HP！", Color(1.0, 0.84, 0.34))
+					if bool(c["launched_by_player"]):
+						crate_launch_boss_hit_count += 1
+						c["launched_by_player"] = false
+						c["local_vel"] = -(c["local_vel"] as Vector2) * 0.40
+						boss.take_damage(CRATE_LAUNCH_DAMAGE, (boss.global_position - wpos).normalized(), true, true, &"crate_launch")
+						if not boss.is_defeated and boss.state != BossConnect4.BossState.PHASE_TRANSITION:
+							boss.apply_stun(1.60, Vector3.ZERO)
+						_spawn_spark_burst(boss.global_position, Color(1.0, 0.86, 0.24))
+						_on_camera_shake(0.38, 0.22)
+						_show_toast("弹飞重箱狠砸铁枢！-%d HP · 大硬直 1.6s！" % CRATE_LAUNCH_DAMAGE, Color(1.0, 0.86, 0.24))
+					else:
+						boss.take_damage(5, Vector3.DOWN, true, true, &"crate_drop")
+						if not boss.is_defeated and boss.state != BossConnect4.BossState.PHASE_TRANSITION:
+							boss.apply_stun(0.75, Vector3.ZERO)
+						_on_camera_shake(0.28, 0.16)
+						_show_toast("电容箱砸中铁枢！-5 HP！", Color(1.0, 0.84, 0.34))
 
-	# 箱体间 AABB 防重叠分离（支持干净堆叠）
+	# 箱体间 AABB 防重叠分离 + 碰撞动量传递（弹飞箱撞击其他箱可把它们推进 3+ 爆簇！）
 	for _pass in range(2):
 		for i in range(crates.size()):
 			if float(crates[i]["recharge_timer"]) > 0.0 or bool(crates[i]["latched"]):
@@ -856,17 +1049,22 @@ func _tick_crates_physics(delta: float) -> void:
 				var ox: float = CRATE_SIZE - absf(d.x)
 				var oy: float = CRATE_SIZE - absf(d.y)
 				if ox > 0.0 and oy > 0.0:
+					var vi: Vector2 = crates[i]["local_vel"] as Vector2
+					var vj: Vector2 = crates[j]["local_vel"] as Vector2
 					if ox < oy:
 						var s: float = 1.0 if d.x >= 0.0 else -1.0
 						pi.x -= s * ox * 0.5
 						pj.x += s * ox * 0.5
+						if absf(vi.x - vj.x) > 3.0:
+							var avg_vx: float = (vi.x + vj.x) * 0.5
+							vi.x = avg_vx
+							vj.x = avg_vx
+							crates[i]["local_vel"] = vi
+							crates[j]["local_vel"] = vj
 					else:
 						var s2: float = 1.0 if d.y >= 0.0 else -1.0
 						pi.y -= s2 * oy * 0.5
 						pj.y += s2 * oy * 0.5
-						var vi: Vector2 = crates[i]["local_vel"] as Vector2
-						var vj: Vector2 = crates[j]["local_vel"] as Vector2
-						# 哪块处于重力方向的“上方”，就清零它的重力下落速度并稳稳落栈
 						var i_above: bool = pi.dot(g_dir) < pj.dot(g_dir)
 						if i_above:
 							var v_down_i: float = vi.dot(g_dir)
@@ -890,18 +1088,104 @@ func _tick_crates_physics(delta: float) -> void:
 					crates[i]["local_pos"] = pi
 					crates[j]["local_pos"] = pj
 
+	_tick_crate_player_hazard_hits()
+
 	for c in crates:
 		_sync_crate_visual(c)
 
 	if any_just_settled or _has_settled_arc_candidate():
 		check_and_detonate_arc_clusters()
+	_tick_pending_explosions(delta)
 	_refresh_drop_shadows()
+
+
+## 判断某个电容箱此刻是否处于高速/下落危险态（危险态关闭站立碰撞以便命中伤害或 B+LB 弹飞！）
+func _is_crate_hazard(c: Dictionary) -> bool:
+	if float(c["recharge_timer"]) > 0.0 or float(c["chute_drop_timer"]) > 0.0 or bool(c["latched"]):
+		return false
+	var lv: Vector2 = c["local_vel"] as Vector2
+	return bool(c["falling"]) or lv.length() >= CRATE_HAZARD_MIN_SPEED
+
+
+## 下落/高速电容箱命中玩家判定：默认 1 HP 击退；B+LB 重钟弹反无伤并 20 m/s 弹飞砸向 Boss！
+func _tick_crate_player_hazard_hits() -> void:
+	if player == null or player.current_state == EevoPlayer.MoveState.RESPAWN:
+		return
+	var p_pos: Vector3 = player.global_position
+	var hall_inv_basis: Basis = hall_pivot.global_transform.basis.inverse()
+
+	for i in range(crates.size()):
+		var c: Dictionary = crates[i]
+		if not _is_crate_hazard(c):
+			continue
+		if float(c["player_ignore_timer"]) > 0.0 or float(c["hit_player_cd"]) > 0.0:
+			continue
+		var c_pos: Vector3 = crate_world_pos(c)
+		var dx: float = p_pos.x - c_pos.x
+		var dy: float = p_pos.y - c_pos.y
+		if not (absf(dx) < CRATE_HALF + 0.36 and absf(dy) < CRATE_HALF + 0.64):
+			continue
+
+		var parry_tier: StringName = player.get_active_parry_tier()
+		if parry_tier == &"heavy":
+			# B+LB 重钟弹反：0 伤害、满蓝、+1 爆槽、20 m/s 弹飞电容箱！
+			player._consume_parry_success()
+			player._invuln_timer = maxf(player._invuln_timer, 0.25)
+			player._refill_normal_energy(player.max_normal_energy)
+			player.gain_overcharge(1)
+			player._air_dash_available = true
+			player._flash_parry_ring(true, &"heavy")
+
+			var aim := Vector3(
+				Input.get_axis(&"move_left", &"move_right"),
+				Input.get_axis(&"move_down", &"move_up"),
+				0.0
+			)
+			var launch_dir := Vector3.ZERO
+			if aim.length_squared() > 0.12:
+				launch_dir = aim.normalized()
+			elif boss != null and not boss.is_defeated:
+				var to_boss: Vector3 = boss.global_position - c_pos
+				to_boss.z = 0.0
+				launch_dir = to_boss.normalized() if to_boss.length_squared() > 0.04 else Vector3(player.facing, 0.5, 0.0).normalized()
+			else:
+				launch_dir = Vector3(signf(dx) * -1.0 if absf(dx) > 0.1 else player.facing, 0.45, 0.0).normalized()
+
+			var local_launch3: Vector3 = hall_inv_basis * (launch_dir * CRATE_LAUNCH_SPEED)
+			c["local_vel"] = Vector2(local_launch3.x, local_launch3.y)
+			c["latched"] = false
+			c["falling"] = true
+			c["settled"] = false
+			c["drop_warn_timer"] = 0.0
+			c["launched_by_player"] = true
+			c["hit_boss_this_drop"] = false
+			c["player_ignore_timer"] = 0.45
+			crates_deflected_count += 1
+			last_crate_player_result = "heavy_parried"
+			if audio_chime != null:
+				audio_chime.play_heavy_clash_boom()
+				audio_chime.play_parry_ding()
+			_spawn_spark_burst(c_pos, Color(1.0, 0.86, 0.24))
+			_on_camera_shake(0.36, 0.20)
+			_on_hitstop(0.055)
+			_show_toast("当——！B+LB 重钟弹飞电容箱！（砸铁枢 -%d HP！）" % CRATE_LAUNCH_DAMAGE, Color(1.0, 0.88, 0.28))
+		else:
+			var kb_x: float = signf(dx) if absf(dx) > 0.12 else (1.0 if player.global_position.x >= c_pos.x else -1.0)
+			player.take_damage(1, Vector3(kb_x, 0.44, 0.0), &"falling_crate")
+			c["hit_player_cd"] = 0.55
+			last_crate_player_result = "hit"
+			if parry_tier == &"light":
+				_show_toast("重箱砸落需按 [B+LB] 熔金重钟才能弹飞！", Color(1.0, 0.56, 0.24))
+			var cand_x: float = c_pos.x + kb_x * (CRATE_HALF + 0.50)
+			if absf(cand_x) > 10.0:
+				cand_x = c_pos.x - kb_x * (CRATE_HALF + 0.50)
+			player.global_position.x = clampf(cand_x, -10.1, 10.1)
 
 
 func _has_settled_arc_candidate() -> bool:
 	var settled_count: int = 0
 	for c in crates:
-		if float(c["recharge_timer"]) <= 0.0 and not bool(c["latched"]) and bool(c["settled"]):
+		if float(c["recharge_timer"]) <= 0.0 and not bool(c["latched"]) and bool(c["settled"]) and not bool(c["detonating"]):
 			settled_count += 1
 	return settled_count >= 3
 
@@ -911,24 +1195,35 @@ func _sync_crate_visual(c: Dictionary) -> void:
 	if node == null or not is_instance_valid(node):
 		return
 	var rec: float = float(c["recharge_timer"])
-	node.visible = rec <= 0.0
-	if rec > 0.0:
+	var visible_now: bool = rec <= 0.0
+	node.visible = visible_now
+	var solid_col := c.get("solid_col") as CollisionShape3D
+	if solid_col != null:
+		# 静止/落定/壁龛锁扣态可稳稳站立踩踏；隐藏/补箱/下落高速态关闭碰撞体以防挤走砸击判定！
+		solid_col.disabled = (not visible_now) or float(c["chute_drop_timer"]) > 0.0 or _is_crate_hazard(c)
+	if not visible_now:
 		return
 	var lp: Vector2 = c["local_pos"] as Vector2
 	var jitter := Vector3.ZERO
-	if float(c["drop_warn_timer"]) > 0.0 or (is_warning and bool(c["latched"])):
+	if bool(c["detonating"]):
+		jitter = Vector3(sin(_anim_time * 72.0) * 0.14, cos(_anim_time * 66.0) * 0.12, 0.0)
+	elif float(c["drop_warn_timer"]) > 0.0 or (is_warning and bool(c["latched"])):
 		jitter = Vector3(sin(_anim_time * 48.0) * 0.08, cos(_anim_time * 42.0) * 0.06, 0.0)
 	node.position = Vector3(lp.x, lp.y, 0.0) + jitter
 	var latch := c["latch_mesh"] as Node3D
 	if latch != null:
-		latch.visible = bool(c["latched"])
+		latch.visible = bool(c["latched"]) and float(c["chute_drop_timer"]) <= 0.0
 	var smat := c["stud_mat"] as StandardMaterial3D
 	if smat != null:
-		var pulse: float = 0.45 + 0.35 * sin(_anim_time * 6.0)
-		if float(c["drop_warn_timer"]) > 0.0:
+		if bool(c["detonating"]):
+			var flash_red: bool = fmod(_anim_time * 16.0, 1.0) > 0.5
+			smat.emission = Color(1.0, 0.24, 0.18) if flash_red else Color(0.68, 1.0, 1.0)
+			smat.emission_energy_multiplier = 4.2
+		elif float(c["drop_warn_timer"]) > 0.0:
 			smat.emission = Color(1.0, 0.25, 0.16)
 			smat.emission_energy_multiplier = 2.2
 		else:
+			var pulse: float = 0.45 + 0.35 * sin(_anim_time * 6.0)
 			smat.emission = Color(0.45, 0.94, 1.0)
 			smat.emission_energy_multiplier = lerpf(smat.emission_energy_multiplier, pulse, 0.15)
 
@@ -963,13 +1258,12 @@ func _refresh_drop_shadows() -> void:
 			var _unused: Vector2 = g_future
 
 
-## ★ 核心高爆机制：检测任意 3+ 块间距 <= 1.4m 的电容箱簇 → 青白高压电弧连锁引爆！
-## 近距（<= 6.5m）: 3箱=16 / 4箱=19 / 5+箱=22 HP + 2.4s 眩晕；
-## 远距（> 6.5m）: 四壁铜母排保底传导 9 HP (3箱) / 10 HP (4+箱) + 1.2s 硬直！
+## ★ 核心高爆机制：检测任意 3+ 块间距 <= 1.4m 的未标记电容箱簇 → 先排入 0.90s 明显预告倒计时！
+## （绝不瞬间静默消失；箱子只在完成 0.90s 预告大爆炸后才进入 1.65s 补箱！）
 func check_and_detonate_arc_clusters() -> Dictionary:
 	var active_indices: Array[int] = []
 	for i in range(crates.size()):
-		if float(crates[i]["recharge_timer"]) <= 0.0 and not bool(crates[i]["latched"]):
+		if float(crates[i]["recharge_timer"]) <= 0.0 and not bool(crates[i]["latched"]) and not bool(crates[i]["detonating"]):
 			active_indices.append(i)
 
 	var visited: Dictionary = {}
@@ -992,12 +1286,159 @@ func check_and_detonate_arc_clusters() -> Dictionary:
 					queue.append(other)
 
 		if cluster.size() >= 3:
-			best_summary = _detonate_cluster(cluster)
+			best_summary = _schedule_cluster_explosion(cluster)
 
 	return best_summary
 
 
-func _detonate_cluster(cluster: Array[int]) -> Dictionary:
+func _schedule_cluster_explosion(cluster: Array[int]) -> Dictionary:
+	for idx in cluster:
+		crates[idx]["detonating"] = true
+
+	var vfx_group := Node3D.new()
+	vfx_group.name = "ExplosionTelegraph_%d" % pending_explosion_count
+	_arc_vfx_root.add_child(vfx_group)
+
+	# 爆圈底盘（红青半透明预警区 BLAST_RADIUS = 5.2m）
+	var disc := MeshInstance3D.new()
+	var d_cyl := CylinderMesh.new()
+	d_cyl.top_radius = BLAST_RADIUS
+	d_cyl.bottom_radius = BLAST_RADIUS
+	d_cyl.height = 0.05
+	d_cyl.radial_segments = 40
+	disc.mesh = d_cyl
+	disc.rotation.x = PI * 0.5
+	var disc_mat := StandardMaterial3D.new()
+	disc_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	disc_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	disc_mat.albedo_color = Color(1.0, 0.24, 0.22, 0.16)
+	disc.set_surface_override_material(0, disc_mat)
+	vfx_group.add_child(disc)
+
+	# 外圈边界环
+	var outer_ring := MeshInstance3D.new()
+	var ot := TorusMesh.new()
+	ot.inner_radius = BLAST_RADIUS - 0.18
+	ot.outer_radius = BLAST_RADIUS
+	ot.rings = 40
+	ot.ring_segments = 8
+	outer_ring.mesh = ot
+	outer_ring.rotation.x = PI * 0.5
+	var outer_mat := StandardMaterial3D.new()
+	outer_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	outer_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	outer_mat.albedo_color = Color(0.45, 0.98, 1.0, 0.82)
+	outer_ring.set_surface_override_material(0, outer_mat)
+	vfx_group.add_child(outer_ring)
+
+	# 倒计时收缩环（让玩家精确卡点按 LB 弹反！）
+	var shrink_ring := MeshInstance3D.new()
+	shrink_ring.mesh = ot
+	shrink_ring.rotation.x = PI * 0.5
+	var shrink_mat := StandardMaterial3D.new()
+	shrink_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	shrink_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	shrink_mat.albedo_color = Color(1.0, 0.34, 0.18, 0.92)
+	shrink_ring.set_surface_override_material(0, shrink_mat)
+	vfx_group.add_child(shrink_ring)
+
+	var exp_entry := {
+		"cluster": cluster,
+		"timer": ARC_TELEGRAPH_DURATION,
+		"tick_stage": 0,
+		"vfx_group": vfx_group,
+		"disc_mat": disc_mat,
+		"outer_mat": outer_mat,
+		"shrink_ring": shrink_ring,
+		"arc_cd": 0.0,
+	}
+	pending_explosions.append(exp_entry)
+	pending_explosion_count += 1
+	if audio_chime != null:
+		audio_chime.play_orb_pickup()
+	_show_toast("警告！%d 箱电弧即将引爆（0.9s）！快退或卡点 LB 弹反！" % cluster.size(), Color(1.0, 0.42, 0.28))
+	return {
+		"state": "telegraphing",
+		"crate_count": cluster.size(),
+		"timer": ARC_TELEGRAPH_DURATION,
+		"radius": BLAST_RADIUS,
+		"cluster": cluster.duplicate(),
+	}
+
+
+func _tick_pending_explosions(delta: float) -> void:
+	if pending_explosions.is_empty():
+		return
+	var remaining: Array[Dictionary] = []
+	for exp_entry in pending_explosions:
+		var cluster: Array[int] = exp_entry["cluster"] as Array[int]
+		# 若有新箱滑入正在倒计时的簇附近，自动并入升级 3→4→5+ 伤害！
+		for i in range(crates.size()):
+			if float(crates[i]["recharge_timer"]) > 0.0 or bool(crates[i]["latched"]) or bool(crates[i]["detonating"]):
+				continue
+			var pos_i: Vector2 = crates[i]["local_pos"] as Vector2
+			for existing_idx in cluster:
+				if _crate_gap(pos_i, crates[existing_idx]["local_pos"] as Vector2) <= ARC_LINK_GAP:
+					crates[i]["detonating"] = true
+					cluster.append(i)
+					break
+
+		var center_sum := Vector3.ZERO
+		var world_pts: Array[Vector3] = []
+		for idx in cluster:
+			var wp: Vector3 = crate_world_pos(crates[idx])
+			world_pts.append(wp)
+			center_sum += wp
+		var center: Vector3 = center_sum / float(maxi(1, world_pts.size()))
+
+		var t_left: float = float(exp_entry["timer"]) - delta
+		exp_entry["timer"] = t_left
+		var prog: float = clampf(1.0 - t_left / ARC_TELEGRAPH_DURATION, 0.0, 1.0)
+
+		var vfx_group := exp_entry["vfx_group"] as Node3D
+		if vfx_group != null and is_instance_valid(vfx_group):
+			vfx_group.global_position = Vector3(center.x, center.y, 0.35)
+		var shrink_ring := exp_entry["shrink_ring"] as MeshInstance3D
+		if shrink_ring != null and is_instance_valid(shrink_ring):
+			var sc: float = maxf(0.08, 1.0 - prog)
+			shrink_ring.scale = Vector3(sc, sc, 1.0)
+		var disc_mat := exp_entry["disc_mat"] as StandardMaterial3D
+		if disc_mat != null:
+			disc_mat.albedo_color = Color(1.0, 0.24 + 0.50 * (1.0 - prog), 0.22 + 0.65 * (1.0 - prog), 0.14 + 0.22 * prog)
+		var outer_mat := exp_entry["outer_mat"] as StandardMaterial3D
+		if outer_mat != null:
+			outer_mat.albedo_color = Color(0.45, 0.98, 1.0, 0.72) if fmod(_anim_time * 14.0, 1.0) > 0.5 else Color(1.0, 0.28, 0.20, 0.92)
+
+		# 持续在箱簇之间跃动亮青白电弧
+		var arc_cd: float = float(exp_entry["arc_cd"]) - delta
+		if arc_cd <= 0.0 and world_pts.size() >= 2:
+			arc_cd = 0.09
+			for k in range(world_pts.size()):
+				var nk: int = (k + 1) % world_pts.size()
+				_spawn_arc_beam(world_pts[k], world_pts[nk], Color(0.82, 1.0, 1.0), 0.12)
+		exp_entry["arc_cd"] = arc_cd
+
+		# 分段升调警报音提示
+		var stage: int = int(exp_entry["tick_stage"])
+		if stage == 0 and t_left <= 0.60:
+			exp_entry["tick_stage"] = 1
+			if audio_chime != null:
+				audio_chime.play_beetle_bell_ring()
+		elif stage == 1 and t_left <= 0.30:
+			exp_entry["tick_stage"] = 2
+			if audio_chime != null:
+				audio_chime.play_parry_ding()
+
+		if t_left <= 0.0:
+			if vfx_group != null and is_instance_valid(vfx_group):
+				vfx_group.queue_free()
+			_complete_pending_explosion(cluster)
+		else:
+			remaining.append(exp_entry)
+	pending_explosions = remaining
+
+
+func _complete_pending_explosion(cluster: Array[int]) -> Dictionary:
 	var count: int = cluster.size()
 	var center_sum := Vector3.ZERO
 	var world_pts: Array[Vector3] = []
@@ -1005,13 +1446,15 @@ func _detonate_cluster(cluster: Array[int]) -> Dictionary:
 		var wp: Vector3 = crate_world_pos(crates[idx])
 		world_pts.append(wp)
 		center_sum += wp
-	var center: Vector3 = center_sum / float(count)
+	var center: Vector3 = center_sum / float(maxi(1, count))
 
-	# 绘出厚实青白电弧跳跃在箱簇铜电极之间
+	# 大爆炸视觉：白青强光闪环 + 冲击波 + 粒子爆散
+	_spawn_explosion_flash(center)
+	for wp in world_pts:
+		_spawn_spark_burst(wp, Color(0.55, 1.0, 1.0))
 	for i in range(world_pts.size()):
 		var next_i: int = (i + 1) % world_pts.size()
-		_spawn_arc_beam(world_pts[i], world_pts[next_i], Color(0.76, 0.99, 1.0), 0.28)
-		_spawn_spark_burst(world_pts[i], Color(0.42, 0.98, 1.0))
+		_spawn_arc_beam(world_pts[i], world_pts[next_i], Color(0.90, 1.0, 1.0), 0.32)
 
 	var dist_to_boss: float = center.distance_to(boss.global_position) if boss != null else 99.0
 	var is_close: bool = dist_to_boss <= ARC_CLOSE_RADIUS
@@ -1028,7 +1471,7 @@ func _detonate_cluster(cluster: Array[int]) -> Dictionary:
 			dmg = 16
 		stun_sec = 2.40
 		src = &"ballast_arc"
-		_spawn_arc_beam(center, boss.global_position, Color(0.86, 1.0, 1.0), 0.36)
+		_spawn_arc_beam(center, boss.global_position, Color(0.92, 1.0, 1.0), 0.38)
 	else:
 		# 四壁铜母排保底传导 9–10 HP！
 		dmg = 10 if count >= 4 else 9
@@ -1036,7 +1479,7 @@ func _detonate_cluster(cluster: Array[int]) -> Dictionary:
 		src = &"ballast_busbar"
 		busbar_fallback_count += 1
 		_energize_perimeter_busbars()
-		_spawn_arc_beam(Vector3(center.x, -BUSBAR_HALF, 0.0), boss.global_position, Color(0.48, 0.96, 1.0), 0.30)
+		_spawn_arc_beam(Vector3(center.x, -BUSBAR_HALF, 0.0), boss.global_position, Color(0.48, 0.96, 1.0), 0.32)
 
 	arc_detonation_count += 1
 	if boss != null and not boss.is_defeated:
@@ -1044,29 +1487,35 @@ func _detonate_cluster(cluster: Array[int]) -> Dictionary:
 		if boss.state != BossConnect4.BossState.PHASE_TRANSITION and not boss.is_defeated:
 			boss.apply_stun(stun_sec, Vector3.ZERO)
 
-	# 玩家波及保护：最多 1 HP，且可 LB 精准弹反无伤化险！
+	# 玩家波及（BLAST_RADIUS = 5.2m）：无 LB 扣 1 HP，有 LB 精准弹反无伤回满蓝 + 1 爆槽！
 	last_player_arc_result = ""
-	if player != null and player.global_position.distance_to(center) <= ARC_PLAYER_BLAST_RADIUS:
+	if player != null and player.global_position.distance_to(center) <= BLAST_RADIUS:
+		var push: Vector3 = player.global_position - center
+		push.z = 0.0
+		if push.length_squared() < 0.01:
+			push = Vector3.RIGHT
 		var proxy := EnemyProjectile.new()
 		proxy.can_swallow = false
 		proxy.damage = 1
-		proxy.velocity = (player.global_position - center).normalized() * 6.0
+		proxy.velocity = push.normalized() * 6.0
 		last_player_arc_result = String(player.receive_projectile(proxy))
 		proxy.free()
 
-	# 引爆后进入重充，1.65s 后自动回位壁龛确保永不断箱
+	# 只有已完成 0.90s 预告大爆炸的箱子才消失，并在 1.65s 后从排箱口带青光补箱！
 	for idx in cluster:
 		crates[idx]["recharge_timer"] = CRATE_RECHARGE_SEC
 		crates[idx]["latched"] = true
 		crates[idx]["falling"] = false
 		crates[idx]["settled"] = false
+		crates[idx]["detonating"] = false
+		crates[idx]["launched_by_player"] = false
 		_sync_crate_visual(crates[idx])
 
 	if audio_chime != null:
 		audio_chime.play_jackpot_chime()
 		audio_chime.play_heavy_clash_boom()
-	_on_camera_shake(0.44 if is_close else 0.28, 0.26)
-	_on_hitstop(0.06)
+	_on_camera_shake(0.52 if is_close else 0.34, 0.30)
+	_on_hitstop(0.065)
 
 	var summary := {
 		"crate_count": count,
@@ -1078,11 +1527,82 @@ func _detonate_cluster(cluster: Array[int]) -> Dictionary:
 	}
 	last_arc_summary = summary
 	if is_close:
-		_show_toast("短路高压连爆！（%d 箱近距）-%d HP · 大眩晕 2.4s！" % [count, dmg], Color(0.45, 0.98, 1.0))
+		_show_toast("短路高压大爆炸！（%d 箱近距）-%d HP · 大眩晕 2.4s！" % [count, dmg], Color(0.45, 0.98, 1.0))
 	else:
-		_show_toast("铜母排远距传导！（%d 箱）保底 -%d HP！" % [count, dmg], Color(0.45, 0.94, 0.96))
+		_show_toast("铜母排远距传导爆炸！（%d 箱）保底 -%d HP！" % [count, dmg], Color(0.45, 0.94, 0.96))
 	_refresh_boss_meta_hud()
 	return summary
+
+
+func _spawn_explosion_flash(pos: Vector3) -> void:
+	if _arc_vfx_root == null:
+		return
+	var core := MeshInstance3D.new()
+	var sph := SphereMesh.new()
+	sph.radius = 1.6
+	sph.height = 3.2
+	core.mesh = sph
+	var cmat := StandardMaterial3D.new()
+	cmat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	cmat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	cmat.albedo_color = Color(0.88, 1.0, 1.0, 0.95)
+	core.set_surface_override_material(0, cmat)
+	_arc_vfx_root.add_child(core)
+	core.global_position = pos + Vector3(0.0, 0.0, 0.9)
+
+	var shock := MeshInstance3D.new()
+	var t := TorusMesh.new()
+	t.inner_radius = 1.2
+	t.outer_radius = 1.65
+	t.rings = 32
+	shock.mesh = t
+	shock.rotation.x = PI * 0.5
+	var smat := StandardMaterial3D.new()
+	smat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	smat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	smat.albedo_color = Color(1.0, 0.52, 0.24, 0.95)
+	shock.set_surface_override_material(0, smat)
+	_arc_vfx_root.add_child(shock)
+	shock.global_position = pos + Vector3(0.0, 0.0, 0.8)
+
+	var tw := create_tween()
+	tw.set_parallel(true)
+	tw.tween_property(core, "scale", Vector3(3.4, 3.4, 0.8), 0.34).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+	tw.tween_property(cmat, "albedo_color:a", 0.0, 0.34)
+	tw.tween_property(shock, "scale", Vector3(3.6, 3.6, 1.0), 0.42).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+	tw.tween_property(smat, "albedo_color:a", 0.0, 0.42)
+	tw.chain().tween_callback(core.queue_free)
+	tw.chain().tween_callback(shock.queue_free)
+
+	# 8 颗辐射电火星粒子
+	for k in range(8):
+		var ang: float = float(k) * TAU / 8.0
+		var dir := Vector3(cos(ang), sin(ang), 0.0)
+		var p := MeshInstance3D.new()
+		var pbox := BoxMesh.new()
+		pbox.size = Vector3(0.45, 0.22, 0.22)
+		p.mesh = pbox
+		p.rotation.z = ang
+		var pmat := StandardMaterial3D.new()
+		pmat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		pmat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		pmat.albedo_color = Color(1.0, 0.90, 0.32, 1.0) if k % 2 == 0 else Color(0.45, 0.98, 1.0, 1.0)
+		p.set_surface_override_material(0, pmat)
+		_arc_vfx_root.add_child(p)
+		p.global_position = pos + Vector3(0.0, 0.0, 0.7)
+		var ptw := create_tween()
+		ptw.set_parallel(true)
+		ptw.tween_property(p, "global_position", pos + dir * 5.2 + Vector3(0.0, 0.0, 0.7), 0.38).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+		ptw.tween_property(pmat, "albedo_color:a", 0.0, 0.38)
+		ptw.chain().tween_callback(p.queue_free)
+
+
+func _clear_pending_explosions() -> void:
+	for exp_entry in pending_explosions:
+		var vg := exp_entry.get("vfx_group") as Node3D
+		if vg != null and is_instance_valid(vg):
+			vg.queue_free()
+	pending_explosions.clear()
 
 
 func _energize_perimeter_busbars() -> void:
@@ -1091,7 +1611,46 @@ func _energize_perimeter_busbars() -> void:
 		mat.emission_energy_multiplier = 3.6
 
 
-# ── 翻舱开关与 D-18 旋转流程（含 0.7s 齿轮警示 + 红影） ──
+# ── 摇铃翻舱规则（含 4.5s 冷却、真空骨导限制与 0.7s 齿轮警示） ──
+
+func get_active_bell_switch_idx() -> int:
+	if player == null:
+		return 0
+	if player.global_position.y >= 3.2:
+		return 2 # 顶区 → 180°
+	if player.global_position.x < -1.5:
+		return 0 # 左侧 → +90°
+	if player.global_position.x > 1.5:
+		return 1 # 右侧 → -90°
+	return 0 if player.facing < 0.0 else 1
+
+
+func can_player_ring_to_rotate() -> bool:
+	if player == null or is_rotating or is_warning or _switch_cd > 0.0:
+		return false
+	if player.in_vacuum and not player.is_on_floor():
+		return false
+	return true
+
+
+func _on_player_bell_chime() -> void:
+	if player == null:
+		return
+	if player.in_vacuum and not player.is_on_floor():
+		player.stop_chime(false)
+		vacuum_bell_blocked_count += 1
+		if audio_chime != null:
+			audio_chime.play_wobble_creak()
+		_spawn_spark_burst(player.global_position, Color(0.76, 0.78, 0.82))
+		_show_toast("真空中必须站稳地面才能骨导摇铃！", Color(1.0, 0.62, 0.30))
+		return
+	if is_rotating or is_warning:
+		return
+	if _switch_cd > 0.0:
+		_show_toast("转舱铜铃冷却中（%.1fs）！" % _switch_cd, Color(0.95, 0.80, 0.44))
+		return
+	trigger_switch(get_active_bell_switch_idx())
+
 
 func trigger_switch(switch_idx: int, instant: bool = false, bypass_cooldown: bool = false) -> bool:
 	if switch_idx < 0 or switch_idx >= SWITCH_SPECS.size():
@@ -1100,7 +1659,7 @@ func trigger_switch(switch_idx: int, instant: bool = false, bypass_cooldown: boo
 		return false
 	if not bypass_cooldown and _switch_cd > 0.0 and not instant:
 		return false
-	_switch_cd = SWITCH_COOLDOWN_SEC
+	_switch_cd = ROTATION_COOLDOWN_SEC
 	switches_triggered_count += 1
 	_pulse_switch(switch_idx)
 	var deg: float = float(SWITCH_SPECS[switch_idx]["deg"])
@@ -1214,7 +1773,6 @@ func _physics_process(delta: float) -> void:
 		_tick_rotation(delta)
 	else:
 		_update_oneway_platforms()
-		_check_switch_iron_ball_slam()
 		_check_switch_whip_spark_only()
 		_check_reflected_projectile_hits()
 		_tick_crates_physics(delta)
@@ -1231,29 +1789,15 @@ func _update_oneway_platforms() -> void:
 		col.disabled = drop_down or p_foot_y < top_y - 0.22
 
 
-## B（铁球/铁球喷气）撞击速度 >= 5.5 m/s 触发黄铜翻舱开关
-func _check_switch_iron_ball_slam() -> void:
-	if _switch_cd > 0.0:
-		return
-	var is_iron: bool = (player.current_state == EevoPlayer.MoveState.IRON_BALL or player.current_state == EevoPlayer.MoveState.IRON_JET)
-	if not is_iron or player.velocity.length() < SWITCH_IRON_MIN_SPEED:
-		return
-	for i in range(SWITCH_SPECS.size()):
-		var spos: Vector3 = SWITCH_SPECS[i]["pos"] as Vector3
-		if player.global_position.distance_to(spos) <= 1.85:
-			trigger_switch(i)
-			return
-
-
-## X/J 挥鞭打开关：只迸火花提示“需 B 猛撞或 D-60 射弹”，绝不误触翻舱！
+## X/J 挥鞭打转舱铜铃：只迸火花提示“按 Y 摇铃或 D-60 射开”，绝不误触翻舱！
 func _check_switch_whip_spark_only() -> void:
 	var holding_atk: bool = Input.is_action_pressed(&"attack")
 	var just_atk: bool = (not _attack_was_down) and (holding_atk or Input.is_action_just_pressed(&"attack"))
 	_attack_was_down = holding_atk
 	if not just_atk:
 		return
-	# 若 Boss 正在抢拉开关附近则优先让给 EevoPlayer 打断 Boss！
-	if boss != null and not boss.is_defeated and boss.state == BossConnect4.BossState.MANUAL_SPIN_CLAW:
+	# 若 Boss 正在摇铃翻舱附近则优先让给 EevoPlayer 打断 Boss！
+	if boss != null and not boss.is_defeated and boss.state == BossConnect4.BossState.BELL_SPIN_WINDUP:
 		if player.global_position.distance_to(boss.global_position) <= 3.0:
 			return
 	for i in range(SWITCH_SPECS.size()):
@@ -1271,10 +1815,10 @@ func spark_switch_without_flip(switch_idx: int) -> void:
 	_spawn_spark_burst(spos, Color(1.0, 0.88, 0.34))
 	if audio_chime != null:
 		audio_chime.play_iron_clang()
-	_show_toast("叮！（X/J 只迸火花不翻舱）请用 B 猛撞(≥5.5)或 D-60 射开！", Color(1.0, 0.84, 0.38))
+	_show_toast("叮！（X/J 不翻舱）请按 Y 摇铃翻舱，或用 D-60 射开！", Color(1.0, 0.84, 0.38))
 
 
-## D-60 吞弹反吐侦测：命中 3 枚黄铜开关远程翻舱，或命中电容箱解扣引爆！
+## D-60 吞弹反吐侦测：命中 3 枚转舱铜铃远程翻舱，或命中电容箱解扣引爆！
 func _check_reflected_projectile_hits() -> void:
 	for node in get_tree().get_nodes_in_group(&"enemy_projectiles"):
 		if not (node is EnemyProjectile) or not is_instance_valid(node) or node.is_queued_for_deletion():
@@ -1284,12 +1828,12 @@ func _check_reflected_projectile_hits() -> void:
 			continue
 		var ppos: Vector3 = proj.global_position
 
-		# 1. 远程轰开黄铜开关（含顶 180°！）
+		# 1. 远程轰开转舱铜铃（含顶 180°！）
 		var hit_switch: bool = false
 		for i in range(SWITCH_SPECS.size()):
 			var spos: Vector3 = SWITCH_SPECS[i]["pos"] as Vector3
 			if ppos.distance_to(spos) <= 1.85:
-				trigger_switch(i)
+				trigger_switch(i, false, true)
 				proj.queue_free()
 				hit_switch = true
 				break
@@ -1365,12 +1909,11 @@ func _on_boss_floor_slam_wave(origin_x: float) -> void:
 		wave.setup_floor_wave(dir_x, 8.4, -HALL_HALF, boss, -HALL_HALF + 0.4, HALL_HALF - 0.4)
 
 
-func _on_boss_spin_switch_attempt(switch_idx: int) -> void:
-	trigger_switch(switch_idx, false, true)
-
-
-func _on_boss_derail_switch_flip(switch_idx: int) -> void:
-	trigger_switch(switch_idx, false, true)
+func _on_boss_bell_spin_chamber(deg_step: float) -> void:
+	boss_bell_spin_count += 1
+	var target_idx: int = 0 if deg_step >= 0.0 else 1
+	_pulse_switch(target_idx)
+	request_chamber_rotation(deg_step, false, "boss_bell")
 
 
 func _on_boss_phase2_overdrive() -> void:
@@ -1435,8 +1978,34 @@ func _update_decor_and_shake(delta: float) -> void:
 		var mult: float = 4.6 if is_rotating else (2.8 if is_warning else 1.0)
 		var speed: float = (0.14 if i % 2 == 0 else -0.12) * mult
 		_bg_gears[i].rotation.z += speed * delta
-	for mat in _switch_mats:
-		mat.emission_energy_multiplier = lerpf(mat.emission_energy_multiplier, 0.85, minf(1.0, delta * 5.0))
+	var active_sw: int = get_active_bell_switch_idx()
+	var vac_blocked: bool = player != null and player.in_vacuum and not player.is_on_floor()
+	for i in range(_switch_mats.size()):
+		var is_active: bool = (i == active_sw)
+		var base_e: float = 2.05 + 0.55 * sin(_anim_time * 8.0) if (is_active and _switch_cd <= 0.0 and not vac_blocked) else 0.55
+		_switch_mats[i].emission_energy_multiplier = lerpf(_switch_mats[i].emission_energy_multiplier, base_e, minf(1.0, delta * 6.0))
+		if i < _switch_halo_mats.size():
+			if is_active and _switch_cd <= 0.0 and not vac_blocked:
+				_switch_halo_mats[i].albedo_color = Color(0.45, 0.98, 1.0, 0.58 + 0.25 * sin(_anim_time * 8.0))
+			elif is_active and vac_blocked:
+				_switch_halo_mats[i].albedo_color = Color(0.75, 0.42, 0.34, 0.40)
+			else:
+				_switch_halo_mats[i].albedo_color = Color(0.45, 0.98, 1.0, 0.0)
+		if i < _switch_labels.size():
+			var deg_txt: String = String(SWITCH_SPECS[i]["label"])
+			if is_active:
+				if vac_blocked:
+					_switch_labels[i].text = "需站稳地面!\n" + deg_txt
+					_switch_labels[i].modulate = Color(1.0, 0.54, 0.40)
+				elif _switch_cd > 0.0:
+					_switch_labels[i].text = "冷却 %.1fs\n%s" % [_switch_cd, deg_txt]
+					_switch_labels[i].modulate = Color(0.82, 0.72, 0.56)
+				else:
+					_switch_labels[i].text = "【Y 摇铃】\n" + deg_txt
+					_switch_labels[i].modulate = Color(0.45, 1.0, 0.98)
+			else:
+				_switch_labels[i].text = "转舱铜铃\n" + deg_txt
+				_switch_labels[i].modulate = Color(1.0, 0.88, 0.44, 0.72)
 	for bmat in _busbar_mats:
 		bmat.emission_energy_multiplier = lerpf(bmat.emission_energy_multiplier, 0.30, minf(1.0, delta * 4.0))
 		bmat.emission = bmat.emission.lerp(Color(0.95, 0.50, 0.16), minf(1.0, delta * 4.0))
@@ -1498,12 +2067,20 @@ func full_retry_reset() -> void:
 	switches_triggered_count = 0
 	switch_spark_count = 0
 	arc_detonation_count = 0
+	pending_explosion_count = 0
 	busbar_fallback_count = 0
 	crate_boss_hit_count = 0
+	crate_launch_boss_hit_count = 0
+	crates_deflected_count = 0
+	vacuum_bell_blocked_count = 0
+	boss_bell_spin_count = 0
+	silent_crate_deletions = 0
 	slam_waves_spawned = 0
 	p2_extra_crates_dropped = false
 	last_arc_summary.clear()
 	last_player_arc_result = ""
+	last_crate_player_result = ""
+	_clear_pending_explosions()
 	for node in get_tree().get_nodes_in_group(&"enemy_projectiles"):
 		if is_instance_valid(node):
 			node.queue_free()
@@ -1514,6 +2091,8 @@ func full_retry_reset() -> void:
 	_spawn_crates_for_count(4)
 	player.set_physics_process(true)
 	player.gravity_dir = Vector3(0.0, -1.0, 0.0)
+	set_chamber_gravity(1.0)
+	set_vacuum_mode(false)
 	player.reset_for_playground(PLAYER_START_POS)
 	boss.reset_boss(BOSS_START_POS)
 	_refresh_all_hud()
@@ -1643,7 +2222,9 @@ func _refresh_boss_meta_hud() -> void:
 	if boss_phase_label != null:
 		boss_phase_label.text = "P1 · 压载工字轨" if boss.phase == 1 else "P2 · 过载六箱"
 	if angle_label != null:
-		angle_label.text = "角度 %d°" % int(roundf(chamber_angle_deg))
+		var env_tag: String = " · 真空" if chamber_in_vacuum else ""
+		var g_tag: String = "" if is_equal_approx(chamber_gravity_ratio, 1.0) else " · %.2fg" % chamber_gravity_ratio
+		angle_label.text = "角度 %d°%s%s" % [int(roundf(chamber_angle_deg)), g_tag, env_tag]
 	if crate_label != null:
 		crate_label.text = "电容箱 %d / %d" % [get_active_crate_count(), get_total_crate_count()]
 	if arc_label != null:

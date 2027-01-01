@@ -1,16 +1,15 @@
 class_name BossConnect4
 extends CharacterBody3D
 
-## 03 · 翻房电箱 Boss：「铁枢柜匠」（F9 · D-75 去皮肤化重做）
+## 03 · 翻房电箱 Boss：「铁枢柜匠」（F9 · 非冲刺版重做）
 ## 100 HP = 50 + 50 硬锁转阶段 · 倒悬于封闭工字钢天车轨的铸铁锅炉管家：
-## - 外形：铸铁铆钉圆筒锅炉躯体 + 炽橙炉膛胸栅 + 压力表穹顶铁帽 + 顶部双轮轨道吊架 + 双液压机械钳
-## - 六大招式：
-##   1. TONG_SWEEP       (轻钳横扫 · attack_weight=&"light" · LB 弹反震晕 1.3s)
-##   2. ARC_ORB_THROW    (胸炉双发可吞电弧球 · can_swallow=true · D-60 反轰 5 HP / 炸开关 / 点箱堆)
-##   3. CRATE_SHOVE      (沿轨重推高处电容箱扣落砸场，提前 0.7s 齿轮警示 + 红影)
-##   4. GANTRY_RAM       (D-83 红色激光死锁重冲 · attack_weight=&"heavy" · B+LB 借轨势脱轨撞墙/开关 6 HP + 1.8s 晕 + 免费翻舱)
-##   5. FLOOR_DROP_SLAM  (落底重砸发出 1 HP 可跳/可 LB 弹反地波)
-##   6. MANUAL_SPIN_CLAW (主动伸钳抢拉黄铜翻舱开关 · X/J 挥鞭可直接打断并造成 3 HP!)
+## - 外形：铸铁铆钉圆筒锅炉躯体 + 炽橙炉膛胸栅 + 胸前黄铜转舱警钟 + 压力表穹顶铁帽 + 双轮轨道吊架 + 双液压机械钳
+## - 五大非冲刺招式（彻底移除冲刺 GANTRY_RAM，避免 Boss 同质化）：
+##   1. TONG_SWEEP        (原地广角轻钳横扫 · attack_weight=&"light" · LB 弹反震晕 1.3s)
+##   2. ARC_ORB_THROW     (胸炉双发可吞电弧球 · can_swallow=true · D-60 反轰 5 HP / 炸开关 / 解扣箱堆)
+##   3. CRATE_SHOVE       (沿轨重推高处电容箱扣落砸场，提前 0.7s 齿轮警示 + 红影；绝不静默删箱！)
+##   4. BELL_SPIN_CHAMBER (摇响胸前黄铜大警钟 + 扩张金波 0.75s 预告翻舱 90° · X/J 挥鞭打断 3 HP + 0.85s 晕！)
+##   5. FLOOR_DROP_SLAM   (落底重砸发出 1 HP 可跳/可 LB 弹反地波)
 ## - P2（50 HP 硬锁）：炉心炽红、触发 1 次免费 180° 翻转并加落 2 块电容箱（全场 4 → 6 块）。
 
 signal hp_changed(hp_left: int, max_hp_val: int, phase_val: int)
@@ -19,8 +18,7 @@ signal boss_feedback(message: String, accent_color: Color)
 signal request_spawn_arc_orb(origin: Vector3, dir: Vector3)
 signal request_shove_crate(boss_world_pos: Vector3)
 signal request_floor_slam_wave(origin_x: float)
-signal request_spin_switch_attempt(switch_idx: int)
-signal request_derail_switch_flip(switch_idx: int)
+signal request_bell_spin_chamber(deg_step: float)
 signal request_phase2_overdrive
 signal camera_shake_requested(strength: float, duration: float)
 signal hitstop_requested(duration: float)
@@ -34,13 +32,9 @@ enum BossState {
 	ARC_ORB_WINDUP,
 	CRATE_SHOVE_MOVE,
 	CRATE_SHOVE_STRIKE,
-	RAM_LASER_TELEGRAPH,
-	GANTRY_RAM,
+	BELL_SPIN_WINDUP,
 	FLOOR_SLAM_DROP,
 	FLOOR_SLAM_RECOVER,
-	MANUAL_SPIN_MOVE,
-	MANUAL_SPIN_CLAW,
-	DERAIL_KNOCKBACK,
 	STUNNED,
 	PHASE_TRANSITION,
 	DEFEATED,
@@ -51,20 +45,19 @@ const PHASE_2_HP: int = 50
 const RAIL_HALF: float = 9.40
 const ARENA_FLOOR_Y: float = -11.0
 const BOSS_WALL_CLEARANCE: float = 1.60
+const BELL_SPIN_WINDUP_SEC: float = 0.75
 
 const MOVE_CYCLE_P1: Array[StringName] = [
 	&"TONG_SWEEP",
 	&"ARC_ORB_THROW",
 	&"CRATE_SHOVE",
-	&"GANTRY_RAM",
-	&"MANUAL_SPIN_CLAW",
+	&"BELL_SPIN_CHAMBER",
 	&"FLOOR_DROP_SLAM",
 ]
 
 const MOVE_CYCLE_P2: Array[StringName] = [
-	&"GANTRY_RAM",
+	&"BELL_SPIN_CHAMBER",
 	&"ARC_ORB_THROW",
-	&"MANUAL_SPIN_CLAW",
 	&"CRATE_SHOVE",
 	&"TONG_SWEEP",
 	&"FLOOR_DROP_SLAM",
@@ -89,13 +82,13 @@ var arena_ctrl: Node = null
 
 # 统计/测试观测字段
 var spin_grab_interrupted_count: int = 0
-var derail_count: int = 0
+var bell_spin_count: int = 0
 var orbs_fired_count: int = 0
 var slams_fired_count: int = 0
 var shoves_fired_count: int = 0
 var last_damage_source: StringName = &""
 var rail_wall_index: int = 0 # 0=顶 1=右 2=底 3=左
-var target_switch_idx: int = 0
+var chamber_gravity_ratio: float = 1.0
 
 # 内部运行状态
 var _player_ref: Node3D = null
@@ -112,10 +105,8 @@ var _facing: float = 1.0
 var _hit_done_this_attack: bool = false
 var _orbs_left_in_volley: int = 0
 var _orb_shot_cd: float = 0.0
-var _ram_dir: Vector3 = Vector3.RIGHT
-var _ram_start_pos: Vector3 = Vector3.ZERO
-var _derail_dir: Vector3 = Vector3.RIGHT
-var _derail_switch_idx: int = 1
+var _bell_spin_dir_deg: float = 90.0
+var _bell_wave_progress: float = 0.0
 var _phase2_triggered: bool = false
 var _bow_progress: float = 0.0
 var _switch_positions: Array[Vector3] = [
@@ -129,15 +120,16 @@ var _rig: Node3D = null
 var _body_mat: StandardMaterial3D = null
 var _furnace_mat: StandardMaterial3D = null
 var _brass_mat: StandardMaterial3D = null
+var _chest_bell_pivot: Node3D = null
+var _chest_bell_mat: StandardMaterial3D = null
 var _tong_l_pivot: Node3D = null
 var _tong_r_pivot: Node3D = null
 var _trolley_wheels: Array[MeshInstance3D] = []
 var _gauge_needle: MeshInstance3D = null
 var _warn_ring: MeshInstance3D = null
 var _warn_ring_mat: StandardMaterial3D = null
-var _laser_beam: MeshInstance3D = null
-var _laser_mat: StandardMaterial3D = null
-var _spin_tether_beam: MeshInstance3D = null
+var _bell_wave_rings: Array[MeshInstance3D] = []
+var _bell_wave_mats: Array[StandardMaterial3D] = []
 var _popup_font: SystemFont = null
 
 
@@ -297,7 +289,40 @@ func _build_boiler_steward_rig() -> void:
 		_rig.add_child(wheel)
 		_trolley_wheels.append(wheel)
 
-	# 双液压机械钳（左右对称，会横扫、推箱、伸爪抢开关）
+	# 胸前黄铜转舱警钟（BELL_SPIN_CHAMBER 时摇响并发出扩张金波）
+	_chest_bell_pivot = Node3D.new()
+	_chest_bell_pivot.position = Vector3(0.0, 0.42, 1.16)
+	_rig.add_child(_chest_bell_pivot)
+
+	_chest_bell_mat = StandardMaterial3D.new()
+	_chest_bell_mat.albedo_color = Color(0.98, 0.80, 0.28)
+	_chest_bell_mat.metallic = 0.88
+	_chest_bell_mat.roughness = 0.20
+	_chest_bell_mat.emission_enabled = true
+	_chest_bell_mat.emission = Color(1.0, 0.78, 0.20)
+	_chest_bell_mat.emission_energy_multiplier = 0.45
+
+	var bell_cone := MeshInstance3D.new()
+	var b_cyl := CylinderMesh.new()
+	b_cyl.top_radius = 0.22
+	b_cyl.bottom_radius = 0.44
+	b_cyl.height = 0.56
+	b_cyl.radial_segments = 18
+	bell_cone.mesh = b_cyl
+	bell_cone.position = Vector3(0.0, -0.26, 0.0)
+	bell_cone.set_surface_override_material(0, _chest_bell_mat)
+	_chest_bell_pivot.add_child(bell_cone)
+
+	var bell_rim := MeshInstance3D.new()
+	var br_t := TorusMesh.new()
+	br_t.inner_radius = 0.34
+	br_t.outer_radius = 0.46
+	bell_rim.mesh = br_t
+	bell_rim.position = Vector3(0.0, -0.52, 0.0)
+	bell_rim.set_surface_override_material(0, _chest_bell_mat)
+	_chest_bell_pivot.add_child(bell_rim)
+
+	# 双液压机械钳（左右对称，原地广角横扫、推箱）
 	_tong_l_pivot = Node3D.new()
 	_tong_l_pivot.position = Vector3(-1.26, 0.22, 0.20)
 	_rig.add_child(_tong_l_pivot)
@@ -348,33 +373,28 @@ func _build_laser_and_warn_vfx() -> void:
 	_warn_ring.visible = false
 	_rig.add_child(_warn_ring)
 
-	# D-83 红色激光锁定线（GANTRY_RAM 重冲预告）
-	_laser_beam = MeshInstance3D.new()
-	_laser_beam.top_level = true
-	var lb_mesh := BoxMesh.new()
-	lb_mesh.size = Vector3(1.0, 0.16, 0.16)
-	_laser_beam.mesh = lb_mesh
-	_laser_mat = StandardMaterial3D.new()
-	_laser_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	_laser_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	_laser_mat.albedo_color = Color(1.0, 0.12, 0.10, 0.90)
-	_laser_beam.set_surface_override_material(0, _laser_mat)
-	_laser_beam.visible = false
-	add_child(_laser_beam)
-
-	# MANUAL_SPIN_CLAW 抢拉开关警示钢索
-	_spin_tether_beam = MeshInstance3D.new()
-	_spin_tether_beam.top_level = true
-	var st_mesh := BoxMesh.new()
-	st_mesh.size = Vector3(1.0, 0.20, 0.18)
-	_spin_tether_beam.mesh = st_mesh
-	var st_mat := StandardMaterial3D.new()
-	st_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	st_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	st_mat.albedo_color = Color(1.0, 0.80, 0.16, 0.92)
-	_spin_tether_beam.set_surface_override_material(0, st_mat)
-	_spin_tether_beam.visible = false
-	add_child(_spin_tether_beam)
+	# BELL_SPIN_CHAMBER 扩张金波（两道嵌套金色圆环，清晰预告 Boss 摇铃翻舱！）
+	_bell_wave_rings.clear()
+	_bell_wave_mats.clear()
+	var wave_torus := TorusMesh.new()
+	wave_torus.inner_radius = 1.15
+	wave_torus.outer_radius = 1.38
+	wave_torus.rings = 36
+	wave_torus.ring_segments = 10
+	for _i in range(2):
+		var wr := MeshInstance3D.new()
+		wr.mesh = wave_torus
+		wr.rotation.x = PI * 0.5
+		wr.position = Vector3(0.0, 0.0, 1.05)
+		var wm := StandardMaterial3D.new()
+		wm.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		wm.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		wm.albedo_color = Color(1.0, 0.86, 0.24, 0.0)
+		wr.set_surface_override_material(0, wm)
+		wr.visible = false
+		_rig.add_child(wr)
+		_bell_wave_rings.append(wr)
+		_bell_wave_mats.append(wm)
 
 
 func set_player_ref(p: Node3D) -> void:
@@ -398,7 +418,7 @@ func reset_boss(start_pos: Vector3) -> void:
 	stun_timer = 0.0
 	attack_weight = &"light"
 	spin_grab_interrupted_count = 0
-	derail_count = 0
+	bell_spin_count = 0
 	orbs_fired_count = 0
 	slams_fired_count = 0
 	shoves_fired_count = 0
@@ -406,6 +426,8 @@ func reset_boss(start_pos: Vector3) -> void:
 	_move_idx = 0
 	_rail_s = 0.5
 	_rail_dir = 1.0
+	_bell_spin_dir_deg = 90.0
+	_bell_wave_progress = 0.0
 	_phase2_triggered = false
 	_hit_cooldown = 0.0
 	_hurt_flash_timer = 0.0
@@ -419,6 +441,10 @@ func reset_boss(start_pos: Vector3) -> void:
 	hp_changed.emit(hp, max_hp, phase)
 
 
+func set_gravity_ratio(g_ratio: float) -> void:
+	chamber_gravity_ratio = clampf(g_ratio, 0.0, 2.5)
+
+
 func _reset_visuals() -> void:
 	if _rig != null:
 		_rig.rotation = Vector3(0.0, 0.0, PI) # 默认顶轨倒悬
@@ -428,12 +454,15 @@ func _reset_visuals() -> void:
 		_furnace_mat.albedo_color = Color(1.0, 0.48, 0.14)
 		_furnace_mat.emission = Color(1.0, 0.42, 0.08)
 		_furnace_mat.emission_energy_multiplier = 2.4
+	if _chest_bell_pivot != null:
+		_chest_bell_pivot.rotation = Vector3.ZERO
+	if _chest_bell_mat != null:
+		_chest_bell_mat.emission_energy_multiplier = 0.45
 	if _warn_ring != null:
 		_warn_ring.visible = false
-	if _laser_beam != null:
-		_laser_beam.visible = false
-	if _spin_tether_beam != null:
-		_spin_tether_beam.visible = false
+	for wr in _bell_wave_rings:
+		if wr != null:
+			wr.visible = false
 
 
 ## 将 [0..4) 的工字轨进度映射到闭合四壁位置与朝向
@@ -466,24 +495,6 @@ func _rail_s_wall_angle(s_raw: float) -> float:
 		return -PI * 0.5 # 左轨内向
 
 
-func _nearest_switch_to(pos: Vector3) -> int:
-	var best_idx: int = 0
-	var best_dist: float = INF
-	for i in range(_switch_positions.size()):
-		var d: float = pos.distance_to(_switch_positions[i])
-		if d < best_dist:
-			best_dist = d
-			best_idx = i
-	return best_idx
-
-
-func _switch_to_rail_s(sw_idx: int) -> float:
-	match sw_idx:
-		0: return 3.22 # 左壁开关 (-10.15, -6.5)
-		1: return 1.78 # 右壁开关 (+10.15, -6.5)
-		_: return 0.50 # 顶部开关 (0, +9.25)
-
-
 func force_state_for_test(target_state: BossState, dur: float = 0.9) -> void:
 	_enter_state(target_state, dur)
 
@@ -497,10 +508,9 @@ func _enter_state(next_state: BossState, dur: float) -> void:
 	_hit_done_this_attack = false
 	if _warn_ring != null:
 		_warn_ring.visible = false
-	if _laser_beam != null:
-		_laser_beam.visible = false
-	if _spin_tether_beam != null:
-		_spin_tether_beam.visible = false
+	for wr in _bell_wave_rings:
+		if wr != null:
+			wr.visible = false
 
 	match next_state:
 		BossState.TONG_WINDUP:
@@ -511,7 +521,7 @@ func _enter_state(next_state: BossState, dur: float) -> void:
 				_facing = 1.0 if _player_ref.global_position.x >= global_position.x else -1.0
 			if audio_chime != null:
 				audio_chime.play_beetle_bell_ring()
-			boss_feedback.emit("铁枢液压钳横扫！轻 LB 弹反震晕 1.3s！", Color(0.45, 0.96, 1.0))
+			boss_feedback.emit("铁枢液压钳广角横扫！轻 LB 弹反震晕 1.3s！", Color(0.45, 0.96, 1.0))
 		BossState.TONG_SWEEP:
 			is_telegraphing = true
 			is_parryable = true
@@ -521,7 +531,7 @@ func _enter_state(next_state: BossState, dur: float) -> void:
 			_orb_shot_cd = 0.25
 			if audio_chime != null:
 				audio_chime.play_orb_pickup()
-			boss_feedback.emit("胸炉电弧双投！LB 吞弹 → D-60 反轰 5 HP / 炸开顶闸！", Color(0.46, 0.98, 1.0))
+			boss_feedback.emit("胸炉电弧双投！LB 吞弹 → D-60 反轰 5 HP / 远程摇铃！", Color(0.46, 0.98, 1.0))
 		BossState.CRATE_SHOVE_MOVE:
 			_target_rail_s = 0.25 if randf() < 0.5 else 0.75
 		BossState.CRATE_SHOVE_STRIKE:
@@ -529,30 +539,15 @@ func _enter_state(next_state: BossState, dur: float) -> void:
 			if audio_chime != null:
 				audio_chime.play_iron_clang()
 			request_shove_crate.emit(global_position)
-			boss_feedback.emit("铁枢重推电容箱！注意地面红色落影！", Color(1.0, 0.72, 0.28))
-		BossState.RAM_LASER_TELEGRAPH:
+			boss_feedback.emit("铁枢推落电容箱！B+LB 重钟可弹飞砸回 8 HP！", Color(1.0, 0.72, 0.28))
+		BossState.BELL_SPIN_WINDUP:
+			_bell_wave_progress = 0.0
 			is_telegraphing = true
-			is_parryable = true
-			attack_weight = &"heavy"
-			_ram_start_pos = global_position
-			if _player_ref != null:
-				var to_p: Vector3 = _player_ref.global_position - global_position
-				to_p.z = 0.0
-				_ram_dir = to_p.normalized() if to_p.length_squared() > 0.04 else Vector3.DOWN
-			else:
-				_ram_dir = Vector3.DOWN
+			is_parryable = false
 			if audio_chime != null:
-				audio_chime.play_beetle_steam_chug()
-			boss_feedback.emit("红激光锁定重冲！[B+LB] 脱轨撞开关（6 HP + 1.8s 晕 + 翻舱）！", Color(1.0, 0.36, 0.20))
-		BossState.GANTRY_RAM:
-			is_telegraphing = true
-			is_parryable = true
-			attack_weight = &"heavy"
-			if _player_ref != null:
-				var to_p2: Vector3 = _player_ref.global_position - global_position
-				to_p2.z = 0.0
-				if to_p2.length_squared() > 0.04:
-					_ram_dir = to_p2.normalized()
+				audio_chime.play_beetle_bell_ring()
+				audio_chime.play_brass_band_snap()
+			boss_feedback.emit("铁枢摇响胸前黄铜钟！%+.0f° 翻舱前摇，X/J 挥鞭打断（3 HP）！" % _bell_spin_dir_deg, Color(1.0, 0.86, 0.24))
 		BossState.FLOOR_SLAM_DROP:
 			if audio_chime != null:
 				audio_chime.play_beetle_steam_chug()
@@ -563,15 +558,6 @@ func _enter_state(next_state: BossState, dur: float) -> void:
 			camera_shake_requested.emit(0.32, 0.22)
 			request_floor_slam_wave.emit(global_position.x)
 			boss_feedback.emit("震地电波！按 A 跳起或轻 LB 弹反！", Color(1.0, 0.80, 0.26))
-		BossState.MANUAL_SPIN_MOVE:
-			target_switch_idx = randi() % maxi(1, _switch_positions.size())
-			_target_rail_s = _switch_to_rail_s(target_switch_idx)
-		BossState.MANUAL_SPIN_CLAW:
-			boss_feedback.emit("铁枢抢拉转舱开关！快用 X/J 挥鞭打断（3 HP）！", Color(1.0, 0.86, 0.22))
-			if audio_chime != null:
-				audio_chime.play_brass_band_snap()
-		BossState.DERAIL_KNOCKBACK:
-			velocity = _derail_dir * 26.0
 		BossState.STUNNED:
 			stun_timer = dur
 			velocity = Vector3.ZERO
@@ -586,7 +572,7 @@ func _enter_state(next_state: BossState, dur: float) -> void:
 			velocity = Vector3.ZERO
 			if audio_chime != null:
 				audio_chime.play_beetle_pass_sigh()
-			boss_feedback.emit("铁枢柜匠熄炉鞠躬！压载转轮室已转为自由翻舱机关！", Color(1.0, 0.92, 0.56))
+			boss_feedback.emit("铁枢柜匠熄炉鞠躬！压载转轮室已转为自由摇铃玩具！", Color(1.0, 0.92, 0.56))
 			defeated_signal.emit()
 
 
@@ -628,8 +614,9 @@ func _physics_process(delta: float) -> void:
 			if _state_timer <= 0.0:
 				_enter_state(BossState.TONG_SWEEP, 0.44)
 		BossState.TONG_SWEEP:
-			global_position.x = clampf(global_position.x + _facing * 14.5 * delta, -RAIL_HALF, RAIL_HALF)
-			if not _hit_done_this_attack and _is_close_to_player(2.0):
+			# 原地广角机械钳横扫（非冲刺！仅轻微前探 2.8 m/s）
+			global_position.x = clampf(global_position.x + _facing * 2.8 * delta, -RAIL_HALF, RAIL_HALF)
+			if not _hit_done_this_attack and _is_close_to_player(3.1):
 				_hit_done_this_attack = true
 				_damage_player_if_unparried(Vector3(_facing, 0.35, 0.0))
 			if _state_timer <= 0.0:
@@ -658,28 +645,17 @@ func _physics_process(delta: float) -> void:
 		BossState.CRATE_SHOVE_STRIKE:
 			if _state_timer <= 0.0:
 				_enter_state(BossState.PATROL, 0.85 if phase == 1 else 0.60)
-		BossState.RAM_LASER_TELEGRAPH:
-			# D-83：蓄力阶段红激光紧咬玩家，除非玩家 B+LB 弹反或超机动脱锁
-			if _player_ref != null:
-				var to_p: Vector3 = _player_ref.global_position - global_position
-				to_p.z = 0.0
-				if to_p.length_squared() > 0.04:
-					_ram_dir = _ram_dir.lerp(to_p.normalized(), minf(1.0, delta * 9.0)).normalized()
-			_update_laser_beam(global_position, global_position + _ram_dir * 22.0)
+		BossState.BELL_SPIN_WINDUP:
+			_bell_wave_progress = clampf(1.0 - (_state_timer / maxf(0.01, BELL_SPIN_WINDUP_SEC)), 0.0, 1.0)
 			if _state_timer <= 0.0:
-				_enter_state(BossState.GANTRY_RAM, 0.72)
-		BossState.GANTRY_RAM:
-			var spd_ram: float = 21.5 if phase == 1 else 25.0
-			global_position += _ram_dir * spd_ram * delta
-			global_position.x = clampf(global_position.x, -RAIL_HALF, RAIL_HALF)
-			global_position.y = clampf(global_position.y, -RAIL_HALF, RAIL_HALF)
-			if not _hit_done_this_attack and _is_close_to_player(2.05):
-				_hit_done_this_attack = true
-				_damage_player_if_unparried(_ram_dir + Vector3(0.0, 0.3, 0.0))
-			if absf(global_position.x) >= RAIL_HALF - 0.05 or absf(global_position.y) >= RAIL_HALF - 0.05 or _state_timer <= 0.0:
-				_enter_state(BossState.PATROL, 0.95 if phase == 1 else 0.68)
+				var spin_deg: float = _bell_spin_dir_deg
+				_bell_spin_dir_deg = -_bell_spin_dir_deg
+				bell_spin_count += 1
+				request_bell_spin_chamber.emit(spin_deg)
+				_enter_state(BossState.PATROL, 1.15 if phase == 1 else 0.85)
 		BossState.FLOOR_SLAM_DROP:
-			global_position.y = move_toward(global_position.y, -RAIL_HALF, 23.0 * delta)
+			var slam_spd: float = 23.0 * maxf(0.28, sqrt(maxf(0.05, chamber_gravity_ratio)))
+			global_position.y = move_toward(global_position.y, -RAIL_HALF, slam_spd * delta)
 			if global_position.y <= -RAIL_HALF + 0.08 or _state_timer <= 0.0:
 				global_position.y = -RAIL_HALF
 				_enter_state(BossState.FLOOR_SLAM_RECOVER, 0.72)
@@ -687,35 +663,6 @@ func _physics_process(delta: float) -> void:
 			if _state_timer <= 0.0:
 				_rail_s = 2.5
 				_enter_state(BossState.PATROL, 0.85 if phase == 1 else 0.58)
-		BossState.MANUAL_SPIN_MOVE:
-			var sw_pos: Vector3 = _switch_positions[clampi(target_switch_idx, 0, _switch_positions.size() - 1)]
-			var approach := Vector3(clampf(sw_pos.x, -RAIL_HALF, RAIL_HALF), clampf(sw_pos.y, -RAIL_HALF, RAIL_HALF), 0.0)
-			global_position = global_position.move_toward(approach, 10.5 * delta)
-			_rail_s = _target_rail_s
-			if global_position.distance_to(approach) < 0.65 or _state_timer <= 0.0:
-				_enter_state(BossState.MANUAL_SPIN_CLAW, 1.15 if phase == 1 else 0.95)
-		BossState.MANUAL_SPIN_CLAW:
-			var sw_p: Vector3 = _switch_positions[clampi(target_switch_idx, 0, _switch_positions.size() - 1)]
-			_update_spin_tether(global_position, sw_p)
-			if _state_timer <= 0.0:
-				request_spin_switch_attempt.emit(target_switch_idx)
-				_enter_state(BossState.PATROL, 1.10)
-		BossState.DERAIL_KNOCKBACK:
-			# B+LB 借轨势脱轨撞墙/撞开关 → 6 HP + 1.8s 眩晕 + 免费翻舱！
-			global_position += _derail_dir * 26.0 * delta
-			var hit_wall: bool = absf(global_position.x) >= RAIL_HALF - 0.1 or absf(global_position.y) >= RAIL_HALF - 0.1
-			if hit_wall or _state_timer <= 0.0:
-				global_position.x = clampf(global_position.x, -RAIL_HALF, RAIL_HALF)
-				global_position.y = clampf(global_position.y, -RAIL_HALF, RAIL_HALF)
-				_derail_switch_idx = _nearest_switch_to(global_position)
-				derail_count += 1
-				camera_shake_requested.emit(0.45, 0.28)
-				if audio_chime != null:
-					audio_chime.play_beetle_ear_slam()
-				take_damage(6, -_derail_dir, true, true, &"ballast_derail")
-				request_derail_switch_flip.emit(_derail_switch_idx)
-				if not is_defeated and state != BossState.PHASE_TRANSITION:
-					_enter_state(BossState.STUNNED, 1.80)
 		BossState.STUNNED:
 			if stun_timer <= 0.0 and _state_timer <= 0.0:
 				_enter_state(BossState.PATROL, 0.80)
@@ -740,12 +687,10 @@ func _advance_next_move() -> void:
 			_enter_state(BossState.ARC_ORB_WINDUP, 1.45 if phase == 1 else 1.15)
 		&"CRATE_SHOVE":
 			_enter_state(BossState.CRATE_SHOVE_MOVE, 1.10)
-		&"GANTRY_RAM":
-			_enter_state(BossState.RAM_LASER_TELEGRAPH, 0.95 if phase == 1 else 0.80)
+		&"BELL_SPIN_CHAMBER":
+			_enter_state(BossState.BELL_SPIN_WINDUP, BELL_SPIN_WINDUP_SEC)
 		&"FLOOR_DROP_SLAM":
 			_enter_state(BossState.FLOOR_SLAM_DROP, 1.05)
-		&"MANUAL_SPIN_CLAW":
-			_enter_state(BossState.MANUAL_SPIN_MOVE, 1.35)
 
 
 func _is_close_to_player(radius: float) -> bool:
@@ -793,8 +738,8 @@ func take_damage(amount: int, _hit_dir: Vector3 = Vector3.ZERO, cause_stun: bool
 		ignore_cooldown
 		or hit_source == &"ballast_arc"
 		or hit_source == &"ballast_busbar"
-		or hit_source == &"ballast_derail"
 		or hit_source == &"crate_drop"
+		or hit_source == &"crate_launch"
 		or hit_source == &"swallow_shot"
 		or String(hit_source).begins_with("ultimate_")
 	)
@@ -804,19 +749,21 @@ func take_damage(amount: int, _hit_dir: Vector3 = Vector3.ZERO, cause_stun: bool
 	var real_dmg: int = amount
 	var interrupted_spin: bool = false
 	if hit_source == &"whip":
-		# X/J 劈胸炉 2–3 HP；若正在抢拉转舱开关则直接打断并奖励 3 HP + 0.85s 硬直！
-		if state == BossState.MANUAL_SPIN_CLAW:
+		# X/J 劈胸炉 2–3 HP；若正在摇铃翻舱则直接打断并奖励 3 HP + 0.85s 硬直！
+		if state == BossState.BELL_SPIN_WINDUP:
 			interrupted_spin = true
 			spin_grab_interrupted_count += 1
 			real_dmg = 3
-			spawn_popup("打断抢闸! -3", Color(1.0, 0.90, 0.30))
-			boss_feedback.emit("漂亮！X/J 打断了铁枢抢拉开关！（-3 HP）", Color(1.0, 0.90, 0.34))
+			spawn_popup("打断摇铃! -3", Color(1.0, 0.90, 0.30))
+			boss_feedback.emit("漂亮！X/J 打断了铁枢摇铃翻舱！（-3 HP）", Color(1.0, 0.90, 0.34))
 		elif state == BossState.STUNNED:
 			real_dmg = 3
 		else:
 			real_dmg = 2
 	elif hit_source == &"swallow_shot":
 		real_dmg = 5
+	elif hit_source == &"crate_launch":
+		real_dmg = 8
 	elif hit_source == &"crate_drop":
 		real_dmg = 5
 
@@ -865,22 +812,17 @@ func on_parried(_from_pos: Vector3, _parry_tier: StringName = &"light") -> void:
 	_enter_state(BossState.STUNNED, 1.30)
 
 
-## B+LB 重钟爆弹：借轨势脱轨撞向最近黄铜开关/墙壁 → 6 HP + 1.8s 晕 + 免费翻舱！
-func on_heavy_parried(from_pos: Vector3, aim_dir: Vector3 = Vector3.ZERO) -> void:
+## B+LB 重钟弹反（无冲刺脱轨）：直接震晕铁枢 1.5s + 3 HP
+func on_heavy_parried(_from_pos: Vector3, _aim_dir: Vector3 = Vector3.ZERO) -> void:
 	if is_defeated:
 		return
-	var dir := Vector3(aim_dir.x, aim_dir.y, 0.0)
-	if dir.length_squared() < 0.04:
-		dir = global_position - from_pos
-		dir.z = 0.0
-	if dir.length_squared() < 0.04:
-		dir = Vector3.RIGHT
-	_derail_dir = dir.normalized()
-	spawn_popup("脱轨撞闸!", Color(1.0, 0.78, 0.24))
-	boss_feedback.emit("当——！B+LB 借轨势把铁枢柜匠震脱轨撞向转舱开关！", Color(1.0, 0.80, 0.24))
-	hitstop_requested.emit(0.07)
-	camera_shake_requested.emit(0.42, 0.24)
-	_enter_state(BossState.DERAIL_KNOCKBACK, 0.75)
+	spawn_popup("重钟震退!", Color(1.0, 0.78, 0.24))
+	boss_feedback.emit("当——！B+LB 熔金重钟震退铁枢！（-3 HP · 硬直 1.5s）", Color(1.0, 0.80, 0.24))
+	hitstop_requested.emit(0.06)
+	camera_shake_requested.emit(0.32, 0.20)
+	take_damage(3, Vector3.UP, true, true, &"heavy_parry_recoil")
+	if not is_defeated and state != BossState.PHASE_TRANSITION:
+		_enter_state(BossState.STUNNED, 1.50)
 
 
 func apply_stun(duration: float, _push_dir: Vector3 = Vector3.ZERO) -> void:
@@ -919,51 +861,23 @@ func spawn_popup(text: String, color: Color) -> void:
 func get_state_label() -> String:
 	match state:
 		BossState.DEFEATED:
-			return "熄炉鞠躬（自由翻舱玩具！）"
+			return "熄炉鞠躬（自由摇铃玩具！）"
 		BossState.STUNNED:
 			return "过载眩晕（X/J 可打 3 HP！）"
 		BossState.TONG_WINDUP, BossState.TONG_SWEEP:
-			return "液压钳横扫（轻 LB 弹反晕 1.3s）"
+			return "液压钳广角横扫（轻 LB 弹反晕 1.3s）"
 		BossState.ARC_ORB_WINDUP:
 			return "胸炉电弧双投（LB 吞弹 D-60 反轰 5 HP）"
 		BossState.CRATE_SHOVE_MOVE, BossState.CRATE_SHOVE_STRIKE:
-			return "推落电容箱（盯地面红色落影）"
-		BossState.RAM_LASER_TELEGRAPH, BossState.GANTRY_RAM:
-			return "D-83 激光重冲（B+LB 脱轨 6 HP + 翻舱！）"
+			return "推落电容箱（B+LB 重钟弹飞砸回 8 HP！）"
+		BossState.BELL_SPIN_WINDUP:
+			return "摇响胸前黄铜钟！（X/J 打断 3 HP！）"
 		BossState.FLOOR_SLAM_DROP, BossState.FLOOR_SLAM_RECOVER:
 			return "落底震地波（跳 A 或轻 LB 弹反）"
-		BossState.MANUAL_SPIN_MOVE, BossState.MANUAL_SPIN_CLAW:
-			return "抢拉转舱开关（X/J 打断 3 HP！）"
-		BossState.DERAIL_KNOCKBACK:
-			return "脱轨轰撞开关中！"
 		BossState.PHASE_TRANSITION:
 			return "半血过载！即将 180° 翻转加落 2 箱！"
 		_:
-			return "倒悬巡轨（撞开关翻舱引爆 3+ 电容箱！）"
-
-
-func _update_laser_beam(from_pos: Vector3, to_pos: Vector3) -> void:
-	if _laser_beam == null:
-		return
-	_laser_beam.visible = true
-	var diff: Vector3 = to_pos - from_pos
-	diff.z = 0.0
-	var dist: float = maxf(0.1, diff.length())
-	_laser_beam.global_position = (from_pos + to_pos) * 0.5 + Vector3(0.0, 0.0, 0.65)
-	_laser_beam.rotation = Vector3(0.0, 0.0, atan2(diff.y, diff.x))
-	_laser_beam.scale = Vector3(dist, 0.8 + sin(_anim_time * 36.0) * 0.35, 1.0)
-
-
-func _update_spin_tether(from_pos: Vector3, to_pos: Vector3) -> void:
-	if _spin_tether_beam == null:
-		return
-	_spin_tether_beam.visible = true
-	var diff: Vector3 = to_pos - from_pos
-	diff.z = 0.0
-	var dist: float = maxf(0.1, diff.length())
-	_spin_tether_beam.global_position = (from_pos + to_pos) * 0.5 + Vector3(0.0, 0.0, 0.55)
-	_spin_tether_beam.rotation = Vector3(0.0, 0.0, atan2(diff.y, diff.x))
-	_spin_tether_beam.scale = Vector3(dist, 0.8 + sin(_anim_time * 24.0) * 0.25, 1.0)
+			return "倒悬巡轨（Y 摇铃翻舱 → 3+ 电容箱预告爆炸！）"
 
 
 func _update_visuals(delta: float) -> void:
@@ -983,7 +897,7 @@ func _update_visuals(delta: float) -> void:
 
 	# 2. 吊架滑轮转动与压力表指针晃动
 	for w in _trolley_wheels:
-		w.rotation.y += delta * (12.0 if state == BossState.GANTRY_RAM else 3.2)
+		w.rotation.y += delta * 3.2
 	if _gauge_needle != null:
 		var pressure: float = 0.8 if phase == 1 else 2.2
 		_gauge_needle.rotation.z = -0.8 + sin(_anim_time * 8.0 * pressure) * 0.55
@@ -1009,16 +923,37 @@ func _update_visuals(delta: float) -> void:
 			_furnace_mat.emission = Color(1.0, 0.42, 0.08)
 			_furnace_mat.emission_energy_multiplier = 2.4
 
-	# 4. 液压机械钳动作
+	# 4. 胸前黄铜转舱警钟摇摆与金色扩散波
+	if _chest_bell_pivot != null and _chest_bell_mat != null:
+		if state == BossState.BELL_SPIN_WINDUP:
+			_chest_bell_pivot.rotation.z = sin(_anim_time * 34.0) * 0.52
+			_chest_bell_mat.emission_energy_multiplier = 2.4 + sin(_anim_time * 28.0) * 0.9
+		else:
+			_chest_bell_pivot.rotation.z = lerpf(_chest_bell_pivot.rotation.z, sin(_anim_time * 2.2) * 0.08, minf(1.0, delta * 8.0))
+			_chest_bell_mat.emission_energy_multiplier = lerpf(_chest_bell_mat.emission_energy_multiplier, 0.45, minf(1.0, delta * 6.0))
+
+	for i in range(_bell_wave_rings.size()):
+		var wr: MeshInstance3D = _bell_wave_rings[i]
+		var wm: StandardMaterial3D = _bell_wave_mats[i]
+		if state == BossState.BELL_SPIN_WINDUP:
+			var t_wave: float = fposmod(_bell_wave_progress * 1.45 + float(i) * 0.5, 1.0)
+			var sc: float = lerpf(0.65, 3.85, t_wave)
+			wr.visible = true
+			wr.scale = Vector3(sc, sc, 1.0)
+			wm.albedo_color = Color(1.0, 0.86, 0.24, (1.0 - t_wave) * 0.92)
+		else:
+			wr.visible = false
+
+	# 5. 液压机械钳动作
 	if _tong_l_pivot != null and _tong_r_pivot != null:
 		var tl: float = 0.20 + sin(_anim_time * 3.4) * 0.18
 		var tr: float = -0.20 - sin(_anim_time * 3.4) * 0.18
 		if state == BossState.TONG_WINDUP or state == BossState.TONG_SWEEP:
 			tl = 1.25 + sin(_anim_time * 18.0) * 0.30
 			tr = -1.25 - sin(_anim_time * 18.0) * 0.30
-		elif state == BossState.MANUAL_SPIN_CLAW:
-			tl = 0.55 + sin(_anim_time * 22.0) * 0.22
-			tr = -0.55
+		elif state == BossState.BELL_SPIN_WINDUP:
+			tl = 0.65
+			tr = -0.65
 		elif state == BossState.STUNNED:
 			tl = -1.65
 			tr = 1.65
@@ -1028,9 +963,9 @@ func _update_visuals(delta: float) -> void:
 		_tong_l_pivot.rotation.z = lerp_angle(_tong_l_pivot.rotation.z, tl, minf(1.0, delta * 12.0))
 		_tong_r_pivot.rotation.z = lerp_angle(_tong_r_pivot.rotation.z, tr, minf(1.0, delta * 12.0))
 
-	# 5. 弹反预告光环
+	# 6. 弹反预告光环
 	if _warn_ring != null and _warn_ring_mat != null:
-		var show_warn: bool = is_telegraphing and not is_defeated
+		var show_warn: bool = is_telegraphing and is_parryable and not is_defeated
 		_warn_ring.visible = show_warn
 		if show_warn:
 			var pulse: float = 0.96 + 0.14 * sin(_anim_time * 22.0)

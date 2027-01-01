@@ -675,7 +675,7 @@ layout_mode = 2
 size_flags_horizontal = 3
 theme_override_colors/font_color = Color(1.0, 0.78, 0.44, 1)
 theme_override_font_size = 13
-text = "倒悬巡轨（撞开关翻舱引爆 3+ 电容箱！）"
+text = "倒悬巡轨（Y 摇铃翻舱 → 3+ 电容箱预告爆炸！）"
 horizontal_alignment = 2
 
 [node name="TopRight" type="VBoxContainer" parent="HUD"]
@@ -697,5 +697,5 @@ text = "R 秒重打 (100/100)"
 layout_mode = 2
 theme_override_colors/font_color = Color(0.94, 0.86, 0.72, 0.94)
 theme_override_font_size = 13
-text = "B猛撞(≥5.5)/D-60射开关翻舱 · RT荡中央环够顶180° · X/J打断抢闸 · LB弹弧 · B+LB脱轨"
+text = "箱子可踩当跳台 · B+LB 弹飞落箱(-8HP) · Y 摇铃翻舱(真空须站地) · 3+ 箱 0.9s 预告爆炸 · X/J 打断摇铃 · LB 弹弧"
 horizontal_alignment = 2

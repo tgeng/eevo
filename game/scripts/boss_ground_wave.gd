@@ -2,9 +2,9 @@ class_name BossGroundWave
 extends EnemyProjectile
 
 ## #1 Boss「铆钉滚筒兽」高跳砸地放出的贴地金波
-## 继承自 EnemyProjectile，但显式设 can_swallow = false：
+## 继承自 EnemyProjectile，按 D-87 显式设 can_parry = false 与 can_swallow = false：
 ## - 单跳 A 即可轻松跃过
-## - LB 精准弹反可消波 + 回满蓝 + 1 爆槽，但绝不会误触 D-60 吞弹 0.25x 慢镜！
+## - 不可被轻/重弹反或缩钟格挡，只能跳躲（命中扣 1 HP）
 ## - 沿地面 x ∈ [arena_min_x, arena_max_x] 平滑前进，触墙消散，不因碰到地板提前销毁。
 
 var dir_x: float = 1.0
@@ -16,12 +16,14 @@ var _pulse_time: float = 0.0
 
 
 func _init() -> void:
+	can_parry = false
 	can_swallow = false
 	damage = 1
 
 
 func _ready() -> void:
 	add_to_group(&"enemy_projectiles")
+	can_parry = false
 	can_swallow = false
 	_life = 4.0
 	velocity = Vector3(dir_x * speed, 0.0, 0.0)

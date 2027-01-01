@@ -1,11 +1,14 @@
 class_name EnemyProjectile
 extends Area3D
 
-## 铜锤练习偶吐出的慢速可弹反光弹（复用为 D-60 玩家吞弹反吐光弹）
-## - LB 精准弹反窗内碰到 → 被主角吞入钟内（原弹销毁，不再自动反弹）
+## 铜锤练习偶吐出的慢速可弹反光弹（复用为 D-60 玩家吞弹反吐光弹 · D-87 弹反总规）
+## - can_parry = false（如 BossGroundWave 地波）→ 不可弹反、不可格挡，只能跳躲
+## - 仅轻弹反（LB）可在精准弹反窗内把 can_swallow = true 的炮弹吞入钟内（原弹销毁，进入 D-60 时停）
+## - 重弹反（B+LB）无法捕获炮弹，仅能将其震碎弹开（无吞弹、无爆槽、无时停）
 ## - 轻态缩钟（LB 过期后）→ 扣 45% 能量硬扛不掉血；纯黑铁球（B/F 无 LB）不再挡弹，直接受伤！
 ## - 玩家 360° 选向反吐后（is_player_reflected = true）→ 伤敌 2 HP + 震退 + 击碎脆墙，撞实墙或超时销毁
 
+@export var can_parry: bool = true
 @export var can_swallow: bool = true
 var velocity: Vector3 = Vector3(-6.4, 0.0, 0.0)
 var owner_enemy: Node3D = null

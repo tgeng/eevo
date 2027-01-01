@@ -314,20 +314,49 @@ func _run_checks() -> void:
 	for p in get_nodes_in_group(&"enemy_projectiles"):
 		p.queue_free()
 
-	# 6. ★ D-60 吞弹真时停 + 短保护帧（0.08s 仍须连弹 3 次！）+ 默认瞄准 Boss 与 ±18° 辅助瞄准 + 反吐 4 HP 直伤 + 0.8s 短晕（绝不进 pinball_vulnerable！）
+	# 6. ★ D-87 弹反总规（地波无视轻/重弹反扣 1 HP；炮弹仅轻 LB 捕获，重 B+LB 震碎不吞弹）+ D-60 吞弹真时停 + 短保护帧（0.08s 仍须连弹 3 次！）+ 默认瞄准 Boss 与 ±18° 辅助瞄准 + 反吐 4 HP 直伤 + 0.8s 短晕（绝不进 pinball_vulnerable！）
 	Engine.time_scale = 1.0
 	_clear_inputs()
 	boss.global_position = Vector3(8.0, 2.0, 0.0)
 	player.reset_for_playground(Vector3(-4.0, 0.85, 0.0))
 	player.facing = -1.0 # 故意背对 Boss，验证无方向键默认自动锁向 Boss！
+	var d87_wave := BossGroundWave.new()
+	scene.add_child(d87_wave)
+	d87_wave.setup_wave(-1.0, 8.5, boss, -19.0, 19.0)
+	_assert(not d87_wave.can_parry and not d87_wave.can_swallow, "D-87: BossGroundWave must be unparryable & unswallowable")
+	player.hp = 5
+	player._invuln_timer = 0.0
 	player._parry_window_timer = 0.24
 	player._parry_tier = &"light"
+	_assert(player.receive_projectile(d87_wave) == "hit" and player.hp == 4, "D-87: BossGroundWave must ignore LIGHT parry and deal 1 HP hit")
+	player.hp = 5
+	player._invuln_timer = 0.0
+	player._parry_window_timer = 0.24
+	player._parry_tier = &"heavy"
+	_assert(player.receive_projectile(d87_wave) == "hit" and player.hp == 4, "D-87: BossGroundWave must ignore HEAVY parry and deal 1 HP hit")
+	d87_wave.queue_free()
+	# 等待地波受伤 hitstop (0.04s -> time_scale=0.08) 结束后再严格校验重钟拒捕不触发时停
+	await create_timer(0.10, true, false, true).timeout
+	Engine.time_scale = 1.0
+
+	player.hp = 5
+	player._invuln_timer = 0.0
+	player.normal_energy = 30.0
+	player.overcharge_energy = 0.0
+	player._parry_window_timer = 0.24
+	player._parry_tier = &"heavy"
 	var test_proj := EnemyProjectile.new()
 	test_proj.can_swallow = true
 	test_proj.velocity = Vector3(-9.0, 0.0, 0.0)
+	var heavy_reject_res: String = player.receive_projectile(test_proj)
+	_assert(heavy_reject_res == "blocked" and not player.has_swallowed_projectile and is_equal_approx(Engine.time_scale, 1.0), "D-87: Heavy parry (B+LB) must NOT capture swallowable projectile")
+	_assert(player.hp == 5 and is_equal_approx(player.overcharge_energy, 0.0) and is_equal_approx(player.normal_energy, 30.0), "D-87: Heavy parry block must deal 0 HP dmg and grant NO refill/overcharge")
+
+	player._parry_window_timer = 0.24
+	player._parry_tier = &"light"
 	var swallow_res: String = player.receive_projectile(test_proj)
 	test_proj.free()
-	_assert(swallow_res == "parried" and player.has_swallowed_projectile and is_equal_approx(Engine.time_scale, 0.0), "D-60 swallow must freeze time_scale == 0.0")
+	_assert(swallow_res == "parried" and player.has_swallowed_projectile and is_equal_approx(Engine.time_scale, 0.0), "D-60 swallow with LIGHT parry must freeze time_scale == 0.0")
 	_assert(player._invuln_timer <= 0.10, "Parry success i-frames must stay short (<= 0.10s) so 3-shot volleys require 3 parries (got %.2f)" % player._invuln_timer)
 	var auto_aim: Vector3 = player._get_swallow_aim_dir()
 	var expect_dir: Vector3 = (boss.get_hit_center() - player.global_position).normalized()

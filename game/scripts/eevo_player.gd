@@ -2764,7 +2764,7 @@ func _check_projectile_parry() -> void:
 		if not (node is EnemyProjectile) or not is_instance_valid(node) or node.is_queued_for_deletion():
 			continue
 		var proj := node as EnemyProjectile
-		if proj.is_player_reflected or proj.is_reflected:
+		if proj.is_player_reflected or proj.is_reflected or not proj.can_parry:
 			continue
 		var hit_c: Vector3 = proj.get_hit_center() if proj.has_method("get_hit_center") else proj.global_position
 		var dist: float = p_pos.distance_to(Vector2(hit_c.x, hit_c.y))
@@ -2773,7 +2773,8 @@ func _check_projectile_parry() -> void:
 			best_proj = proj
 	if best_proj != null:
 		var handled: String = receive_projectile(best_proj)
-		if handled == "parried":
+		# 重钟 (B+LB) 震碎可吞炮弹时返回 "blocked"，一并销毁防止残留连帧重复响铃
+		if handled == "parried" or handled == "blocked":
 			best_proj.queue_free()
 
 
@@ -3165,14 +3166,31 @@ func _fire_swallowed_projectile(dir: Vector2) -> EnemyProjectile:
 func receive_projectile(proj: EnemyProjectile) -> String:
 	if current_state == MoveState.RESPAWN:
 		return "blocked"
-	# Priority 1: 精准弹反窗（BELL_TUCK / IRON_BALL / LB+RB 冲刺全部生效！）
-	# 仅 can_swallow == true 的抛射物触发 D-60 吞弹慢镜；贴地金波等不可吞震波只回满蓝 + 1 爆槽 + 消波！
+	# D-87：地波等不可弹反抛射物（can_parry = false）绕过全部弹反/缩钟格挡，只能跳躲（仅狂欢态或无敌帧免伤）
+	var can_parry_proj: bool = true
+	if "can_parry" in proj:
+		can_parry_proj = bool(proj.can_parry)
+	if not can_parry_proj:
+		if _pinball_rally_active or _invuln_timer > 0.0:
+			return "blocked"
+		var wave_knock_x: float = signf(proj.velocity.x) if absf(proj.velocity.x) > 0.1 else -1.0
+		take_damage(1, Vector3(wave_knock_x, 0.45, 0.0), &"unparryable_wave")
+		state_feedback.emit("地波无法弹反！请跳躲！", Color(1.0, 0.42, 0.28))
+		return "hit"
+	# Priority 1: 精准弹反窗（D-87：炮弹仅轻弹反 LB 可捕获进 D-60 时停；重钟 B+LB 仅震碎弹开，无吞弹/无爆槽/无时停）
+	# 非吞弹型可弹反抛射物（can_parry == true, can_swallow == false）仍走满蓝 + 1 爆槽消弹
 	if _parry_window_timer > 0.0:
 		var allow_swallow: bool = true
 		if "can_swallow" in proj:
 			allow_swallow = bool(proj.can_swallow)
 		var tier: StringName = get_active_parry_tier()
 		if allow_swallow:
+			if tier == &"heavy":
+				if audio_chime != null:
+					audio_chime.play_iron_clang()
+				camera_shake_requested.emit(0.16, 0.12)
+				state_feedback.emit("重钟(B+LB)无法捕获炮弹！请单按 LB 轻弹反！", Color(1.0, 0.68, 0.28))
+				return "blocked"
 			_trigger_parry_success(null, false, tier)
 			_begin_projectile_swallow()
 		else:

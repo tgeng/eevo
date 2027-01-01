@@ -202,36 +202,58 @@ func _run_checks() -> void:
 	_assert(boss.state == BossRollerBeetle.BossState.FLIPPED and boss.hp == 19, "Slide crash must flip boss and deal 3 crash core dmg (22->19)")
 	_assert(not scene.shutters_l_active and not boss.shutters_active_l, "P2 slide crash into raised ClampShutter_L must slam shutter open!")
 
-	# 10. 贴地金波 can_swallow == false：弹反不触吞弹慢镜，满蓝+1爆槽
-	# 先等待步骤 9 撞墙顿帧自然结束（避免残留 0.08 顿帧干扰吞弹慢镜断言）
+	# 10. D-87 贴地金波 can_parry == false & can_swallow == false：无视轻 LB 与重 B+LB 弹反，均扣 1 HP！
+	# 先等待步骤 9 撞墙顿帧自然结束（避免残留 0.08 顿帧干扰断言）
 	await create_timer(0.12, true, false, true).timeout
 	Engine.time_scale = 1.0
-	player.normal_energy = 20.0
-	player.overcharge_energy = 0.0
-	player._parry_window_timer = 0.25
 	var wave := BossGroundWave.new()
 	scene.add_child(wave)
 	wave.setup_wave(-1.0, 8.5, boss, -10.2, 10.2)
-	var wave_res: String = player.receive_projectile(wave)
-	_assert(wave_res == "parried", "Ground wave parry must return parried")
-	_assert(not player.has_swallowed_projectile and not is_equal_approx(Engine.time_scale, 0.0), "Ground wave (can_swallow=false) must NOT trigger D-60 swallow time-freeze")
-	_assert(is_equal_approx(player.normal_energy, 100.0) and is_equal_approx(player.overcharge_energy, 100.0), "Ground wave parry must refill blue + 1 overcharge")
+	_assert(not wave.can_parry and not wave.can_swallow, "BossGroundWave must have can_parry == false and can_swallow == false (D-87)")
+	player.normal_energy = 20.0
+	player.overcharge_energy = 0.0
+	player.hp = EevoPlayer.MAX_HP
+	player._invuln_timer = 0.0
+	player._parry_window_timer = 0.25
+	player._parry_tier = &"light"
+	var wave_light_res: String = player.receive_projectile(wave)
+	_assert(wave_light_res == "hit" and player.hp == EevoPlayer.MAX_HP - 1, "D-87: Ground wave must bypass LIGHT parry and deal 1 HP hit")
+	_assert(not player.has_swallowed_projectile and not is_equal_approx(Engine.time_scale, 0.0), "D-87: Ground wave must NOT trigger swallow time-freeze (0.0)")
+	_assert(is_equal_approx(player.normal_energy, 20.0) and is_equal_approx(player.overcharge_energy, 0.0), "D-87: Ground wave must NOT refill blue or grant overcharge")
+	player.hp = EevoPlayer.MAX_HP
+	player._invuln_timer = 0.0
+	player._parry_window_timer = 0.25
+	player._parry_tier = &"heavy"
+	var wave_heavy_res: String = player.receive_projectile(wave)
+	_assert(wave_heavy_res == "hit" and player.hp == EevoPlayer.MAX_HP - 1, "D-87: Ground wave must bypass HEAVY parry and deal 1 HP hit")
+	_assert(not player.has_swallowed_projectile and not is_equal_approx(Engine.time_scale, 0.0), "D-87: Heavy parry vs ground wave must NOT trigger swallow time-freeze (0.0)")
+	_assert(is_equal_approx(player.normal_energy, 20.0) and is_equal_approx(player.overcharge_energy, 0.0), "D-87: Heavy parry vs ground wave must NOT refill blue or grant overcharge")
 	wave.queue_free()
+	player.hp = EevoPlayer.MAX_HP
+	player._invuln_timer = 0.0
 	await create_timer(0.12, true, false, true).timeout
 	Engine.time_scale = 1.0
 
-	# 11. ★ 高光 2：火星铆钉弹 can_swallow == true → 吞弹 + 反吐 1 击必碎铜箍瓷盖
+	# 11. ★ 高光 2（D-87）：火星铆钉弹 can_swallow == true → 重钟 B+LB 仅震碎不吞弹，轻 LB 吞弹 + 反吐 1 击必碎铜箍瓷盖
 	boss.force_retry_reset()
 	boss.wake_up(true)
 	player.normal_energy = 20.0
 	player.overcharge_energy = 0.0
+	player.hp = EevoPlayer.MAX_HP
+	player._invuln_timer = 0.0
 	player._parry_window_timer = 0.25
+	player._parry_tier = &"heavy"
 	var rivet := EnemyProjectile.new()
 	rivet.can_swallow = true
 	rivet.velocity = Vector3(-6.4, 0.0, 0.0)
+	var rivet_heavy_res: String = player.receive_projectile(rivet)
+	_assert(rivet_heavy_res == "blocked" and not player.has_swallowed_projectile and is_equal_approx(Engine.time_scale, 1.0), "D-87: Heavy parry (B+LB) must NOT capture swallowable rivet spark")
+	_assert(player.hp == EevoPlayer.MAX_HP and is_equal_approx(player.normal_energy, 20.0) and is_equal_approx(player.overcharge_energy, 0.0), "D-87: Heavy parry vs rivet must take 0 HP dmg and grant NO refill/overcharge")
+	player._parry_window_timer = 0.25
+	player._parry_tier = &"light"
 	var rivet_res: String = player.receive_projectile(rivet)
 	rivet.free()
-	_assert(rivet_res == "parried" and player.has_swallowed_projectile and is_equal_approx(Engine.time_scale, 0.0), "Rivet spark (can_swallow=true) must trigger D-60 swallow true time-freeze (0.0)")
+	_assert(rivet_res == "parried" and player.has_swallowed_projectile and is_equal_approx(Engine.time_scale, 0.0), "Rivet spark (can_swallow=true) with LIGHT parry must trigger D-60 swallow true time-freeze (0.0)")
 	player._clear_swallow_state()
 	_assert(is_equal_approx(Engine.time_scale, 1.0), "Clearing swallow state must restore time_scale=1.0")
 	var spit_hit: bool = boss.take_damage(2, Vector3.RIGHT, true, true, &"swallow_shot")

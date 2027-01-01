@@ -1,25 +1,21 @@
 extends Node3D
 
-## F10 · 04「声呐铁鹭 Boss」（潜压测漏鹭 · D-75 去皮重写总控）
-## 场地：32.0m × 15.0m 湿润蓝绿舱底剖面厅（凉青钢舱壁 + 透视双 10.5m 铜质蒸汽主管）
+## F10 · 04「声呐铁鹭 Boss」（潜压测漏鹭 · 升级版总控）
+## 场地：32.0m × 15.0m 湿润蓝绿舱底剖面厅（凉青钢舱壁 + 透视双 10.5m 铜质蒸汽管：左蒸汽管 / 右蒸汽管）
 ##
-## 核心机制闭环（彻底移除扫雷 10×6 网格、1~8 数字、BFS 展开与红旗！）：
-## - 2 条地下发光铜质蒸汽主管（西/东各 10.5m），透过地板剖面直接可见
-## - 10 枚甲板鼓包：真鼓包（白汽黄铜，Y 声呐透亮金核连向地下暗管并预热 4.0s）vs 哑灰假鼓包（踩上噗嗤喷灰煤烟轻微打滑，0 扣血！）
-## - 左/右壁 2 块 ORANGE_BOUNCE 橙色弹性墙垫（把失衡打滑铁鹭直接弹回横扫暗管！）
-## - 中层 y=5.0m 钢栅廊道 + 连续垂直钢柱直通地板剖面 → P2 1.0g 真空态（开伞零升力）中按 Y 声呐经钢骨传导照穿上下！
-## - 4 大反击：
-##   1. X/J 走砍 2 HP + pogo
-##   2. B 压封实包挤出青白浮游压力核（0.6s 红闪期额外 +1 爆槽），0.4s 宽容 LB 吞入 D-60（5 HP + 0.85s 眩晕，或隔空点爆远处预热管）
-##   3. Y 声呐（0 耗蓝，预热 4.0s + 2.5s 冷却）+ LT 一键微爆全场全部预热暗管（1 爆槽）
-##   4. ★ B+LB 重钟震滑铁鹭撞橙墙横扫预热 10.5m 暗管链爆（首爆 8 HP + 连锁 5 HP/颗，单波封顶 18 HP！）
+## 本轮玩感升级：
+## - 管道标签改用大白话「左蒸汽管 / 右蒸汽管」，左右蒸汽阀手轮 + 连续发光铜导管直插地下管槽！
+## - 开战/重开自动播放 ~1.2s 无害蒸汽预演（左蒸汽管亮脉波并喷出淡白汽柱，1 秒看懂机关会竖直喷气！）
+## - 爆炸判定大幅加宽加高：每枚鼓包喷柱高 6.2m × 左右 ±3.8m（连锁脉波横跨整条蒸汽管！），配醒目琥珀白蒸汽柱 + 震屏 + 咝轰音效！
+## - Y 声呐扫过亮青波环直穿甲板，真鼓包点亮高耸脉动金色光柱，哑灰假鼓包显出暗裂煤烟盖！
+## - 兼容 D-87：地面涟漪 / 泄压喷泉全为 can_parry=false（走位/跳跃躲避）；高抛铆钉弹 / 蒸汽罐保持 can_swallow=true（LB 轻弹反 D-60）！
 
 const CAM_BASE_POS := Vector3(0.0, 6.2, 26.8)
 const CAM_FOV: float = 44.0
 
 const PIPE_SPAN: float = 10.5
-const WEST_PIPE_CENTER_X: float = -7.25 # [-12.5, -2.0]
-const EAST_PIPE_CENTER_X: float = 7.25  # [2.0, 12.5]
+const WEST_PIPE_CENTER_X: float = -7.25 # [-12.5, -2.0] 左蒸汽管
+const EAST_PIPE_CENTER_X: float = 7.25  # [2.0, 12.5]  右蒸汽管
 const PIPE_Y: float = -1.18
 
 const PREHEAT_DURATION: float = 4.0
@@ -31,6 +27,12 @@ const CORE_SWALLOW_REACH: float = 3.85
 const CORE_LB_LENIENT_WINDOW: float = 0.40
 const CORE_DRIFT_SPEED: float = 5.0
 const CORE_LIFETIME: float = 4.8
+
+# 慷慨的爆炸判定盒：竖直蒸汽柱高 6.2m × 左右 ±3.8m
+const BLAST_PILLAR_HEIGHT: float = 6.2
+const BLAST_HALF_WIDTH: float = 3.8
+
+const INTRO_PREVIEW_DURATION: float = 1.2
 
 const PIPE_CHAIN_FIRST_DMG: int = 8
 const PIPE_CHAIN_EXTRA_DMG: int = 5
@@ -81,7 +83,7 @@ enum LumpState { IDLE, RED_WARN, COOLDOWN }
 
 # 机关核心数据
 var lumps: Array[Dictionary] = []
-var pipes: Array[Dictionary] = [] # [0] West 10.5m, [1] East 10.5m
+var pipes: Array[Dictionary] = [] # [0] 左蒸汽管 10.5m, [1] 右蒸汽管 10.5m
 var floating_cores: Array[Dictionary] = []
 var vacuum_active: bool = false
 var last_sonar_lit_count: int = 0
@@ -89,7 +91,16 @@ var last_pipe_chain_damage: int = 0
 var last_dummy_soot_count: int = 0
 var last_heron_self_blast: bool = false
 
-# 钢柱骨传导材质缓存
+# 开场 1.2s 无害蒸汽预演状态
+var intro_preview_active: bool = false
+var intro_preview_has_run: bool = false
+var intro_preview_dealt_damage: bool = false
+var intro_preview_elapsed: float = 0.0
+var _intro_preview_vented: bool = false
+var _intro_preview_pulse: MeshInstance3D = null
+var _intro_preview_nodes: Array[Node] = []
+
+# 钢柱骨传导材质缓存与运行状态
 var _structure_mats: Array[StandardMaterial3D] = []
 var _structure_pulse_timer: float = 0.0
 var _skid_hit_pipes: Dictionary = {}
@@ -108,6 +119,7 @@ var _hitstop_active: bool = false
 var _hp_pips: Array[ColorRect] = []
 var _popup_font: SystemFont = null
 var _quit_confirm_timer: float = 0.0
+var _pulse_anim_time: float = 0.0
 var _env_p1_bg := Color(0.11, 0.24, 0.27)
 var _env_p2_bg := Color(0.05, 0.13, 0.18)
 var _env_p1_amb := Color(0.58, 0.78, 0.80)
@@ -159,9 +171,10 @@ func _ready() -> void:
 	_cache_structure_materials()
 	_build_bilge_cutaway_visuals()
 	reset_arena_state()
+	play_intro_pipe_preview()
 	_refresh_player_hud()
 	_refresh_boss_hud()
-	_show_toast("04 · 声呐铁鹭 Boss：Y 声呐辨真预热 4s · B 压实包抽核 · B+LB 撞橙墙扫管链爆！", Color(0.98, 0.88, 0.42))
+	_show_toast("看地上左/右蒸汽管！Y 照管子 · B 挤核 · LB 吞弹 · B+LB 滑撞橙墙炸整条管！", Color(0.98, 0.88, 0.42))
 
 
 func _exit_tree() -> void:
@@ -184,11 +197,13 @@ func _unhandled_input(event: InputEvent) -> void:
 
 
 func _physics_process(delta: float) -> void:
+	_pulse_anim_time += delta
+	_tick_intro_pipe_preview(delta)
+
 	if _suppress_lt_empty_toast_timer > 0.0:
 		_suppress_lt_empty_toast_timer = maxf(0.0, _suppress_lt_empty_toast_timer - delta)
 
 	if player != null and is_instance_valid(player):
-		# P2 1.0g 真空：强制开伞零升力（不修改 eevo_player.gd）
 		if vacuum_active and player.in_vacuum and player.current_state == EevoPlayer.MoveState.GLIDE:
 			player.velocity.y = maxf(player.velocity.y - player.gravity_strength * 0.65 * delta, -26.0)
 
@@ -224,7 +239,6 @@ func _process(delta: float) -> void:
 		_show_toast("1.5 秒内再按一次 Esc / Start 退出", Color(1.0, 0.82, 0.36))
 
 
-## 检测玩家 B 压封鼓包 / 0.4s 宽容 LB 吞浮游压力核 / LT 一键微爆全场预热暗管
 func _handle_player_arena_inputs(delta: float) -> void:
 	_core_lb_buffer_timer = maxf(0.0, _core_lb_buffer_timer - delta)
 
@@ -240,24 +254,123 @@ func _handle_player_arena_inputs(delta: float) -> void:
 	var ult_just: bool = ult_down and not _ult_was_down
 	_ult_was_down = ult_down
 
-	# 1. LT 升级：若有预热暗管且玩家 >= 1 格爆槽，抢先拦截为全场预热暗管微爆！
 	if ult_just and player.overcharge_energy >= EevoPlayer.ULTIMATE_COST - 0.001 and not get_preheated_pipe_ids().is_empty():
 		trigger_lt_detonate_preheated()
 
-	# 2. LB 0.4s 宽容窗口吞浮游青白压力核
 	if tuck_just:
 		_core_lb_buffer_timer = CORE_LB_LENIENT_WINDOW
 		try_swallow_floating_core(player.global_position)
 	elif _core_lb_buffer_timer > 0.0:
 		try_swallow_floating_core(player.global_position)
 
-	# 3. 单独按 B（避免抢 B+LB 重钟组合键！）→ 压封身旁真鼓包挤出浮游压力核
 	if iron_just and not tuck_down:
 		try_seal_nearest_lump(player.global_position)
 
 
 ## ------------------------------------------------------------
-## 场景几何构建：双 10.5m 铜质蒸汽主管（地板剖面直视）+ 10 枚甲板鼓包
+## 爆炸判定公共助手（6.2m 竖直蒸汽柱 × 左右 ±3.8m）
+## ------------------------------------------------------------
+
+func is_point_in_lump_blast(world_pos: Vector3, lump_x: float) -> bool:
+	return absf(world_pos.x - lump_x) <= BLAST_HALF_WIDTH and world_pos.y >= -0.5 and world_pos.y <= BLAST_PILLAR_HEIGHT
+
+
+func is_point_in_pipe_blast(world_pos: Vector3, pipe_id: int) -> bool:
+	if pipe_id < 0 or pipe_id >= pipes.size():
+		return false
+	var p: Dictionary = pipes[pipe_id]
+	return (
+		world_pos.x >= float(p["min_x"]) - BLAST_HALF_WIDTH
+		and world_pos.x <= float(p["max_x"]) + BLAST_HALF_WIDTH
+		and world_pos.y >= -0.5
+		and world_pos.y <= BLAST_PILLAR_HEIGHT
+	)
+
+
+## 单喷口竖直爆柱对铁鹭的宽容伤害判定（±3.8m × 6.2m，跳起或蹲高台也能炸到！）
+func check_geyser_hit_boss(lump_x: float, damage: int = 8, source: StringName = &"geyser_blast") -> int:
+	if boss == null or not is_instance_valid(boss) or boss.is_defeated:
+		return 0
+	var feet_hit: bool = is_point_in_lump_blast(boss.global_position, lump_x)
+	var center_hit: bool = is_point_in_lump_blast(boss.get_hit_center(), lump_x)
+	if not feet_hit and not center_hit:
+		return 0
+	var dealt: int = boss.apply_damage_with_phase_lock(damage, source)
+	if dealt > 0:
+		boss.on_pipe_chain_blast(1, dealt, Vector3(lump_x, 0.0, 0.0), boss.state == BossMinesweeper.BossState.SKIDDING)
+	return dealt
+
+
+## ------------------------------------------------------------
+## 开场 ~1.2s 无害蒸汽预演（左蒸汽管脉波 + 竖直淡白汽柱）
+## ------------------------------------------------------------
+
+func play_intro_pipe_preview() -> void:
+	_clear_intro_preview()
+	intro_preview_active = true
+	intro_preview_has_run = true
+	intro_preview_dealt_damage = false
+	intro_preview_elapsed = 0.0
+	_intro_preview_vented = false
+
+	var pulse := MeshInstance3D.new()
+	var sph := SphereMesh.new()
+	sph.radius = 0.56
+	sph.height = 1.12
+	pulse.mesh = sph
+	var pmat := StandardMaterial3D.new()
+	pmat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	pmat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	pmat.albedo_color = Color(0.76, 0.98, 1.0, 0.95)
+	pulse.set_surface_override_material(0, pmat)
+	pulse.position = Vector3(-12.5, PIPE_Y, 0.55)
+	if bilge_root != null:
+		bilge_root.add_child(pulse)
+	else:
+		add_child(pulse)
+	_intro_preview_pulse = pulse
+	_intro_preview_nodes.append(pulse)
+
+	if pipes.size() > 0:
+		pipes[0]["flash_timer"] = INTRO_PREVIEW_DURATION
+	if audio_chime != null:
+		audio_chime.play_beetle_steam_chug()
+
+
+func _tick_intro_pipe_preview(delta: float) -> void:
+	if not intro_preview_active:
+		return
+	intro_preview_elapsed += delta
+	var t: float = clampf(intro_preview_elapsed / INTRO_PREVIEW_DURATION, 0.0, 1.0)
+	if _intro_preview_pulse != null and is_instance_valid(_intro_preview_pulse):
+		_intro_preview_pulse.position.x = lerpf(-12.5, -2.0, minf(1.0, t * 1.45))
+		_intro_preview_pulse.scale = Vector3.ONE * (1.0 + 0.35 * sin(t * 20.0))
+
+	if not _intro_preview_vented and intro_preview_elapsed >= 0.42:
+		_intro_preview_vented = true
+		for i in range(lumps.size()):
+			var l: Dictionary = lumps[i]
+			if int(l["pipe_id"]) == 0 and bool(l["is_real"]):
+				_spawn_steam_geyser_vfx(Vector3(float(l["x"]), 0.0, 0.25), 0.95, true)
+		_spawn_popup("蒸汽会竖直喷起! (预演无伤)", Vector3(-7.25, 2.2, 0.65), Color(0.78, 0.98, 1.0))
+		if audio_chime != null:
+			audio_chime.play_beetle_steam_chug()
+
+	if intro_preview_elapsed >= INTRO_PREVIEW_DURATION:
+		_clear_intro_preview()
+
+
+func _clear_intro_preview() -> void:
+	intro_preview_active = false
+	_intro_preview_pulse = null
+	for n in _intro_preview_nodes:
+		if n != null and is_instance_valid(n):
+			n.queue_free()
+	_intro_preview_nodes.clear()
+
+
+## ------------------------------------------------------------
+## 场景几何构建：左/右蒸汽管 + 发光黄铜阀门与连续铜导管 + 10 枚鼓包（金色信标 vs 暗裂煤烟盖）
 ## ------------------------------------------------------------
 
 func _cache_structure_materials() -> void:
@@ -285,65 +398,83 @@ func _build_bilge_cutaway_visuals() -> void:
 	pipes.clear()
 
 	var brass_mat := StandardMaterial3D.new()
-	brass_mat.albedo_color = Color(0.84, 0.64, 0.28)
+	brass_mat.albedo_color = Color(0.88, 0.68, 0.28)
 	brass_mat.metallic = 0.78
-	brass_mat.roughness = 0.28
+	brass_mat.roughness = 0.26
+
+	var valve_glow_mat := StandardMaterial3D.new()
+	valve_glow_mat.albedo_color = Color(1.0, 0.78, 0.26)
+	valve_glow_mat.emission_enabled = true
+	valve_glow_mat.emission = Color(1.0, 0.68, 0.16)
+	valve_glow_mat.emission_energy_multiplier = 2.0
+
+	var riser_copper_mat := StandardMaterial3D.new()
+	riser_copper_mat.albedo_color = Color(0.86, 0.48, 0.20)
+	riser_copper_mat.metallic = 0.78
+	riser_copper_mat.roughness = 0.28
+	riser_copper_mat.emission_enabled = true
+	riser_copper_mat.emission = Color(0.96, 0.56, 0.18)
+	riser_copper_mat.emission_energy_multiplier = 0.75
 
 	var flange_mat := StandardMaterial3D.new()
 	flange_mat.albedo_color = Color(0.46, 0.34, 0.20)
 	flange_mat.metallic = 0.72
 	flange_mat.roughness = 0.38
 
+	var crack_mat := StandardMaterial3D.new()
+	crack_mat.albedo_color = Color(0.08, 0.09, 0.10)
+	crack_mat.roughness = 0.96
+
 	# 1. 地板剖面暗青舱底空腔背景板
 	var cavity_mesh := MeshInstance3D.new()
 	var cav_box := BoxMesh.new()
-	cav_box.size = Vector3(31.6, 2.2, 0.4)
+	cav_box.size = Vector3(31.6, 2.35, 0.4)
 	cavity_mesh.mesh = cav_box
-	cavity_mesh.position = Vector3(0.0, -1.15, -0.55)
+	cavity_mesh.position = Vector3(0.0, -1.18, -0.55)
 	var cav_mat := StandardMaterial3D.new()
-	cav_mat.albedo_color = Color(0.05, 0.14, 0.17)
+	cav_mat.albedo_color = Color(0.04, 0.13, 0.16)
 	cav_mat.roughness = 0.90
 	cavity_mesh.set_surface_override_material(0, cav_mat)
 	bilge_root.add_child(cavity_mesh)
 
-	# 2. 双 10.5m 发光铜质蒸汽主管（西/东）
+	# 2. 双 10.5m 发光铜质蒸汽管（左蒸汽管 / 右蒸汽管）+ 发光黄铜阀门直通地下管槽！
 	var pipe_specs: Array[Dictionary] = [
-		{"id": 0, "cx": WEST_PIPE_CENTER_X, "name": "WestSteamMain"},
-		{"id": 1, "cx": EAST_PIPE_CENTER_X, "name": "EastSteamMain"},
+		{"id": 0, "cx": WEST_PIPE_CENTER_X, "name": "LeftSteamPipe", "label": "左蒸汽管"},
+		{"id": 1, "cx": EAST_PIPE_CENTER_X, "name": "RightSteamPipe", "label": "右蒸汽管"},
 	]
 	for spec in pipe_specs:
 		var pid: int = int(spec["id"])
 		var cx: float = float(spec["cx"])
+		var label_txt: String = String(spec["label"])
 
 		var main_node := Node3D.new()
 		main_node.name = String(spec["name"])
-		main_node.position = Vector3(cx, PIPE_Y, -0.10)
+		main_node.position = Vector3(cx, PIPE_Y, -0.06)
 		bilge_root.add_child(main_node)
 
 		var pipe_mat := StandardMaterial3D.new()
-		pipe_mat.albedo_color = Color(0.76, 0.42, 0.18)
-		pipe_mat.metallic = 0.78
-		pipe_mat.roughness = 0.30
+		pipe_mat.albedo_color = Color(0.82, 0.46, 0.20)
+		pipe_mat.metallic = 0.80
+		pipe_mat.roughness = 0.28
 		pipe_mat.emission_enabled = true
-		pipe_mat.emission = Color(0.95, 0.56, 0.18)
-		pipe_mat.emission_energy_multiplier = 0.55
+		pipe_mat.emission = Color(1.0, 0.60, 0.18)
+		pipe_mat.emission_energy_multiplier = 0.72
 
 		var tube := MeshInstance3D.new()
 		var cyl := CylinderMesh.new()
-		cyl.top_radius = 0.42
-		cyl.bottom_radius = 0.42
+		cyl.top_radius = 0.44
+		cyl.bottom_radius = 0.44
 		cyl.height = PIPE_SPAN
 		tube.mesh = cyl
 		tube.rotation.z = deg_to_rad(90.0)
 		tube.set_surface_override_material(0, pipe_mat)
 		main_node.add_child(tube)
 
-		# 管道接缝黄铜法兰环
 		for fx in [-5.1, -2.5, 0.0, 2.5, 5.1]:
 			var flange := MeshInstance3D.new()
 			var f_cyl := CylinderMesh.new()
-			f_cyl.top_radius = 0.54
-			f_cyl.bottom_radius = 0.54
+			f_cyl.top_radius = 0.56
+			f_cyl.bottom_radius = 0.56
 			f_cyl.height = 0.22
 			flange.mesh = f_cyl
 			flange.rotation.z = deg_to_rad(90.0)
@@ -351,21 +482,61 @@ func _build_bilge_cutaway_visuals() -> void:
 			flange.set_surface_override_material(0, flange_mat)
 			main_node.add_child(flange)
 
-		# 管道压力标识牌
+		# 左右两端黄铜蒸汽阀 + 连续发光铜立管直通甲板与地下管槽！
+		for side in [-1.0, 1.0]:
+			var vx: float = side * (PIPE_SPAN * 0.5 - 0.12)
+			var riser := MeshInstance3D.new()
+			var r_cyl := CylinderMesh.new()
+			r_cyl.top_radius = 0.22
+			r_cyl.bottom_radius = 0.26
+			r_cyl.height = 2.05
+			riser.mesh = r_cyl
+			riser.position = Vector3(vx, 0.96, 0.06)
+			riser.set_surface_override_material(0, riser_copper_mat)
+			main_node.add_child(riser)
+
+			# 黄铜阀门手轮 + 发光压力芯
+			var wheel := MeshInstance3D.new()
+			var w_tor := TorusMesh.new()
+			w_tor.inner_radius = 0.34
+			w_tor.outer_radius = 0.46
+			wheel.mesh = w_tor
+			wheel.position = Vector3(vx, 1.98, 0.34)
+			wheel.set_surface_override_material(0, brass_mat)
+			main_node.add_child(wheel)
+
+			var spoke_h := MeshInstance3D.new()
+			var sh_box := BoxMesh.new()
+			sh_box.size = Vector3(0.78, 0.08, 0.08)
+			spoke_h.mesh = sh_box
+			spoke_h.position = Vector3(vx, 1.98, 0.34)
+			spoke_h.set_surface_override_material(0, brass_mat)
+			main_node.add_child(spoke_h)
+
+			var bulb := MeshInstance3D.new()
+			var b_sph := SphereMesh.new()
+			b_sph.radius = 0.17
+			b_sph.height = 0.34
+			bulb.mesh = b_sph
+			bulb.position = Vector3(vx, 1.98, 0.40)
+			bulb.set_surface_override_material(0, valve_glow_mat)
+			main_node.add_child(bulb)
+
 		var p_lbl := Label3D.new()
-		p_lbl.text = ("西主管 10.5m" if pid == 0 else "东主管 10.5m")
-		p_lbl.font_size = 28
-		p_lbl.pixel_size = 0.011
-		p_lbl.outline_size = 6
-		p_lbl.outline_modulate = Color(0.03, 0.06, 0.08, 0.95)
-		p_lbl.modulate = Color(0.98, 0.80, 0.44)
-		p_lbl.position = Vector3(0.0, -0.78, 0.42)
+		p_lbl.text = label_txt
+		p_lbl.font_size = 34
+		p_lbl.pixel_size = 0.012
+		p_lbl.outline_size = 8
+		p_lbl.outline_modulate = Color(0.03, 0.06, 0.08, 0.96)
+		p_lbl.modulate = Color(1.0, 0.86, 0.46)
+		p_lbl.position = Vector3(0.0, -0.82, 0.48)
 		if _popup_font != null:
 			p_lbl.font = _popup_font
 		main_node.add_child(p_lbl)
 
 		pipes.append({
 			"id": pid,
+			"label": label_txt,
 			"center_x": cx,
 			"min_x": cx - PIPE_SPAN * 0.5,
 			"max_x": cx + PIPE_SPAN * 0.5,
@@ -375,26 +546,34 @@ func _build_bilge_cutaway_visuals() -> void:
 			"flash_timer": 0.0,
 		})
 
-	# 3. 10 枚甲板鼓包（真鼓包白汽黄铜 + 哑灰假鼓包）
+	# 3. 10 枚甲板鼓包（真鼓包：亮铜导管 + 高耸脉动金色信标；哑灰假包：暗裂煤烟盖！）
 	var lump_cyl := CylinderMesh.new()
-	lump_cyl.top_radius = 0.54
-	lump_cyl.bottom_radius = 0.72
-	lump_cyl.height = 0.34
+	lump_cyl.top_radius = 0.56
+	lump_cyl.bottom_radius = 0.76
+	lump_cyl.height = 0.36
 
 	var core_sph := SphereMesh.new()
-	core_sph.radius = 0.28
-	core_sph.height = 0.56
+	core_sph.radius = 0.30
+	core_sph.height = 0.60
+
+	var beacon_cyl := CylinderMesh.new()
+	beacon_cyl.top_radius = 0.24
+	beacon_cyl.bottom_radius = 0.44
+	beacon_cyl.height = 4.6
 
 	var conduit_box := BoxMesh.new()
-	conduit_box.size = Vector3(0.18, 1.25, 0.14)
+	conduit_box.size = Vector3(0.24, 1.38, 0.18)
 
 	var ring_torus := TorusMesh.new()
 	ring_torus.inner_radius = 0.62
-	ring_torus.outer_radius = 0.78
+	ring_torus.outer_radius = 0.82
 
 	var steam_mesh := SphereMesh.new()
-	steam_mesh.radius = 0.16
-	steam_mesh.height = 0.32
+	steam_mesh.radius = 0.18
+	steam_mesh.height = 0.36
+
+	var crack_box := BoxMesh.new()
+	crack_box.size = Vector3(0.86, 0.06, 0.09)
 
 	for i in range(LUMP_POSITIONS.size()):
 		var spec: Dictionary = LUMP_POSITIONS[i]
@@ -418,34 +597,46 @@ func _build_bilge_cutaway_visuals() -> void:
 		root_node.add_child(cap_mesh)
 
 		var core_mat := StandardMaterial3D.new()
-		core_mat.albedo_color = Color(1.0, 0.86, 0.28)
+		core_mat.albedo_color = Color(1.0, 0.88, 0.32)
 		core_mat.emission_enabled = true
 		core_mat.emission = Color(1.0, 0.80, 0.20)
-		core_mat.emission_energy_multiplier = 3.0
+		core_mat.emission_energy_multiplier = 3.2
 
 		var core_mesh := MeshInstance3D.new()
 		core_mesh.mesh = core_sph
-		core_mesh.position = Vector3(0.0, 0.24, 0.0)
+		core_mesh.position = Vector3(0.0, 0.26, 0.0)
 		core_mesh.set_surface_override_material(0, core_mat)
 		core_mesh.visible = false
 		root_node.add_child(core_mesh)
 
-		# 连接地下 10.5m 铜质蒸汽主管的发光导脉（Y 声呐辨真时透亮直指主管！）
+		# Y 声呐照亮后的高耸脉动金色光柱信标！
+		var beacon_mat := StandardMaterial3D.new()
+		beacon_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		beacon_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		beacon_mat.albedo_color = Color(1.0, 0.84, 0.24, 0.38)
+
+		var beacon_mesh := MeshInstance3D.new()
+		beacon_mesh.mesh = beacon_cyl
+		beacon_mesh.position = Vector3(0.0, 2.38, 0.10)
+		beacon_mesh.set_surface_override_material(0, beacon_mat)
+		beacon_mesh.visible = false
+		root_node.add_child(beacon_mesh)
+
+		# 连续发光铜质导管直通地下管槽！
 		var conduit_mat := StandardMaterial3D.new()
 		conduit_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-		conduit_mat.albedo_color = Color(1.0, 0.82, 0.26, 0.25)
+		conduit_mat.albedo_color = Color(1.0, 0.82, 0.26, 0.42)
 		conduit_mat.emission_enabled = true
 		conduit_mat.emission = Color(1.0, 0.72, 0.18)
 		conduit_mat.emission_energy_multiplier = 1.6
 
 		var conduit_mesh := MeshInstance3D.new()
 		conduit_mesh.mesh = conduit_box
-		conduit_mesh.position = Vector3(0.0, -0.78, -0.02)
+		conduit_mesh.position = Vector3(0.0, -0.78, 0.0)
 		conduit_mesh.set_surface_override_material(0, conduit_mat)
 		conduit_mesh.visible = (pid >= 0)
 		root_node.add_child(conduit_mesh)
 
-		# 预警红环 / 预热金环
 		var warn_mat := StandardMaterial3D.new()
 		warn_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 		warn_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
@@ -459,19 +650,34 @@ func _build_bilge_cutaway_visuals() -> void:
 		warn_ring.visible = false
 		root_node.add_child(warn_ring)
 
-		# 细微白汽提示点（真鼓包偶有微汽）
 		var st_mat := StandardMaterial3D.new()
 		st_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-		st_mat.albedo_color = Color(0.92, 0.96, 0.98, 0.44)
+		st_mat.albedo_color = Color(0.92, 0.96, 0.98, 0.48)
 
 		var steam_hint := MeshInstance3D.new()
 		steam_hint.mesh = steam_mesh
-		steam_hint.position = Vector3(0.0, 0.42, 0.0)
+		steam_hint.position = Vector3(0.0, 0.44, 0.0)
 		steam_hint.set_surface_override_material(0, st_mat)
 		steam_hint.visible = init_real
 		root_node.add_child(steam_hint)
 
-		# 哑灰假鼓包被声呐照亮时的灰叉标记（绝非 1~8 数字！）
+		# 哑灰假鼓包暗裂煤烟盖裂缝十字（绝非数字！）
+		var crack_root := Node3D.new()
+		crack_root.position = Vector3(0.0, 0.20, 0.0)
+		var cr_a := MeshInstance3D.new()
+		cr_a.mesh = crack_box
+		cr_a.rotation.y = deg_to_rad(28.0)
+		cr_a.set_surface_override_material(0, crack_mat)
+		crack_root.add_child(cr_a)
+		var cr_b := MeshInstance3D.new()
+		cr_b.mesh = crack_box
+		cr_b.rotation.y = deg_to_rad(-42.0)
+		cr_b.scale = Vector3(0.76, 1.0, 1.0)
+		cr_b.set_surface_override_material(0, crack_mat)
+		crack_root.add_child(cr_b)
+		crack_root.visible = not init_real
+		root_node.add_child(crack_root)
+
 		var dummy_lbl := Label3D.new()
 		dummy_lbl.text = "哑"
 		dummy_lbl.font_size = 34
@@ -503,16 +709,20 @@ func _build_bilge_cutaway_visuals() -> void:
 			"cap_mat": cap_mat,
 			"core_mesh": core_mesh,
 			"core_mat": core_mat,
+			"beacon_mesh": beacon_mesh,
+			"beacon_mat": beacon_mat,
 			"conduit_mesh": conduit_mesh,
 			"conduit_mat": conduit_mat,
 			"warn_ring": warn_ring,
 			"warn_mat": warn_mat,
 			"steam_hint": steam_hint,
+			"crack_root": crack_root,
 			"dummy_mark": dummy_lbl,
 		})
 
 
 func reset_arena_state() -> void:
+	_clear_intro_preview()
 	for core in floating_cores:
 		var n := core.get("node") as Node3D
 		if n != null and is_instance_valid(n):
@@ -543,7 +753,7 @@ func reset_arena_state() -> void:
 
 
 ## ------------------------------------------------------------
-## 鼓包与地下蒸汽主管核心逻辑
+## 鼓包与地下蒸汽管核心逻辑
 ## ------------------------------------------------------------
 
 func get_lump_data(lump_id: int) -> Dictionary:
@@ -580,8 +790,6 @@ func get_preheated_pipe_ids() -> Array[int]:
 	return res
 
 
-## Y 声呐（0 耗蓝）：辨真 + 预热就绪真鼓包 4.0s（ expires 后 2.5s 冷却）
-## P2 1.0g 真空下经 y=5.0m 钢栅廊道 + 垂直钢柱骨传导，无论站在廊道还是甲板均透穿两根暗管！
 func on_player_chime_y() -> void:
 	if player == null or not is_instance_valid(player):
 		return
@@ -590,7 +798,7 @@ func on_player_chime_y() -> void:
 
 func emit_sonar_wave(center_world: Vector3) -> int:
 	_spawn_sonar_ring_vfx(center_world)
-	_structure_pulse_timer = 1.45 if vacuum_active else 0.70
+	_structure_pulse_timer = 1.45 if vacuum_active else 0.75
 
 	var preheated_count: int = 0
 	var cooling_count: int = 0
@@ -611,17 +819,16 @@ func emit_sonar_wave(center_world: Vector3) -> int:
 	last_sonar_lit_count = preheated_count
 	if vacuum_active:
 		if preheated_count > 0:
-			_show_toast("钢柱骨传导声呐！透亮并预热 %d 枚真鼓包（4.0s）· 可 LT 微爆或 B+LB 撞墙链爆！" % preheated_count, Color(0.42, 0.96, 1.0))
+			_show_toast("钢柱骨传导！亮起 %d 根金色信标（4.0s）· 快 LT 微爆或 B+LB 撞橙墙链爆！" % preheated_count, Color(0.42, 0.96, 1.0))
 		elif cooling_count > 0:
-			_show_toast("真鼓包回压冷却中（2.5s）· 稍后再敲 Y", Color(0.76, 0.90, 0.96))
+			_show_toast("蒸汽管回压冷却中（2.5s）· 稍后再敲 Y", Color(0.76, 0.90, 0.96))
 	else:
 		if preheated_count > 0:
-			_show_toast("Y 声呐识真！金核实包预热 %d 枚（4.0s）· 哑灰假包喷烟无伤" % preheated_count, Color(0.46, 0.96, 0.92))
+			_show_toast("Y 照管成功！金光柱点亮 %d 枚真包（4.0s）· 哑灰裂盖无伤" % preheated_count, Color(0.46, 0.96, 0.92))
 	_refresh_boss_hud()
 	return preheated_count
 
 
-## 玩家踩踏鼓包：假鼓包喷无害灰煤烟 + 轻微打滑（0 扣血！）；真鼓包进入 0.6s 红闪提醒按 B 压封！
 func _check_player_step_on_lumps() -> void:
 	if player == null or not is_instance_valid(player) or player.current_state == EevoPlayer.MoveState.RESPAWN:
 		return
@@ -642,7 +849,6 @@ func _check_player_step_on_lumps() -> void:
 				trigger_real_red_warn(i)
 
 
-## 哑灰假鼓包：喷无害灰煤烟 + 搞笑轻滑（严格 0 HP 损伤！）
 func trigger_dummy_soot_puff(lump_id: int, affect_player: bool = true) -> void:
 	if lump_id < 0 or lump_id >= lumps.size():
 		return
@@ -657,12 +863,11 @@ func trigger_dummy_soot_puff(lump_id: int, affect_player: bool = true) -> void:
 		player.velocity.x = slip_dir * 7.2
 		player.velocity.y = maxf(player.velocity.y, 4.2)
 		_spawn_popup("噗嗤! 哑灰假包 (0伤)", pos, Color(0.76, 0.80, 0.82))
-		_show_toast("踩到哑灰假包！喷烟打滑不扣血——快敲 Y 声呐辨真！", Color(0.78, 0.84, 0.86))
+		_show_toast("踩到哑灰裂盖！喷烟打滑不扣血——敲 Y 照管找金光柱！", Color(0.78, 0.84, 0.86))
 	if audio_chime != null:
 		audio_chime.play_beetle_steam_chug()
 
 
-## 真鼓包进入 0.6s 红闪警告：期间按 B 压封额外 +1 爆槽！
 func trigger_real_red_warn(lump_id: int) -> bool:
 	if lump_id < 0 or lump_id >= lumps.size():
 		return false
@@ -679,7 +884,6 @@ func trigger_real_red_warn(lump_id: int) -> bool:
 	return true
 
 
-## B 压封身旁真鼓包 → 弹出青白浮游压力核缓缓飘向玩家（0.6s 红闪期内额外 +1 爆槽！）
 func try_seal_nearest_lump(world_pos: Vector3) -> Dictionary:
 	var best_id: int = -1
 	var best_d: float = SEAL_REACH
@@ -712,7 +916,7 @@ func seal_real_lump(lump_id: int) -> Dictionary:
 	l["warn_timer"] = 0.0
 	l["preheat_timer"] = 0.0
 	l["rearm_cd"] = REARM_COOLDOWN
-	l["is_real"] = false # 已压泄，交由 Boss 后续补埋（若 <2）
+	l["is_real"] = false
 	lumps[lump_id] = l
 	_sync_lump_visual(lump_id)
 
@@ -727,7 +931,7 @@ func seal_real_lump(lump_id: int) -> Dictionary:
 		audio_chime.play_orb_pickup()
 	if granted_oc:
 		_spawn_popup("抢封 +1 爆槽!", spawn_pos, Color(1.0, 0.88, 0.28))
-		_show_toast("0.6s 红闪抢封 +1 爆槽！按 LB 宽容吞入压力核进 D-60（5 HP / 遥控点爆暗管）！", Color(0.46, 0.98, 1.0))
+		_show_toast("红闪抢封 +1 爆槽！按 LB 吞入压力核进 D-60（5 HP / 遥控点爆蒸汽管）！", Color(0.46, 0.98, 1.0))
 	else:
 		_spawn_popup("挤出压力核! 按 LB 吞", spawn_pos, Color(0.48, 0.96, 1.0))
 		_show_toast("挤出青白压力核！0.4s 宽容窗按 LB 吞入 D-60（5 HP + 0.85s 眩晕）！", Color(0.48, 0.96, 1.0))
@@ -798,7 +1002,6 @@ func _tick_floating_cores(delta: float) -> void:
 		n.position.y += sin(float(c["bob"])) * 0.015
 		n.rotation.z += delta * 2.6
 		if float(c["life"]) <= 0.0:
-			# 错过吞核：友好消散，绝不伤人！
 			n.queue_free()
 			floating_cores.remove_at(i)
 		else:
@@ -806,7 +1009,6 @@ func _tick_floating_cores(delta: float) -> void:
 		i -= 1
 
 
-## 0.4s 宽容 LB 窗口吞入浮游青白压力核 -> 进 D-60 真时停（5 HP + 0.85s 眩晕 / 遥控爆暗管！）
 func try_swallow_floating_core(world_pos: Vector3) -> bool:
 	var best_idx: int = -1
 	var best_d: float = CORE_SWALLOW_REACH
@@ -836,11 +1038,10 @@ func try_swallow_floating_core(world_pos: Vector3) -> bool:
 		player.gain_overcharge(1)
 		player._begin_projectile_swallow()
 	_spawn_popup("吞入压力核! D-60", fx_pos, Color(0.46, 0.98, 1.0))
-	_show_toast("成功吞入压力核！D-60 瞄准铁鹭轰 5 HP + 0.85s 眩晕，或隔空点爆远处预热暗管！", Color(0.46, 0.98, 1.0))
+	_show_toast("成功吞入压力核！D-60 瞄准铁鹭轰 5 HP + 0.85s 眩晕，或隔空点爆蒸汽管！", Color(0.46, 0.98, 1.0))
 	return true
 
 
-## LT 升级：耗 1 格爆槽一键微爆全场所有已预热暗管！
 func trigger_lt_detonate_preheated() -> int:
 	var pre_pipes: Array[int] = get_preheated_pipe_ids()
 	if pre_pipes.is_empty():
@@ -863,26 +1064,27 @@ func trigger_lt_detonate_preheated() -> int:
 				l["is_real"] = false
 				lumps[i] = l
 				_sync_lump_visual(i)
-				_spawn_steam_geyser_vfx(Vector3(float(l["x"]), 0.0, 0.2), 1.0)
+				_spawn_steam_geyser_vfx(Vector3(float(l["x"]), 0.0, 0.25), 1.05, false)
 				consumed_lumps += 1
 		if pid >= 0 and pid < pipes.size():
-			pipes[pid]["flash_timer"] = 0.55
+			pipes[pid]["flash_timer"] = 0.65
+			_spawn_pipe_shockwave_vfx(pid)
 
 	var dmg: int = LT_PIPE_MINIBLAST_DUAL if pre_pipes.size() >= 2 else LT_PIPE_MINIBLAST_SINGLE
 	if audio_chime != null:
 		audio_chime.play_ultimate_blast()
 		audio_chime.play_heavy_clash_boom()
+		audio_chime.play_beetle_steam_chug()
 	if boss != null and is_instance_valid(boss) and not boss.is_defeated:
 		var dealt: int = boss.apply_damage_with_phase_lock(dmg, &"lt_pipe_miniblast")
 		boss.apply_stun(1.0, Vector3.UP)
-		_spawn_popup("LT 全管微爆 -%d!" % dealt, boss.get_hit_center() + Vector3(0.0, 1.4, 0.0), Color(0.42, 0.98, 1.0))
-	_on_camera_shake(0.36, 0.24)
-	_show_toast("LT 全场暗管微爆！引爆 %d 条主管（%d 枚实包），造成 %d HP + 眩晕！" % [pre_pipes.size(), consumed_lumps, dmg], Color(0.42, 0.98, 1.0))
+		_spawn_popup("LT 爆管 -%d!" % dealt, boss.get_hit_center() + Vector3(0.0, 1.4, 0.0), Color(0.42, 0.98, 1.0))
+	_on_camera_shake(0.44, 0.26)
+	_show_toast("LT 蒸汽管微爆！引爆 %d 条管（%d 枚实包），造成 %d HP + 眩晕！" % [pre_pipes.size(), consumed_lumps, dmg], Color(0.42, 0.98, 1.0))
 	_refresh_boss_hud()
 	return dmg
 
 
-## 引爆单条 10.5m 蒸汽主管的全部预热鼓包（首爆 8 HP + 连锁 5 HP/颗，单波严格封顶 18 HP！）
 func trigger_pipe_chain(pipe_id: int, source: StringName = &"skid_chain", respect_skid_cap: bool = false) -> int:
 	if pipe_id < 0 or pipe_id >= pipes.size():
 		return 0
@@ -914,24 +1116,29 @@ func trigger_pipe_chain(pipe_id: int, source: StringName = &"skid_chain", respec
 		l["is_real"] = false
 		lumps[lid] = l
 		_sync_lump_visual(lid)
-		_spawn_steam_geyser_vfx(Vector3(float(l["x"]), 0.0, 0.25), 1.35 + float(k) * 0.14)
+		_spawn_steam_geyser_vfx(Vector3(float(l["x"]), 0.0, 0.28), 1.0 + float(k) * 0.08, false)
 	avg_x /= float(chain_count)
-	pipes[pipe_id]["flash_timer"] = 0.72
+	pipes[pipe_id]["flash_timer"] = 0.85
+	_spawn_pipe_shockwave_vfx(pipe_id)
 	last_pipe_chain_damage = capped_dmg
 
 	if audio_chime != null:
 		audio_chime.play_heavy_clash_boom()
+		audio_chime.play_beetle_steam_chug()
+	_on_camera_shake(0.56, 0.30)
+
+	var pname: String = String(pipes[pipe_id].get("label", "蒸汽管"))
 	if capped_dmg > 0 and boss != null and is_instance_valid(boss) and not boss.is_defeated:
 		var dealt: int = boss.apply_damage_with_phase_lock(capped_dmg, source)
 		var keep_skid: bool = (source == &"skid_chain" and boss.state == BossMinesweeper.BossState.SKIDDING)
 		boss.on_pipe_chain_blast(chain_count, dealt, Vector3(avg_x, 0.0, 0.0), keep_skid)
-		_show_toast("10.5m 暗管链爆 ×%d 枚！造成 %d HP（封顶 %d）！" % [chain_count, capped_dmg, PIPE_CHAIN_MAX_CAP], Color(1.0, 0.48, 0.18))
+		_show_toast("%s 链爆 ×%d 枚！轰掉铁鹭 %d HP（封顶 %d）！" % [pname, chain_count, capped_dmg, PIPE_CHAIN_MAX_CAP], Color(1.0, 0.48, 0.18))
 	_refresh_boss_hud()
 	return capped_dmg
 
 
 ## ------------------------------------------------------------
-## Boss 交互回调（补埋 / 听包啄包 / P2 跃砸 / 橙墙反弹 / 打滑扫管）
+## Boss 交互回调（扇扫引爆 / 泄压喷泉 / 三足震醒 / 补埋 / 听包啄包 / 橙墙反弹）
 ## ------------------------------------------------------------
 
 func on_boss_skid_started() -> void:
@@ -959,7 +1166,87 @@ func trigger_orange_wall_bounce_fx(normal_x: float) -> void:
 		pad.trigger_bounce(pad.global_position + Vector3(normal_x * 0.3, -1.0, 0.0), Vector3(normal_x, 0.0, 0.0))
 
 
-## SEED_SEAM_PRESSURE：若现存真鼓包 < 2 则补充（严禁破坏或覆盖任何正在预热的真鼓包！）
+## 听诊声波扇扫经过 x：碰到任何 Y 预热实包就将其当场引爆为 ±3.8m × 6.2m 蒸汽柱！
+func on_heron_scan_cross_x(scan_x: float, already_hit: Dictionary) -> int:
+	var ignited: int = 0
+	for i in range(lumps.size()):
+		if already_hit.has(i):
+			continue
+		var l: Dictionary = lumps[i]
+		if not bool(l["is_real"]) or float(l["preheat_timer"]) <= 0.0:
+			continue
+		if absf(float(l["x"]) - scan_x) <= 1.35:
+			already_hit[i] = true
+			ignited += 1
+			var lx: float = float(l["x"])
+			l["preheat_timer"] = 0.0
+			l["warn_timer"] = 0.0
+			l["state"] = LumpState.COOLDOWN
+			l["rearm_cd"] = REARM_COOLDOWN
+			l["is_real"] = false
+			lumps[i] = l
+			_sync_lump_visual(i)
+			_spawn_steam_geyser_vfx(Vector3(lx, 0.0, 0.28), 1.08, false)
+			if audio_chime != null:
+				audio_chime.play_heavy_clash_boom()
+				audio_chime.play_beetle_steam_chug()
+			_on_camera_shake(0.46, 0.24)
+			var dealt: int = check_geyser_hit_boss(lx, PIPE_CHAIN_FIRST_DMG, &"scan_ignited_blast")
+			if dealt > 0:
+				_spawn_popup("声波扫爆 -%d!" % dealt, Vector3(lx, 2.2, 0.55), Color(1.0, 0.56, 0.16))
+				_show_toast("铁鹭自己的声波扫爆了预热鼓包！反伤 %d HP！" % dealt, Color(1.0, 0.86, 0.28))
+			else:
+				_spawn_popup("扫爆喷汽!", Vector3(lx, 2.0, 0.55), Color(1.0, 0.78, 0.30))
+			_refresh_boss_hud()
+	return ignited
+
+
+## 泄压喷泉冲起时：若穿过预热实包就放大成 ±3.8m × 6.2m 蒸汽柱并可反伤铁鹭！
+func on_geyser_column_erupted(geyser_x: float) -> void:
+	_spawn_steam_geyser_vfx(Vector3(geyser_x, 0.0, 0.24), 1.0, false)
+	if audio_chime != null:
+		audio_chime.play_beetle_steam_chug()
+	_on_camera_shake(0.24, 0.16)
+	for i in range(lumps.size()):
+		var l: Dictionary = lumps[i]
+		if bool(l["is_real"]) and float(l["preheat_timer"]) > 0.0 and absf(float(l["x"]) - geyser_x) <= 2.2:
+			var lx: float = float(l["x"])
+			l["preheat_timer"] = 0.0
+			l["state"] = LumpState.COOLDOWN
+			l["rearm_cd"] = REARM_COOLDOWN
+			l["is_real"] = false
+			lumps[i] = l
+			_sync_lump_visual(i)
+			check_geyser_hit_boss(lx, PIPE_CHAIN_FIRST_DMG, &"geyser_chain_boss")
+			_refresh_boss_hud()
+
+
+## 三足连踏震响：震醒 nearby 冷却完或哑灰的蒸汽管槽位为实包（严禁覆盖正在预热的实包！）
+func on_heron_drum_shift_lumps(boss_x: float, beat_idx: int) -> int:
+	var woken: int = 0
+	for i in range(lumps.size()):
+		var l: Dictionary = lumps[i]
+		if int(l["pipe_id"]) < 0:
+			continue
+		if bool(l["is_real"]) or float(l["preheat_timer"]) > 0.0:
+			continue
+		if absf(float(l["x"]) - boss_x) <= 6.2 or beat_idx >= 3:
+			if float(l["rearm_cd"]) <= 0.6:
+				l["is_real"] = true
+				l["state"] = LumpState.IDLE
+				l["rearm_cd"] = 0.0
+				lumps[i] = l
+				_sync_lump_visual(i)
+				_spawn_popup("震醒鼓包!", Vector3(float(l["x"]), 0.9, 0.3), Color(1.0, 0.80, 0.30))
+				woken += 1
+				if woken >= 1 and beat_idx < 3:
+					break
+				if get_active_real_lump_count() >= 6:
+					break
+	_refresh_boss_hud()
+	return woken
+
+
 func replenish_real_lumps_if_low() -> int:
 	if get_active_real_lump_count() >= 2:
 		return 0
@@ -991,7 +1278,6 @@ func pick_lump_for_heron_listen(boss_x: float) -> Dictionary:
 	for i in range(lumps.size()):
 		var l: Dictionary = lumps[i]
 		var dx: float = absf(float(l["x"]) - boss_x)
-		# 优先挑附近真鼓包或预热鼓包
 		var prio_bonus: float = -3.0 if (bool(l["is_real"]) and float(l["preheat_timer"]) > 0.0) else (-1.2 if bool(l["is_real"]) else 0.0)
 		var score: float = dx + prio_bonus
 		if score < best_score:
@@ -1002,7 +1288,6 @@ func pick_lump_for_heron_listen(boss_x: float) -> Dictionary:
 	return {"id": best_id, "x": float(lumps[best_id]["x"])}
 
 
-## 铁鹭啄包：若啄中 Y 预热实包 → 当场自爆管链（8~18 HP）！假包喷烟咳嗽，未预热实包安全泄汽
 func on_heron_peck_lump(lump_id: int) -> String:
 	if lump_id < 0 or lump_id >= lumps.size():
 		return "none"
@@ -1017,10 +1302,9 @@ func on_heron_peck_lump(lump_id: int) -> String:
 		last_heron_self_blast = true
 		var dmg: int = trigger_pipe_chain(int(l["pipe_id"]), &"heron_self_blast", false)
 		_spawn_popup("骗啄自爆 -%d!" % dmg, Vector3(lx, 1.65, 0.5), Color(1.0, 0.52, 0.16))
-		_show_toast("漂亮！铁鹭被骗啄中预热实包，自爆主管损失 %d HP！" % dmg, Color(1.0, 0.86, 0.28))
+		_show_toast("漂亮！铁鹭啄中预热实包，蒸汽管爆裂损失 %d HP！" % dmg, Color(1.0, 0.86, 0.28))
 		return "self_blast"
 
-	# 未预热实包：铁鹭安全泄汽给玩家提示
 	l["rearm_cd"] = REARM_COOLDOWN
 	lumps[lump_id] = l
 	_sync_lump_visual(lump_id)
@@ -1032,7 +1316,7 @@ func on_heron_peck_lump(lump_id: int) -> String:
 func on_heron_overhead_slam(boss_x: float) -> void:
 	for i in range(lumps.size()):
 		var l: Dictionary = lumps[i]
-		if bool(l["is_real"]) and float(l["preheat_timer"]) > 0.0 and absf(float(l["x"]) - boss_x) <= 1.85:
+		if bool(l["is_real"]) and float(l["preheat_timer"]) > 0.0 and absf(float(l["x"]) - boss_x) <= BLAST_HALF_WIDTH:
 			trigger_pipe_chain(int(l["pipe_id"]), &"overhead_self_blast", false)
 			return
 
@@ -1040,12 +1324,10 @@ func on_heron_overhead_slam(boss_x: float) -> void:
 func _check_boss_skid_pipe_hits() -> void:
 	if boss == null or not is_instance_valid(boss) or boss.is_defeated or boss.state != BossMinesweeper.BossState.SKIDDING:
 		return
-	var bx: float = boss.global_position.x
 	for pid in get_preheated_pipe_ids():
 		if _skid_hit_pipes.has(pid):
 			continue
-		var p: Dictionary = pipes[pid]
-		if bx >= float(p["min_x"]) - 0.8 and bx <= float(p["max_x"]) + 0.8:
+		if is_point_in_pipe_blast(boss.global_position, pid):
 			_skid_hit_pipes[pid] = true
 			trigger_pipe_chain(pid, &"skid_chain", true)
 
@@ -1056,12 +1338,12 @@ func _check_reflected_projectile_pipe_hits() -> void:
 		if proj == null or not is_instance_valid(proj) or not proj.is_player_reflected:
 			continue
 		var ppos: Vector3 = proj.global_position
-		if ppos.y > 1.8:
+		if ppos.y > 2.4:
 			continue
 		for i in range(lumps.size()):
 			var l: Dictionary = lumps[i]
 			if bool(l["is_real"]) and float(l["preheat_timer"]) > 0.0 and int(l["pipe_id"]) >= 0:
-				if absf(ppos.x - float(l["x"])) <= 1.05:
+				if absf(ppos.x - float(l["x"])) <= 1.35:
 					trigger_pipe_chain(int(l["pipe_id"]), &"d60_remote_pipe", false)
 					proj.queue_free()
 					return
@@ -1082,7 +1364,6 @@ func _tick_lumps_and_pipes(delta: float) -> void:
 		if float(l["preheat_timer"]) > 0.0:
 			l["preheat_timer"] = maxf(0.0, float(l["preheat_timer"]) - delta)
 			if float(l["preheat_timer"]) <= 0.0 and bool(l["is_real"]):
-				# 预热 4.0s 结束 -> 自动进入 2.5s 冷却
 				l["rearm_cd"] = REARM_COOLDOWN
 			dirty = true
 		elif float(l["rearm_cd"]) > 0.0:
@@ -1095,14 +1376,24 @@ func _tick_lumps_and_pipes(delta: float) -> void:
 			l["warn_timer"] = maxf(0.0, float(l["warn_timer"]) - delta)
 			dirty = true
 			if float(l["warn_timer"]) <= 0.0:
-				# 0.6s 红闪到期未按 B 封压 -> 小蒸汽喷口弹开（轻惩 1 HP）
 				l["state"] = LumpState.COOLDOWN
 				l["rearm_cd"] = REARM_COOLDOWN
 				l["preheat_timer"] = 0.0
-				_spawn_steam_geyser_vfx(Vector3(float(l["x"]), 0.0, 0.25), 0.75)
-				if player != null and is_instance_valid(player) and absf(player.global_position.x - float(l["x"])) <= 1.25 and player.global_position.y <= 1.4:
+				var lx: float = float(l["x"])
+				_spawn_steam_geyser_vfx(Vector3(lx, 0.0, 0.25), 0.92, false)
+				check_geyser_hit_boss(lx, PIPE_CHAIN_FIRST_DMG, &"lump_pop_boss")
+				if player != null and is_instance_valid(player) and absf(player.global_position.x - lx) <= 1.25 and player.global_position.y <= 1.4:
 					player.take_damage(1, Vector3(0.0, 0.9, 0.0), &"lump_pop")
 				_refresh_boss_hud()
+
+		# 金色信标柱呼吸脉动！
+		var beacon := l["beacon_mesh"] as MeshInstance3D
+		if beacon != null and beacon.visible:
+			var pulse: float = 0.92 + 0.18 * sin(_pulse_anim_time * 9.0 + float(i) * 0.9)
+			beacon.scale = Vector3(pulse, 1.0 + 0.08 * sin(_pulse_anim_time * 6.0), pulse)
+			var bmat := l["beacon_mat"] as StandardMaterial3D
+			if bmat != null:
+				bmat.albedo_color.a = 0.30 + 0.20 * absf(sin(_pulse_anim_time * 7.5 + float(i)))
 
 		lumps[i] = l
 		if dirty:
@@ -1119,7 +1410,7 @@ func _tick_lumps_and_pipes(delta: float) -> void:
 				if int(l["pipe_id"]) == i and bool(l["is_real"]) and float(l["preheat_timer"]) > 0.0:
 					has_preheat = true
 					break
-			var target_e: float = 3.8 if float(p["flash_timer"]) > 0.0 else (2.4 if has_preheat else (0.95 if vacuum_active else 0.55))
+			var target_e: float = 4.2 if float(p["flash_timer"]) > 0.0 else (2.7 if has_preheat else (1.15 if vacuum_active else 0.72))
 			mat.emission_energy_multiplier = lerpf(mat.emission_energy_multiplier, target_e, minf(1.0, delta * 9.0))
 
 
@@ -1134,11 +1425,13 @@ func _sync_lump_visual(idx: int) -> void:
 
 	var cap_mat := l["cap_mat"] as StandardMaterial3D
 	var core_mesh := l["core_mesh"] as MeshInstance3D
+	var beacon_mesh := l["beacon_mesh"] as MeshInstance3D
 	var conduit_mesh := l["conduit_mesh"] as MeshInstance3D
 	var conduit_mat := l["conduit_mat"] as StandardMaterial3D
 	var warn_ring := l["warn_ring"] as MeshInstance3D
 	var warn_mat := l["warn_mat"] as StandardMaterial3D
 	var steam_hint := l["steam_hint"] as MeshInstance3D
+	var crack_root := l["crack_root"] as Node3D
 	var dummy_mark := l["dummy_mark"] as Label3D
 
 	if cap_mat != null:
@@ -1146,39 +1439,45 @@ func _sync_lump_visual(idx: int) -> void:
 			cap_mat.albedo_color = Color(0.95, 0.28, 0.16)
 			cap_mat.emission_enabled = true
 			cap_mat.emission = Color(1.0, 0.22, 0.10)
-			cap_mat.emission_energy_multiplier = 2.0
+			cap_mat.emission_energy_multiplier = 2.2
 		elif is_real and preheat > 0.0:
-			cap_mat.albedo_color = Color(0.96, 0.78, 0.28)
+			cap_mat.albedo_color = Color(1.0, 0.82, 0.28)
 			cap_mat.emission_enabled = true
-			cap_mat.emission = Color(1.0, 0.80, 0.22)
-			cap_mat.emission_energy_multiplier = 1.6
+			cap_mat.emission = Color(1.0, 0.82, 0.22)
+			cap_mat.emission_energy_multiplier = 2.0
 		elif is_real:
-			cap_mat.albedo_color = Color(0.76, 0.68, 0.44)
+			cap_mat.albedo_color = Color(0.78, 0.68, 0.42)
 			cap_mat.emission_enabled = false
 		else:
-			cap_mat.albedo_color = Color(0.36, 0.39, 0.40)
+			cap_mat.albedo_color = Color(0.28, 0.30, 0.32)
 			cap_mat.emission_enabled = false
 
 	if core_mesh != null:
 		core_mesh.visible = is_real and (preheat > 0.0 or st == LumpState.RED_WARN)
+
+	if beacon_mesh != null:
+		beacon_mesh.visible = is_real and (preheat > 0.0 or (revealed and float(l["rearm_cd"]) <= 0.0))
 
 	if conduit_mesh != null and conduit_mat != null:
 		var has_pipe: bool = int(l["pipe_id"]) >= 0
 		conduit_mesh.visible = has_pipe and is_real
 		if conduit_mesh.visible:
 			var bright: bool = (preheat > 0.0)
-			conduit_mat.albedo_color = Color(1.0, 0.88, 0.32, 0.90 if bright else 0.30)
-			conduit_mat.emission_energy_multiplier = 3.4 if bright else 0.9
+			conduit_mat.albedo_color = Color(1.0, 0.88, 0.32, 0.96 if bright else 0.45)
+			conduit_mat.emission_energy_multiplier = 3.6 if bright else 1.25
 
 	if warn_ring != null and warn_mat != null:
 		warn_ring.visible = (st == LumpState.RED_WARN or (is_real and preheat > 0.0))
 		if st == LumpState.RED_WARN:
-			warn_mat.albedo_color = Color(1.0, 0.22, 0.14, 0.92)
+			warn_mat.albedo_color = Color(1.0, 0.22, 0.14, 0.94)
 		else:
-			warn_mat.albedo_color = Color(1.0, 0.88, 0.28, 0.72)
+			warn_mat.albedo_color = Color(1.0, 0.88, 0.28, 0.80)
 
 	if steam_hint != null:
 		steam_hint.visible = is_real and float(l["rearm_cd"]) <= 0.0
+
+	if crack_root != null:
+		crack_root.visible = not is_real
 
 	if dummy_mark != null:
 		dummy_mark.visible = (not is_real) and revealed
@@ -1227,7 +1526,6 @@ func _on_boss_defeated() -> void:
 	_refresh_boss_hud()
 
 
-## D-72 / T 键脱战复位（保留 permanently_defeated！）
 func escape_reset() -> void:
 	Engine.time_scale = 1.0
 	_set_vacuum_state(false)
@@ -1239,7 +1537,7 @@ func escape_reset() -> void:
 		player.normal_energy = player.max_normal_energy
 		player.energy_exhausted = false
 		player.stats_changed.emit()
-	_clear_projectiles()
+	_clear_projectiles_and_hazards()
 	if boss != null and is_instance_valid(boss):
 		boss.escape_reset()
 	reset_arena_state()
@@ -1247,7 +1545,6 @@ func escape_reset() -> void:
 	_show_toast("已安全脱战回航（通关记录已保留！）", Color(0.56, 0.96, 1.0))
 
 
-## R 键彻底重打复位（清空通关记录，回 88/88 P1 1.0g 增压）
 func full_retry_reset() -> void:
 	Engine.time_scale = 1.0
 	_set_vacuum_state(false)
@@ -1261,19 +1558,21 @@ func full_retry_reset() -> void:
 		player.energy_exhausted = false
 		player.current_state = EevoPlayer.MoveState.NORMAL
 		player.stats_changed.emit()
-	_clear_projectiles()
+	_clear_projectiles_and_hazards()
 	if boss != null and is_instance_valid(boss):
 		boss.full_retry_reset()
 	reset_arena_state()
+	play_intro_pipe_preview()
 	_refresh_player_hud()
 	_refresh_boss_hud()
-	_show_toast("已重开！声呐铁鹭 88/88 P1 增压舱就绪", Color(0.98, 0.88, 0.42))
+	_show_toast("已重开！声呐铁鹭 88/88 · Y 照管子 · B+LB 滑撞橙墙炸整条管", Color(0.98, 0.88, 0.42))
 
 
-func _clear_projectiles() -> void:
-	for node in get_tree().get_nodes_in_group(&"enemy_projectiles"):
-		if is_instance_valid(node):
-			node.queue_free()
+func _clear_projectiles_and_hazards() -> void:
+	for grp in [&"enemy_projectiles", &"unparryable_hazards"]:
+		for node in get_tree().get_nodes_in_group(grp):
+			if is_instance_valid(node):
+				node.queue_free()
 
 
 func _update_atmosphere(delta: float) -> void:
@@ -1289,7 +1588,6 @@ func _update_atmosphere(delta: float) -> void:
 	if sun_light != null:
 		sun_light.light_energy = lerpf(sun_light.light_energy, 0.72 if vacuum_active else 1.32, minf(1.0, delta * 3.5))
 
-	# 钢栅廊道与垂直立柱骨传导发光脉动
 	for sm in _structure_mats:
 		if _structure_pulse_timer > 0.0:
 			sm.emission_enabled = true
@@ -1341,25 +1639,29 @@ func _on_respawn_flash() -> void:
 	tw.tween_property(flash_overlay, "color:a", 0.0, 0.28)
 
 
+## Y 声呐：双层亮青波环扫穿甲板与地下管槽！
 func _spawn_sonar_ring_vfx(center_pos: Vector3) -> void:
-	var ring := MeshInstance3D.new()
-	var tm := TorusMesh.new()
-	tm.inner_radius = 0.85
-	tm.outer_radius = 1.02
-	ring.mesh = tm
-	ring.rotation.x = deg_to_rad(90.0)
-	var mat := StandardMaterial3D.new()
-	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	mat.albedo_color = Color(0.32, 0.96, 1.0, 0.92)
-	ring.set_surface_override_material(0, mat)
-	add_child(ring)
-	ring.global_position = Vector3(center_pos.x, center_pos.y, 0.45)
-	var tw := create_tween()
-	tw.set_parallel(true)
-	tw.tween_property(ring, "scale", Vector3(11.0, 11.0, 1.0), 0.65).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
-	tw.tween_property(mat, "albedo_color:a", 0.0, 0.65)
-	tw.chain().tween_callback(ring.queue_free)
+	for k in range(2):
+		var ring := MeshInstance3D.new()
+		var tm := TorusMesh.new()
+		tm.inner_radius = 0.84
+		tm.outer_radius = 1.08
+		ring.mesh = tm
+		ring.rotation.x = deg_to_rad(90.0)
+		var mat := StandardMaterial3D.new()
+		mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		mat.albedo_color = Color(0.24, 0.96, 1.0, 0.96) if k == 0 else Color(0.68, 1.0, 0.92, 0.85)
+		ring.set_surface_override_material(0, mat)
+		add_child(ring)
+		ring.global_position = Vector3(center_pos.x, center_pos.y + float(k) * 0.4, 0.55)
+		var target_y: float = PIPE_Y if k == 1 else center_pos.y - 0.6
+		var tw := create_tween()
+		tw.set_parallel(true)
+		tw.tween_property(ring, "scale", Vector3(13.5 + float(k) * 2.0, 13.5 + float(k) * 2.0, 1.0), 0.72).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+		tw.tween_property(ring, "global_position:y", target_y, 0.72).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+		tw.tween_property(mat, "albedo_color:a", 0.0, 0.72)
+		tw.chain().tween_callback(ring.queue_free)
 
 
 func _spawn_soot_cloud_vfx(world_pos: Vector3) -> void:
@@ -1371,7 +1673,7 @@ func _spawn_soot_cloud_vfx(world_pos: Vector3) -> void:
 		puff.mesh = sph
 		var mat := StandardMaterial3D.new()
 		mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-		mat.albedo_color = Color(0.42, 0.44, 0.45, 0.72)
+		mat.albedo_color = Color(0.38, 0.40, 0.42, 0.76)
 		puff.set_surface_override_material(0, mat)
 		add_child(puff)
 		puff.global_position = world_pos + Vector3(randf_range(-0.4, 0.4), 0.1, 0.25)
@@ -1383,26 +1685,98 @@ func _spawn_soot_cloud_vfx(world_pos: Vector3) -> void:
 		tw.chain().tween_callback(puff.queue_free)
 
 
-func _spawn_steam_geyser_vfx(world_pos: Vector3, scale_mult: float) -> void:
-	var geyser := MeshInstance3D.new()
+## 6.2m 高、极具冲击力的琥珀白蒸汽柱 VFX（预演时为淡白青色无伤汽柱！）
+func _spawn_steam_geyser_vfx(world_pos: Vector3, scale_mult: float, is_preview: bool = false) -> void:
+	var h: float = (5.4 if is_preview else BLAST_PILLAR_HEIGHT) * scale_mult
+	var outer := MeshInstance3D.new()
 	var cyl := CylinderMesh.new()
-	cyl.top_radius = 0.72
-	cyl.bottom_radius = 0.28
-	cyl.height = 3.8
-	geyser.mesh = cyl
+	cyl.top_radius = 1.15 if is_preview else 1.85
+	cyl.bottom_radius = 0.52 if is_preview else 0.95
+	cyl.height = h
+	outer.mesh = cyl
+	var omat := StandardMaterial3D.new()
+	omat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	omat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	omat.albedo_color = Color(0.84, 0.96, 1.0, 0.54) if is_preview else Color(1.0, 0.70, 0.22, 0.88)
+	outer.set_surface_override_material(0, omat)
+	add_child(outer)
+	outer.global_position = Vector3(world_pos.x, h * 0.5, 0.36)
+	outer.scale = Vector3(0.45, 0.08, 0.45)
+
+	var core := MeshInstance3D.new()
+	var ccyl := CylinderMesh.new()
+	ccyl.top_radius = 0.55 if is_preview else 0.92
+	ccyl.bottom_radius = 0.30 if is_preview else 0.52
+	ccyl.height = h * 0.96
+	core.mesh = ccyl
+	var cmat := StandardMaterial3D.new()
+	cmat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	cmat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	cmat.albedo_color = Color(0.95, 0.99, 1.0, 0.68) if is_preview else Color(1.0, 0.98, 0.86, 0.96)
+	core.set_surface_override_material(0, cmat)
+	add_child(core)
+	core.global_position = Vector3(world_pos.x, h * 0.48, 0.42)
+	core.scale = Vector3(0.45, 0.08, 0.45)
+
+	var tw := create_tween()
+	tw.set_parallel(true)
+	tw.tween_property(outer, "scale", Vector3(1.05, 1.0, 1.05), 0.18).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+	tw.tween_property(core, "scale", Vector3(1.05, 1.0, 1.05), 0.16).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+	tw.tween_property(omat, "albedo_color:a", 0.0, 0.56 if is_preview else 0.48).set_delay(0.14)
+	tw.tween_property(cmat, "albedo_color:a", 0.0, 0.48 if is_preview else 0.40).set_delay(0.10)
+	tw.chain().tween_callback(func() -> void:
+		if is_instance_valid(outer):
+			outer.queue_free()
+		if is_instance_valid(core):
+			core.queue_free()
+	)
+
+	if is_preview:
+		_intro_preview_nodes.append(outer)
+		_intro_preview_nodes.append(core)
+		return
+
+	# 地面扩散环（直观展示左右 ±3.8m 的慷慨爆风范围！）
+	var ring := MeshInstance3D.new()
+	var tm := TorusMesh.new()
+	tm.inner_radius = 0.72
+	tm.outer_radius = 1.0
+	ring.mesh = tm
+	ring.rotation.x = deg_to_rad(90.0)
+	var rmat := StandardMaterial3D.new()
+	rmat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	rmat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	rmat.albedo_color = Color(1.0, 0.86, 0.36, 0.90)
+	ring.set_surface_override_material(0, rmat)
+	add_child(ring)
+	ring.global_position = Vector3(world_pos.x, 0.25, 0.48)
+	var rtw := create_tween()
+	rtw.set_parallel(true)
+	rtw.tween_property(ring, "scale", Vector3(BLAST_HALF_WIDTH, BLAST_HALF_WIDTH, 1.0), 0.34).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+	rtw.tween_property(rmat, "albedo_color:a", 0.0, 0.36).set_delay(0.08)
+	rtw.chain().tween_callback(ring.queue_free)
+
+
+func _spawn_pipe_shockwave_vfx(pipe_id: int) -> void:
+	if pipe_id < 0 or pipe_id >= pipes.size():
+		return
+	var p: Dictionary = pipes[pipe_id]
+	var bar := MeshInstance3D.new()
+	var bmesh := BoxMesh.new()
+	bmesh.size = Vector3(PIPE_SPAN + BLAST_HALF_WIDTH * 0.6, 0.72, 0.56)
+	bar.mesh = bmesh
 	var mat := StandardMaterial3D.new()
 	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	mat.albedo_color = Color(1.0, 0.84, 0.40, 0.88)
-	geyser.set_surface_override_material(0, mat)
-	add_child(geyser)
-	geyser.global_position = world_pos + Vector3(0.0, 1.8 * scale_mult, 0.35)
-	geyser.scale = Vector3(0.4 * scale_mult, 0.1, 0.4 * scale_mult)
+	mat.albedo_color = Color(1.0, 0.92, 0.58, 0.96)
+	bar.set_surface_override_material(0, mat)
+	add_child(bar)
+	bar.global_position = Vector3(float(p["center_x"]), PIPE_Y, 0.55)
 	var tw := create_tween()
 	tw.set_parallel(true)
-	tw.tween_property(geyser, "scale", Vector3(1.1 * scale_mult, 1.1 * scale_mult, 1.1 * scale_mult), 0.28).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+	tw.tween_property(bar, "scale", Vector3(1.12, 1.8, 1.0), 0.38)
 	tw.tween_property(mat, "albedo_color:a", 0.0, 0.42).set_delay(0.10)
-	tw.chain().tween_callback(geyser.queue_free)
+	tw.chain().tween_callback(bar.queue_free)
 
 
 func _spawn_popup(text: String, world_pos: Vector3, color: Color) -> void:
@@ -1427,7 +1801,7 @@ func _spawn_popup(text: String, world_pos: Vector3, color: Color) -> void:
 
 
 ## ------------------------------------------------------------
-## HUD 刷新（04 · 声呐铁鹭 Boss，零扫雷术语）
+## HUD 刷新（大白话，零扫雷与管工黑话）
 ## ------------------------------------------------------------
 
 func _build_hp_pips() -> void:
@@ -1457,7 +1831,7 @@ func _refresh_player_hud() -> void:
 	if overcharge_label != null:
 		overcharge_label.text = "爆槽 %.1f / %d" % [player.overcharge_energy / 100.0, player.overcharge_max]
 	if state_label != null:
-		state_label.text = "操作：Y 声呐预热 · B 压实包抽核 · LB 吞核/弹反 · LT 全管微爆 · B+LB 撞橙墙扫管 · R 重打"
+		state_label.text = "Y 照管子 · B 挤核 · LB 吞弹 · B+LB 滑撞橙墙炸整条管 · R 重打"
 
 
 func _refresh_boss_hud() -> void:
@@ -1471,7 +1845,7 @@ func _refresh_boss_hud() -> void:
 	if boss_phase_label != null:
 		boss_phase_label.text = "P2 · 1.0g 真空（开伞零升力）" if boss.phase == 2 else "P1 · 1.0g 增压"
 	if pipe_meta_label != null:
-		pipe_meta_label.text = "实包 %d · 已预热 %d · 预热主管 %d/2 · 浮核 %d" % [
+		pipe_meta_label.text = "实包 %d · 已预热 %d · 左/右蒸汽管 %d/2 · 浮核 %d" % [
 			get_active_real_lump_count(),
 			get_preheated_lump_ids().size(),
 			get_preheated_pipe_ids().size(),
