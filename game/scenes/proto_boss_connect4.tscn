@@ -340,12 +340,42 @@ surface_material_override/0 = SubResource("Mat_wall_brass")
 
 [node name="CratesRoot" type="Node3D" parent="HallPivot/BallastRoot"]
 
-[node name="CentralGrappleRing" type="Node3D" parent="."]
-position = Vector3(0.0, -0.5, 0.0)
+[node name="GrappleRings" type="Node3D" parent="HallPivot"]
+
+[node name="CentralGrappleRing" type="Node3D" parent="HallPivot/GrappleRings"]
+position = Vector3(0.0, 0.0, 0.0)
 script = ExtResource("6_grapple")
 
-[node name="UpperGrappleRing" type="Node3D" parent="."]
-position = Vector3(0.0, 4.9, 0.0)
+[node name="UpperGrappleRing" type="Node3D" parent="HallPivot/GrappleRings"]
+position = Vector3(0.0, 5.2, 0.0)
+script = ExtResource("6_grapple")
+
+[node name="LowerGrappleRing" type="Node3D" parent="HallPivot/GrappleRings"]
+position = Vector3(0.0, -5.2, 0.0)
+script = ExtResource("6_grapple")
+
+[node name="LeftGrappleRing" type="Node3D" parent="HallPivot/GrappleRings"]
+position = Vector3(-5.2, 0.0, 0.0)
+script = ExtResource("6_grapple")
+
+[node name="RightGrappleRing" type="Node3D" parent="HallPivot/GrappleRings"]
+position = Vector3(5.2, 0.0, 0.0)
+script = ExtResource("6_grapple")
+
+[node name="DiagBLGrappleRing" type="Node3D" parent="HallPivot/GrappleRings"]
+position = Vector3(-6.2, -5.2, 0.0)
+script = ExtResource("6_grapple")
+
+[node name="DiagBRGrappleRing" type="Node3D" parent="HallPivot/GrappleRings"]
+position = Vector3(6.2, -5.2, 0.0)
+script = ExtResource("6_grapple")
+
+[node name="DiagULGrappleRing" type="Node3D" parent="HallPivot/GrappleRings"]
+position = Vector3(-5.2, 4.4, 0.0)
+script = ExtResource("6_grapple")
+
+[node name="DiagURGrappleRing" type="Node3D" parent="HallPivot/GrappleRings"]
+position = Vector3(5.2, 4.4, 0.0)
 script = ExtResource("6_grapple")
 
 [node name="EscapeZone" type="Area3D" parent="."]
@@ -395,7 +425,7 @@ mesh = SubResource("Mesh_escape_curb")
 surface_material_override/0 = SubResource("Mat_trim_gold")
 
 [node name="BossConnect4" type="CharacterBody3D" parent="."]
-position = Vector3(0.0, 9.4, 0.0)
+position = Vector3(0.0, -3.2, 0.0)
 script = ExtResource("5_boss")
 
 [node name="EevoPlayer" type="CharacterBody3D" parent="."]
@@ -675,7 +705,7 @@ layout_mode = 2
 size_flags_horizontal = 3
 theme_override_colors/font_color = Color(1.0, 0.78, 0.44, 1)
 theme_override_font_size = 13
-text = "倒悬巡轨（Y 摇铃翻舱 → 3+ 电容箱预告爆炸！）"
+text = "低空巡轨（Y 摇铃翻舱 → 3+ 电容箱预告爆炸！）"
 horizontal_alignment = 2
 
 [node name="TopRight" type="VBoxContainer" parent="HUD"]
@@ -693,9 +723,13 @@ theme_override_constants/separation = 6
 layout_mode = 2
 text = "R 秒重打 (100/100)"
 
+[node name="PowerToggleButton" type="Button" parent="HUD/TopRight"]
+layout_mode = 2
+text = "供电：已合闸（无限拉环） [P]"
+
 [node name="HintLabel" type="Label" parent="HUD/TopRight"]
 layout_mode = 2
 theme_override_colors/font_color = Color(0.94, 0.86, 0.72, 0.94)
 theme_override_font_size = 13
-text = "箱子可踩当跳台 · B+LB 弹飞落箱(-8HP) · Y 摇铃翻舱(真空须站地) · 3+ 箱 0.9s 预告爆炸 · X/J 打断摇铃 · LB 弹弧"
+text = "箱子可踩 · B+LB 弹飞落箱(-8HP) · Y 摇铃慢转(转中可 RT 拉环) · P 切换供电/断电高难 · X/J 打断摇铃"
 horizontal_alignment = 2

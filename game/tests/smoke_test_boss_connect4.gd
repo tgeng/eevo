@@ -57,12 +57,26 @@ func _run_checks() -> void:
 	var boss := scene.get_node_or_null("BossConnect4") as BossConnect4
 	var cam := scene.get_node_or_null("Camera3D") as Camera3D
 	var hall_pivot := scene.get_node_or_null("HallPivot") as Node3D
-	var c_ring := scene.get_node_or_null("CentralGrappleRing") as GrappleAnchor
-	var u_ring := scene.get_node_or_null("UpperGrappleRing") as GrappleAnchor
+	var c_ring := scene.get_node_or_null("HallPivot/GrappleRings/CentralGrappleRing") as GrappleAnchor
+	var u_ring := scene.get_node_or_null("HallPivot/GrappleRings/UpperGrappleRing") as GrappleAnchor
 	_assert(player != null and boss != null and cam != null and hall_pivot != null, "Core ballast arena nodes missing")
-	_assert(c_ring != null and u_ring != null, "Central & Upper RT grapple rings must exist")
+	_assert(c_ring != null and u_ring != null, "Central & Upper RT grapple rings must exist inside HallPivot/GrappleRings")
+	var ring_count: int = 0
+	for ch in hall_pivot.find_children("*", "Node3D", true, false):
+		if ch is GrappleAnchor:
+			ring_count += 1
+	_assert(ring_count >= 9, "At least 9 GrappleAnchor rings must exist inside HallPivot (got %d)" % ring_count)
+	_assert(float(scene.FLIP_DURATION) >= 2.0, "FLIP_DURATION must be >= 2.0s for slow readable rotation (got %.2f)" % float(scene.FLIP_DURATION))
+	_assert(boss.global_position.y < 0.0, "BossConnect4 must start at reachable low-mid height (y < 0.0), got y=%.2f" % boss.global_position.y)
 	_assert(not ((boss as Node) is TestEnemy), "BossConnect4 must NOT extend TestEnemy")
 	_assert(get_nodes_in_group(&"spike_hazards").is_empty(), "Arena must have zero spikes (D-40)")
+
+	# 0. 可选战前供电开关校验（默认合闸无限拉环，切换后断电耗蓝）
+	_assert(player.in_power_zone, "Default pre_fight_power_enabled=true must enable player.in_power_zone")
+	scene.call("set_pre_fight_power", false)
+	_assert(not player.in_power_zone, "set_pre_fight_power(false) must disable player.in_power_zone")
+	scene.call("set_pre_fight_power", true)
+	_assert(player.in_power_zone, "set_pre_fight_power(true) must re-enable player.in_power_zone")
 
 	# 1. 去皮肤化 & 无冲刺招式校验
 	_assert(scene.get_node_or_null("HallPivot/BoardRoot") == null, "Legacy BoardRoot must be removed")
@@ -96,6 +110,14 @@ func _run_checks() -> void:
 	_assert(int(scene.get("arc_detonation_count")) == 0, "Zero premature arc detonation on spawn")
 	_assert(int(scene.get("silent_crate_deletions")) == 0, "Zero silent crate deletions allowed")
 
+	# 3b. Boss 常态巡轨必须保持在可达中低空 (y <= 3.5)
+	var max_patrol_y: float = -99.0
+	boss.force_state_for_test(BossConnect4.BossState.PATROL, 2.5)
+	for _f in range(60):
+		await physics_frame
+		max_patrol_y = maxf(max_patrol_y, boss.global_position.y)
+	_assert(max_patrol_y <= 3.5, "Boss must stay reachable (y <= 3.5) during normal PATROL, got max y=%.2f" % max_patrol_y)
+
 	boss.force_state_for_test(BossConnect4.BossState.DORMANT, 0.0)
 
 	# 4. ★ 静止电容箱 MUST 可站立踩踏！（SOLID(0) WallSurface）
@@ -122,6 +144,7 @@ func _run_checks() -> void:
 
 	# B+LB 重钟弹反：0 伤害 + 满蓝 + 爆槽 + 20 m/s 弹飞砸中 Boss 8 HP!
 	scene.call("full_retry_reset")
+	scene.call("set_pre_fight_power", false) # 此项测试正常耗蓝后的回蓝机制
 	boss.force_state_for_test(BossConnect4.BossState.DORMANT, 0.0)
 	boss.global_position = Vector3(6.2, -9.2, 0.0)
 	player.hp = 5
@@ -139,6 +162,7 @@ func _run_checks() -> void:
 		await physics_frame
 	_assert(int(scene.get("crate_launch_boss_hit_count")) >= 1 and boss.hp == 92, "Launched crate hitting Boss must deal 8 HP (hp=%d, hits=%d)" % [boss.hp, int(scene.get("crate_launch_boss_hit_count"))])
 	_assert(boss.stun_timer >= 0.8, "Launched crate hit must stun Boss (stun=%.2f)" % boss.stun_timer)
+	scene.call("set_pre_fight_power", true)
 
 	# 6. ★ Boss 推箱绝不静默删箱！推落后仍存在全部 4 箱（只是解扣下落）
 	scene.call("full_retry_reset")
@@ -320,6 +344,24 @@ func _run_checks() -> void:
 	# 9. 微/低重力接口就绪校验
 	scene.call("set_chamber_gravity", 0.25)
 	_assert(is_equal_approx(float(scene.get("chamber_gravity_ratio")), 0.25) and is_equal_approx(player.gravity_strength, 34.0 * 0.25), "set_chamber_gravity(0.25) must scale player & chamber gravity")
+
+	# 9b. ★ 缓慢旋转期间（is_rotating == true）箱子实时滑落物理校验！
+	scene.call("full_retry_reset")
+	boss.force_state_for_test(BossConnect4.BossState.DORMANT, 0.0)
+	var crate_arr_before: Array = scene.get("crates") as Array
+	var pos_before: Vector2 = (crate_arr_before[0] as Dictionary)["local_pos"] as Vector2
+	scene.call("request_chamber_rotation", 90.0, false, "test_mid_rot_slide")
+	for _f in range(70): # 超过 0.70s warning，进入 is_rotating == true
+		await physics_frame
+		if bool(scene.get("is_rotating")):
+			break
+	_assert(bool(scene.get("is_rotating")), "Chamber must enter is_rotating state after warning")
+	for _f in range(35): # 旋转进行中继续物理推演
+		await physics_frame
+	_assert(bool(scene.get("is_rotating")), "Slow 2.40s rotation must still be rotating mid-test")
+	var crate_arr_mid: Array = scene.get("crates") as Array
+	var pos_mid: Vector2 = (crate_arr_mid[0] as Dictionary)["local_pos"] as Vector2
+	_assert(pos_mid.distance_to(pos_before) > 0.4, "Crates must actively slide/fall DURING rotation (moved=%.2f)" % pos_mid.distance_to(pos_before))
 
 	# 10. 真实翻转 + 38° 分流斜楔 -> 预告倒计时 -> 爆发短路（验证自然玩法闭环）
 	scene.call("full_retry_reset")

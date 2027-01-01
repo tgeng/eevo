@@ -46,6 +46,10 @@ const RAIL_HALF: float = 9.40
 const ARENA_FLOOR_Y: float = -11.0
 const BOSS_WALL_CLEARANCE: float = 1.60
 const BELL_SPIN_WINDUP_SEC: float = 0.75
+const REACHABLE_Y_MIN: float = -8.8
+const REACHABLE_Y_MAX: float = 2.0
+const PHASE_TRANSITION_POS := Vector3(0.0, -1.5, 0.0)
+const DEFEATED_FLOOR_POS := Vector3(0.0, -9.2, 0.0)
 
 const MOVE_CYCLE_P1: Array[StringName] = [
 	&"TONG_SWEEP",
@@ -97,10 +101,12 @@ var _anim_time: float = 0.0
 var _hit_cooldown: float = 0.0
 var _hurt_flash_timer: float = 0.0
 var _move_idx: int = 0
-var _rail_s: float = 0.5 # 顺时针环绕工字轨进度 [0..4): [0,1)=顶 [1,2)=右 [2,3)=底 [3,4)=左
+var _rail_s: float = 2.5 # 顺时针环绕工字轨进度（默认 2.5 低位正立战斗态）
 var _rail_speed: float = 0.34
 var _rail_dir: float = 1.0
-var _target_rail_s: float = 0.5
+var _target_rail_s: float = 2.5
+var _patrol_phase: float = 0.0
+var _shove_target_pos: Vector3 = Vector3(-6.8, 0.5, 0.0)
 var _facing: float = 1.0
 var _hit_done_this_attack: bool = false
 var _orbs_left_in_volley: int = 0
@@ -424,8 +430,10 @@ func reset_boss(start_pos: Vector3) -> void:
 	shoves_fired_count = 0
 	last_damage_source = &""
 	_move_idx = 0
-	_rail_s = 0.5
+	_rail_s = 2.5
 	_rail_dir = 1.0
+	_patrol_phase = 0.0
+	_shove_target_pos = Vector3(-6.8, 0.5, 0.0)
 	_bell_spin_dir_deg = 90.0
 	_bell_wave_progress = 0.0
 	_phase2_triggered = false
@@ -447,7 +455,7 @@ func set_gravity_ratio(g_ratio: float) -> void:
 
 func _reset_visuals() -> void:
 	if _rig != null:
-		_rig.rotation = Vector3(0.0, 0.0, PI) # 默认顶轨倒悬
+		_rig.rotation = Vector3.ZERO # 默认低位正立战斗态
 		_rig.position = Vector3.ZERO
 		_rig.scale = Vector3.ONE
 	if _furnace_mat != null:
@@ -533,7 +541,9 @@ func _enter_state(next_state: BossState, dur: float) -> void:
 				audio_chime.play_orb_pickup()
 			boss_feedback.emit("胸炉电弧双投！LB 吞弹 → D-60 反轰 5 HP / 远程摇铃！", Color(0.46, 0.98, 1.0))
 		BossState.CRATE_SHOVE_MOVE:
-			_target_rail_s = 0.25 if randf() < 0.5 else 0.75
+			var side_x: float = -6.8 if randf() < 0.5 else 6.8
+			_shove_target_pos = Vector3(side_x, clampf(randf_range(-1.5, 2.5), -1.5, 2.5), 0.0)
+			_target_rail_s = 3.5 if side_x < 0.0 else 1.5
 		BossState.CRATE_SHOVE_STRIKE:
 			shoves_fired_count += 1
 			if audio_chime != null:
@@ -590,7 +600,7 @@ func _physics_process(delta: float) -> void:
 
 	if state == BossState.DEFEATED:
 		_bow_progress = minf(1.0, _bow_progress + delta * 1.4)
-		global_position = global_position.lerp(Vector3(0.0, RAIL_HALF - 0.15, 0.0), minf(1.0, delta * 3.0))
+		global_position = global_position.lerp(DEFEATED_FLOOR_POS, minf(1.0, delta * 3.0))
 		_update_visuals(delta)
 		return
 
@@ -601,21 +611,29 @@ func _physics_process(delta: float) -> void:
 	_state_timer -= delta
 	match state:
 		BossState.PATROL:
-			var spd: float = (_rail_speed * (1.28 if phase == 2 else 1.0)) * _rail_dir
-			_rail_s = fposmod(_rail_s + spd * delta, 4.0)
-			global_position = global_position.lerp(rail_s_to_pos(_rail_s), minf(1.0, delta * 7.0))
+			var spd_mult: float = 1.28 if phase == 2 else 1.0
+			_patrol_phase += delta * 1.15 * spd_mult * _rail_dir
+			var px: float = sin(_patrol_phase) * 7.2
+			var py: float = clampf(-3.2 + sin(_patrol_phase * 1.7) * 3.8, REACHABLE_Y_MIN, REACHABLE_Y_MAX)
+			global_position = global_position.lerp(Vector3(px, py, 0.0), minf(1.0, delta * 5.0))
+			_rail_s = 2.5
 			if _state_timer <= 0.0:
 				_advance_next_move()
 		BossState.TONG_WINDUP:
 			var approach_pos: Vector3 = global_position
 			if _player_ref != null:
-				approach_pos = Vector3(clampf(_player_ref.global_position.x - _facing * 2.6, -RAIL_HALF, RAIL_HALF), clampf(_player_ref.global_position.y + 0.6, -RAIL_HALF, RAIL_HALF), 0.0)
+				approach_pos = Vector3(
+					clampf(_player_ref.global_position.x - _facing * 2.6, -RAIL_HALF, RAIL_HALF),
+					clampf(_player_ref.global_position.y + 0.6, REACHABLE_Y_MIN, REACHABLE_Y_MAX),
+					0.0
+				)
 			global_position = global_position.lerp(approach_pos, minf(1.0, delta * 4.5))
 			if _state_timer <= 0.0:
 				_enter_state(BossState.TONG_SWEEP, 0.44)
 		BossState.TONG_SWEEP:
 			# 原地广角机械钳横扫（非冲刺！仅轻微前探 2.8 m/s）
 			global_position.x = clampf(global_position.x + _facing * 2.8 * delta, -RAIL_HALF, RAIL_HALF)
+			global_position.y = clampf(global_position.y, REACHABLE_Y_MIN, REACHABLE_Y_MAX)
 			if not _hit_done_this_attack and _is_close_to_player(3.1):
 				_hit_done_this_attack = true
 				_damage_player_if_unparried(Vector3(_facing, 0.35, 0.0))
@@ -637,10 +655,8 @@ func _physics_process(delta: float) -> void:
 			if _state_timer <= 0.0 and _orbs_left_in_volley <= 0:
 				_enter_state(BossState.PATROL, 0.90 if phase == 1 else 0.60)
 		BossState.CRATE_SHOVE_MOVE:
-			var tpos: Vector3 = rail_s_to_pos(_target_rail_s)
-			global_position = global_position.move_toward(tpos, 11.5 * delta)
-			_rail_s = _target_rail_s
-			if global_position.distance_to(tpos) < 0.35 or _state_timer <= 0.0:
+			global_position = global_position.move_toward(_shove_target_pos, 11.5 * delta)
+			if global_position.distance_to(_shove_target_pos) < 0.35 or _state_timer <= 0.0:
 				_enter_state(BossState.CRATE_SHOVE_STRIKE, 0.52)
 		BossState.CRATE_SHOVE_STRIKE:
 			if _state_timer <= 0.0:
@@ -667,7 +683,7 @@ func _physics_process(delta: float) -> void:
 			if stun_timer <= 0.0 and _state_timer <= 0.0:
 				_enter_state(BossState.PATROL, 0.80)
 		BossState.PHASE_TRANSITION:
-			global_position = global_position.lerp(Vector3(0.0, RAIL_HALF, 0.0), minf(1.0, delta * 8.0))
+			global_position = global_position.lerp(PHASE_TRANSITION_POS, minf(1.0, delta * 8.0))
 			if _state_timer <= 0.0:
 				request_phase2_overdrive.emit()
 				_enter_state(BossState.PATROL, 0.90)
@@ -877,22 +893,26 @@ func get_state_label() -> String:
 		BossState.PHASE_TRANSITION:
 			return "半血过载！即将 180° 翻转加落 2 箱！"
 		_:
-			return "倒悬巡轨（Y 摇铃翻舱 → 3+ 电容箱预告爆炸！）"
+			return "低空巡轨（Y 摇铃翻舱 → 3+ 电容箱预告爆炸！）"
 
 
 func _update_visuals(delta: float) -> void:
 	if _rig == null:
 		return
-	# 1. 根据当前工字轨位置平滑旋转身体（顶轨倒悬 / 侧壁内向 / 底轨正立）
-	var target_rz: float = _rail_s_wall_angle(_rail_s)
+	# 1. 根据状态平滑旋转身体（低位正立 / 侧壁推箱内向 / 谢幕地板鞠躬）
+	var target_rz: float = 0.0
 	if state == BossState.DEFEATED:
-		target_rz = PI
+		target_rz = 0.0
 		_rig.rotation.x = lerpf(_rig.rotation.x, deg_to_rad(18.0) * _bow_progress, minf(1.0, delta * 5.0))
+	elif state == BossState.CRATE_SHOVE_MOVE or state == BossState.CRATE_SHOVE_STRIKE:
+		target_rz = -PI * 0.22 if _shove_target_pos.x < 0.0 else PI * 0.22
+		_rig.rotation.x = 0.0
 	elif state == BossState.STUNNED:
 		_rig.rotation.x = 0.0
-		target_rz += sin(_anim_time * 18.0) * 0.16
+		target_rz = sin(_anim_time * 18.0) * 0.16
 	else:
 		_rig.rotation.x = 0.0
+		target_rz = clampf(-cos(_patrol_phase) * 0.08, -0.14, 0.14) if state == BossState.PATROL else 0.0
 	_rig.rotation.z = lerp_angle(_rig.rotation.z, target_rz, minf(1.0, delta * 9.0))
 
 	# 2. 吊架滑轮转动与压力表指针晃动

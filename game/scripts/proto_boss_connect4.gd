@@ -28,7 +28,7 @@ const ARC_TELEGRAPH_DURATION: float = 0.90
 const WEDGE_ANGLE_DEG: float = 38.0 # 35°~40° 分流斜楔
 
 const WARNING_DURATION: float = 0.70
-const FLIP_DURATION: float = 0.80
+const FLIP_DURATION: float = 2.40
 const ROTATION_COOLDOWN_SEC: float = 4.50
 const CRATE_HAZARD_MIN_SPEED: float = 3.50
 const CRATE_LAUNCH_SPEED: float = 20.0
@@ -42,7 +42,7 @@ const BASE_CRATE_TERMINAL_VEL: float = 20.0
 const CAM_NORMAL_Z: float = 33.5
 const CAM_FLIP_Z: float = 42.0
 const PLAYER_START_POS := Vector3(-4.2, -10.1, 0.0)
-const BOSS_START_POS := Vector3(0.0, 9.40, 0.0)
+const BOSS_START_POS := Vector3(0.0, -3.2, 0.0)
 
 # 3 枚始终正立的黄铜翻舱开关（左 +90° / 右 -90° / 顶 180°）
 const SWITCH_SPECS: Array[Dictionary] = [
@@ -61,16 +61,13 @@ const ALCOVE_LOCAL_POS: Array[Vector2] = [
 	Vector2(3.2, 7.6),
 ]
 
-# 左右两侧始终水平正立的黄铜踏步台（配合中央/高位 RT 吊环无喷气直达顶 180° 开关）
-const STEP_PLATFORM_SPECS: Array[Dictionary] = [
-	{"pos": Vector3(-9.25, -7.2, 0.0), "w": 2.4},
-	{"pos": Vector3(-9.25, -3.5, 0.0), "w": 2.4},
-	{"pos": Vector3(-9.25, 0.4, 0.0), "w": 2.4},
-	{"pos": Vector3(-9.25, 4.2, 0.0), "w": 2.4},
-	{"pos": Vector3(9.25, -7.2, 0.0), "w": 2.4},
-	{"pos": Vector3(9.25, -3.5, 0.0), "w": 2.4},
-	{"pos": Vector3(9.25, 0.4, 0.0), "w": 2.4},
-	{"pos": Vector3(9.25, 4.2, 0.0), "w": 2.4},
+# 4 处旋转对称方墩（1.8m × 1.8m，四个 90° 朝向下完全等价可站立！）
+const ANCHOR_PIER_HALF: float = 0.90
+const ANCHOR_PIER_POS: Array[Vector2] = [
+	Vector2(-3.6, -3.6),
+	Vector2(3.6, -3.6),
+	Vector2(-3.6, 3.6),
+	Vector2(3.6, 3.6),
 ]
 
 
@@ -172,12 +169,14 @@ class FloorShockWave extends EnemyProjectile:
 @onready var arc_label: Label = $HUD/BossBarWrap/Panel/VBox/MetaRow/ArcLabel
 @onready var boss_state_label: Label = $HUD/BossBarWrap/Panel/VBox/MetaRow/BossStateLabel
 @onready var retry_button: Button = $HUD/TopRight/RetryButton
+@onready var power_toggle_button: Button = $HUD/TopRight/PowerToggleButton
 @onready var flash_overlay: ColorRect = $HUD/FlashOverlay
 
 # 核心状态（供 HUD 与无头测试观测）
 var chamber_angle_deg: float = 0.0
 var chamber_gravity_ratio: float = 1.0
 var chamber_in_vacuum: bool = false
+var pre_fight_power_enabled: bool = true
 var is_warning: bool = false
 var is_rotating: bool = false
 var warning_timer: float = 0.0
@@ -207,6 +206,7 @@ var pending_explosions: Array[Dictionary] = []
 # 旋转流程状态
 var _rot_elapsed: float = 0.0
 var _rot_start_rad: float = 0.0
+var _rot_prev_rad: float = 0.0
 var _rot_target_rad: float = 0.0
 var _rot_deg_step: float = 0.0
 var _rot_start_player_pos: Vector3 = Vector3.ZERO
@@ -230,11 +230,11 @@ var _base_light_color: Color = Color(1.0, 0.88, 0.68)
 
 var _bg_gears: Array[Node3D] = []
 var _busbar_mats: Array[StandardMaterial3D] = []
+var _power_conduit_mats: Array[StandardMaterial3D] = []
 var _switch_nodes: Array[Node3D] = []
 var _switch_mats: Array[StandardMaterial3D] = []
 var _switch_halo_mats: Array[StandardMaterial3D] = []
 var _switch_labels: Array[Label3D] = []
-var _oneway_platforms: Array[Dictionary] = []
 var _drop_shadows_root: Node3D = null
 var _drop_shadow_meshes: Array[MeshInstance3D] = []
 var _arc_vfx_root: Node3D = null
@@ -253,8 +253,9 @@ func _ready() -> void:
 	_sys_font = _create_cjk_font()
 	_init_shared_crate_resources()
 	_build_clockwork_gears_gantry_and_busbar()
+	_build_outer_wall_markings()
 	_build_alcove_brackets_and_diverter_wedges()
-	_build_gyro_platforms()
+	_build_anchor_piers()
 	_build_brass_switches()
 	_build_drop_shadow_pool()
 	_build_hp_pips()
@@ -302,10 +303,13 @@ func _ready() -> void:
 		escape_zone.body_entered.connect(_on_escape_zone_entered)
 	if retry_button != null:
 		retry_button.pressed.connect(full_retry_reset)
+	if power_toggle_button != null:
+		power_toggle_button.pressed.connect(func(): set_pre_fight_power(not pre_fight_power_enabled))
 
 	_spawn_crates_for_count(4)
+	set_pre_fight_power(pre_fight_power_enabled)
 	_refresh_all_hud()
-	_show_toast("翻房电箱室！箱子可踩当跳台，落箱按 B+LB 弹飞！按 Y 摇铃翻舱 → 3+ 箱 0.9s 预告爆炸！", Color(1.0, 0.88, 0.42))
+	_show_toast("翻房电箱室！箱子可踩 · B+LB 弹飞 · Y 摇铃慢转(转中可 RT 拉环) · P 切换供电/断电高难！", Color(1.0, 0.88, 0.42))
 
 
 func _exit_tree() -> void:
@@ -498,42 +502,160 @@ func _build_alcove_brackets_and_diverter_wedges() -> void:
 		ballast_root.add_child(wm)
 
 
-func _build_gyro_platforms() -> void:
-	var plat_root := Node3D.new()
-	plat_root.name = "GyroPlatforms"
-	add_child(plat_root)
-	var mat := StandardMaterial3D.new()
-	mat.albedo_color = Color(0.76, 0.56, 0.24)
-	mat.metallic = 0.72
-	mat.roughness = 0.30
-	_oneway_platforms.clear()
-	for i in range(STEP_PLATFORM_SPECS.size()):
-		var spec: Dictionary = STEP_PLATFORM_SPECS[i]
-		var pos: Vector3 = spec["pos"] as Vector3
-		var sz := Vector3(float(spec["w"]), 0.24, 2.2)
-		var body := StaticBody3D.new()
-		body.name = "StepPlat_%d" % i
-		body.position = pos
+## 在 4 面外墙上安装醒目的旋转方位标识（发光灯带、铆钉槽、斜纹警示带、壁面钢印文字与供电导轨）
+func _build_outer_wall_markings() -> void:
+	var marks_root := Node3D.new()
+	marks_root.name = "OuterWallMarkings"
+	hall_pivot.add_child(marks_root)
+
+	_power_conduit_mats.clear()
+	var wall_defs: Array[Dictionary] = [
+		{"name": "FloorMark", "pos": Vector3(0.0, -10.94, 1.0), "rot": 0.0, "label": "底甲板", "accent": Color(0.32, 0.94, 0.98)},
+		{"name": "CeilingMark", "pos": Vector3(0.0, 10.94, 1.0), "rot": PI, "label": "顶穹盖", "accent": Color(0.98, 0.80, 0.30)},
+		{"name": "LeftMark", "pos": Vector3(-10.94, 0.0, 1.0), "rot": -PI * 0.5, "label": "左配电", "accent": Color(0.42, 0.90, 0.72)},
+		{"name": "RightMark", "pos": Vector3(10.94, 0.0, 1.0), "rot": PI * 0.5, "label": "右熔炉", "accent": Color(1.0, 0.46, 0.22)},
+	]
+
+	var trim_mesh := BoxMesh.new()
+	trim_mesh.size = Vector3(20.6, 0.22, 0.26)
+	var conduit_mesh := BoxMesh.new()
+	conduit_mesh.size = Vector3(18.0, 0.16, 0.20)
+	var rivet_mesh := BoxMesh.new()
+	rivet_mesh.size = Vector3(0.38, 0.38, 0.28)
+	var hazard_mesh := BoxMesh.new()
+	hazard_mesh.size = Vector3(1.1, 0.28, 0.18)
+
+	var rivet_mat := StandardMaterial3D.new()
+	rivet_mat.albedo_color = Color(0.76, 0.58, 0.26)
+	rivet_mat.metallic = 0.82
+	rivet_mat.roughness = 0.30
+
+	var hazard_mat := StandardMaterial3D.new()
+	hazard_mat.albedo_color = Color(0.94, 0.68, 0.18)
+	hazard_mat.roughness = 0.45
+
+	for wd in wall_defs:
+		var wg := Node3D.new()
+		wg.name = String(wd["name"])
+		wg.position = wd["pos"] as Vector3
+		wg.rotation.z = float(wd["rot"])
+		marks_root.add_child(wg)
+
+		var accent: Color = wd["accent"] as Color
+		var trim_mat := StandardMaterial3D.new()
+		trim_mat.albedo_color = accent
+		trim_mat.emission_enabled = true
+		trim_mat.emission = accent
+		trim_mat.emission_energy_multiplier = 1.45
+
+		var trim := MeshInstance3D.new()
+		trim.mesh = trim_mesh
+		trim.position = Vector3(0.0, 0.08, 0.35)
+		trim.set_surface_override_material(0, trim_mat)
+		wg.add_child(trim)
+
+		var conduit_mat := StandardMaterial3D.new()
+		conduit_mat.albedo_color = Color(0.38, 0.96, 1.0)
+		conduit_mat.emission_enabled = true
+		conduit_mat.emission = Color(0.32, 0.94, 1.0)
+		conduit_mat.emission_energy_multiplier = 2.0
+		_power_conduit_mats.append(conduit_mat)
+
+		var conduit := MeshInstance3D.new()
+		conduit.mesh = conduit_mesh
+		conduit.position = Vector3(0.0, -0.18, 0.55)
+		conduit.set_surface_override_material(0, conduit_mat)
+		wg.add_child(conduit)
+
+		for rx in [-9.0, -6.0, -3.0, 0.0, 3.0, 6.0, 9.0]:
+			var rv := MeshInstance3D.new()
+			rv.mesh = rivet_mesh
+			rv.position = Vector3(rx, -0.35, 0.72)
+			rv.set_surface_override_material(0, rivet_mat)
+			wg.add_child(rv)
+
+		for hx in [-7.6, -5.2, 5.2, 7.6]:
+			var hz := MeshInstance3D.new()
+			hz.mesh = hazard_mesh
+			hz.position = Vector3(hx, 0.24, 0.12)
+			hz.rotation.z = deg_to_rad(28.0)
+			hz.set_surface_override_material(0, hazard_mat)
+			wg.add_child(hz)
+
+		var lbl := Label3D.new()
+		lbl.text = String(wd["label"])
+		lbl.font_size = 56
+		lbl.pixel_size = 0.014
+		lbl.billboard = BaseMaterial3D.BILLBOARD_DISABLED
+		lbl.modulate = accent
+		lbl.outline_size = 8
+		lbl.outline_modulate = Color(0.06, 0.04, 0.02, 0.95)
+		lbl.position = Vector3(0.0, 0.95, 0.65)
+		if _sys_font != null:
+			lbl.font = _sys_font
+		wg.add_child(lbl)
+
+
+## 构建 4 处旋转对称黄铜铆铁方墩（1.8m × 1.8m），替代旋转后变竖板的旧水平木板
+func _build_anchor_piers() -> void:
+	var pier_root := Node3D.new()
+	pier_root.name = "AnchorPiers"
+	hall_pivot.add_child(pier_root)
+
+	var body_mat := StandardMaterial3D.new()
+	body_mat.albedo_color = Color(0.28, 0.25, 0.22)
+	body_mat.metallic = 0.68
+	body_mat.roughness = 0.42
+
+	var trim_mat := StandardMaterial3D.new()
+	trim_mat.albedo_color = Color(0.84, 0.64, 0.26)
+	trim_mat.metallic = 0.80
+	trim_mat.roughness = 0.28
+
+	var sz := Vector3(ANCHOR_PIER_HALF * 2.0, ANCHOR_PIER_HALF * 2.0, 2.2)
+	var box_shape := BoxShape3D.new()
+	box_shape.size = sz
+	var body_mesh := BoxMesh.new()
+	body_mesh.size = Vector3(ANCHOR_PIER_HALF * 2.0, ANCHOR_PIER_HALF * 2.0, 1.9)
+	var band_h := BoxMesh.new()
+	band_h.size = Vector3(ANCHOR_PIER_HALF * 2.0 + 0.12, 0.22, 2.02)
+	var band_v := BoxMesh.new()
+	band_v.size = Vector3(0.22, ANCHOR_PIER_HALF * 2.0 + 0.12, 2.02)
+
+	for i in range(ANCHOR_PIER_POS.size()):
+		var pp: Vector2 = ANCHOR_PIER_POS[i]
+		var body := WallSurface.new()
+		body.name = "AnchorPier_%d" % i
+		body.surface_kind = WallSurface.SurfaceKind.SOLID
+		body.position = Vector3(pp.x, pp.y, 0.0)
+
 		var col := CollisionShape3D.new()
-		var box := BoxShape3D.new()
-		box.size = sz
-		col.shape = box
+		col.shape = box_shape
 		body.add_child(col)
+
 		var mesh := MeshInstance3D.new()
-		var bm := BoxMesh.new()
-		bm.size = sz
-		mesh.mesh = bm
-		mesh.set_surface_override_material(0, mat)
+		mesh.mesh = body_mesh
+		mesh.set_surface_override_material(0, body_mat)
 		body.add_child(mesh)
-		plat_root.add_child(body)
-		_oneway_platforms.append({"body": body, "col": col, "top_y": pos.y + sz.y * 0.5})
+
+		var bh := MeshInstance3D.new()
+		bh.mesh = band_h
+		bh.set_surface_override_material(0, trim_mat)
+		body.add_child(bh)
+
+		var bv := MeshInstance3D.new()
+		bv.mesh = band_v
+		bv.set_surface_override_material(0, trim_mat)
+		body.add_child(bv)
+
+		pier_root.add_child(body)
 
 
-## 构建 3 枚醒目的转舱铜铃（左 +90° / 右 -90° / 顶 180°，高亮指示下次 Y 摇铃方向）
+## 构建 3 枚醒目的转舱铜铃（挂在 HallPivot 内随房旋转！）
 func _build_brass_switches() -> void:
 	var sw_root := Node3D.new()
 	sw_root.name = "BrassRotationSwitches"
-	add_child(sw_root)
+	hall_pivot.add_child(sw_root)
 	_switch_nodes.clear()
 	_switch_mats.clear()
 	_switch_halo_mats.clear()
@@ -753,14 +875,10 @@ func get_total_crate_count() -> int:
 	return crates.size()
 
 
-## 返回当前旋转角下的离散局部重力单位向量（保证屏幕下方永远为重力方向 D-18）
+## 返回当前连续旋转角下的局部重力单位向量（保证屏幕下方永远为重力方向 D-18）
 func get_chamber_gravity_local() -> Vector2:
-	var snapped: int = posmod(int(roundf(chamber_angle_deg / 90.0)) * 90, 360)
-	match snapped:
-		90: return Vector2(-1.0, 0.0)
-		180: return Vector2(0.0, 1.0)
-		270: return Vector2(1.0, 0.0)
-		_: return Vector2(0.0, -1.0)
+	var rad: float = hall_pivot.rotation.z
+	return Vector2(-sin(rad), -cos(rad)).normalized()
 
 
 func crate_world_pos(c: Dictionary) -> Vector3:
@@ -784,6 +902,25 @@ func set_vacuum_mode(vac: bool) -> void:
 	if player != null:
 		player.set_in_vacuum(vac)
 	_refresh_boss_meta_hud()
+
+
+## 对外接口：切换战前通电/断电模式（true = 无限拉环；false = 断电高难，拉环耗蓝）
+func set_pre_fight_power(enabled: bool) -> void:
+	pre_fight_power_enabled = enabled
+	if player != null:
+		player.set_in_power_zone(enabled)
+	for mat in _power_conduit_mats:
+		if enabled:
+			mat.albedo_color = Color(0.38, 0.96, 1.0)
+			mat.emission = Color(0.32, 0.94, 1.0)
+			mat.emission_energy_multiplier = 2.0
+		else:
+			mat.albedo_color = Color(0.24, 0.22, 0.20)
+			mat.emission = Color(0.18, 0.14, 0.10)
+			mat.emission_energy_multiplier = 0.08
+	if power_toggle_button != null:
+		power_toggle_button.text = "供电：已合闸（无限拉环） [P]" if enabled else "供电：断电高难（拉环耗蓝） [P]"
+	_refresh_player_hud()
 
 
 func set_crate_local_pos_for_test(idx: int, pos: Vector2, unlatch: bool = true) -> void:
@@ -1034,6 +1171,37 @@ func _tick_crates_physics(delta: float) -> void:
 							boss.apply_stun(0.75, Vector3.ZERO)
 						_on_camera_shake(0.28, 0.16)
 						_show_toast("电容箱砸中铁枢！-5 HP！", Color(1.0, 0.84, 0.34))
+
+	# 箱体与 4 处旋转对称方墩的 AABB 滑移碰撞（防止穿透方墩）
+	var pier_sum: float = CRATE_HALF + ANCHOR_PIER_HALF
+	for i in range(crates.size()):
+		if float(crates[i]["recharge_timer"]) > 0.0 or bool(crates[i]["latched"]):
+			continue
+		var cp: Vector2 = crates[i]["local_pos"] as Vector2
+		var cv: Vector2 = crates[i]["local_vel"] as Vector2
+		var modified: bool = false
+		for pp in ANCHOR_PIER_POS:
+			var d: Vector2 = cp - pp
+			var ox: float = pier_sum - absf(d.x)
+			var oy: float = pier_sum - absf(d.y)
+			if ox > 0.0 and oy > 0.0:
+				modified = true
+				if ox < oy:
+					var sx: float = 1.0 if d.x >= 0.0 else -1.0
+					cp.x += sx * ox
+					if cv.x * sx < 0.0:
+						cv.x = -cv.x * 0.28
+				else:
+					var sy: float = 1.0 if d.y >= 0.0 else -1.0
+					cp.y += sy * oy
+					if cv.y * sy < 0.0:
+						cv.y = -cv.y * 0.28
+		if modified:
+			var lim_p: float = HALL_HALF - CRATE_HALF
+			cp.x = clampf(cp.x, -lim_p, lim_p)
+			cp.y = clampf(cp.y, -lim_p, lim_p)
+			crates[i]["local_pos"] = cp
+			crates[i]["local_vel"] = cv
 
 	# 箱体间 AABB 防重叠分离 + 碰撞动量传递（弹飞箱撞击其他箱可把它们推进 3+ 爆簇！）
 	for _pass in range(2):
@@ -1706,11 +1874,14 @@ func _begin_actual_rotation() -> void:
 	is_rotating = true
 	_rot_elapsed = 0.0
 	_rot_start_rad = hall_pivot.rotation.z
+	_rot_prev_rad = _rot_start_rad
 	_rot_target_rad = _rot_start_rad + deg_to_rad(_rot_deg_step)
 	_rot_start_player_pos = player.global_position
 	_rot_start_boss_pos = boss.global_position
-	player.velocity = Vector3.ZERO
-	player.set_physics_process(false)
+	# 旋转一开始立刻释放锁扣电容箱，让它们在缓慢旋转中真实滑落翻滚！
+	_release_all_latched_crates()
+	# 保持 player 物理启用，允许在缓慢旋转中移动并主动使用 RT 拉环！
+	player.set_physics_process(true)
 	if audio_chime != null:
 		audio_chime.play_heavy_clash_boom()
 
@@ -1720,17 +1891,26 @@ func _tick_rotation(delta: float) -> void:
 	var t: float = clampf(_rot_elapsed / FLIP_DURATION, 0.0, 1.0)
 	var s: float = t * t * (3.0 - 2.0 * t)
 	var cur_rad: float = lerpf(_rot_start_rad, _rot_target_rad, s)
-	var delta_rad: float = cur_rad - _rot_start_rad
+	var d_rad: float = cur_rad - _rot_prev_rad
+	_rot_prev_rad = cur_rad
 	hall_pivot.rotation.z = cur_rad
 
-	# 主角安全随转，严禁穿墙挤死（D-40）且屏幕下方永远为重力（D-18）
-	var rp: Vector3 = _rot_start_player_pos.rotated(Vector3.BACK, delta_rad)
-	player.global_position = Vector3(clampf(rp.x, -10.1, 10.1), clampf(rp.y, -10.0, 10.0), 0.0)
+	# 主角增量随转（仍可自由移动与 RT 拉环），严禁穿墙挤死（D-40）
+	var rp: Vector3 = player.global_position.rotated(Vector3.BACK, d_rad)
+	player.global_position = Vector3(clampf(rp.x, -10.0, 10.0), clampf(rp.y, -9.9, 9.9), 0.0)
 	player._invuln_timer = maxf(player._invuln_timer, 0.45)
+
+	# Boss 增量随转（保持在转舱内且落在可达高度）
+	if boss != null and is_instance_valid(boss):
+		var bp: Vector3 = boss.global_position.rotated(Vector3.BACK, d_rad)
+		boss.global_position = Vector3(clampf(bp.x, -9.2, 9.2), clampf(bp.y, -9.2, 6.5), 0.0)
+
+	# 旋转期间持续驱动电容箱真实物理滑落、翻滚、碰撞与预告爆炸！
+	_tick_crates_physics(delta)
 
 	var zoom_wave: float = sin(t * PI)
 	camera.position.z = lerpf(CAM_NORMAL_Z, CAM_FLIP_Z, zoom_wave)
-	camera.rotation.z = sin(t * TAU) * deg_to_rad(3.5) * signf(_rot_deg_step)
+	camera.rotation.z = sin(t * TAU) * deg_to_rad(3.0) * signf(_rot_deg_step)
 
 	if t >= 1.0:
 		is_rotating = false
@@ -1740,9 +1920,7 @@ func _tick_rotation(delta: float) -> void:
 		camera.rotation.z = 0.0
 		player.gravity_dir = Vector3(0.0, -1.0, 0.0)
 		player.set_physics_process(true)
-		player.velocity = Vector3.ZERO
 		rotation_count += 1
-		_release_all_latched_crates()
 		_hide_all_drop_shadows()
 		_refresh_boss_meta_hud()
 
@@ -1772,21 +1950,11 @@ func _physics_process(delta: float) -> void:
 	elif is_rotating:
 		_tick_rotation(delta)
 	else:
-		_update_oneway_platforms()
 		_check_switch_whip_spark_only()
 		_check_reflected_projectile_hits()
 		_tick_crates_physics(delta)
 
 	_update_decor_and_shake(delta)
-
-
-func _update_oneway_platforms() -> void:
-	var p_foot_y: float = player.global_position.y - 0.62
-	var drop_down: bool = Input.is_action_pressed(&"move_down") and Input.is_action_pressed(&"jump_glide")
-	for entry in _oneway_platforms:
-		var col := entry["col"] as CollisionShape3D
-		var top_y: float = float(entry["top_y"])
-		col.disabled = drop_down or p_foot_y < top_y - 0.22
 
 
 ## X/J 挥鞭打转舱铜铃：只迸火花提示“按 Y 摇铃或 D-60 射开”，绝不误触翻舱！
@@ -1801,7 +1969,7 @@ func _check_switch_whip_spark_only() -> void:
 		if player.global_position.distance_to(boss.global_position) <= 3.0:
 			return
 	for i in range(SWITCH_SPECS.size()):
-		var spos: Vector3 = SWITCH_SPECS[i]["pos"] as Vector3
+		var spos: Vector3 = _switch_nodes[i].global_position if i < _switch_nodes.size() else (SWITCH_SPECS[i]["pos"] as Vector3)
 		if player.global_position.distance_to(spos) <= 2.45:
 			spark_switch_without_flip(i)
 			return
@@ -1811,7 +1979,7 @@ func spark_switch_without_flip(switch_idx: int) -> void:
 	if switch_idx < 0 or switch_idx >= SWITCH_SPECS.size():
 		return
 	switch_spark_count += 1
-	var spos: Vector3 = SWITCH_SPECS[switch_idx]["pos"] as Vector3
+	var spos: Vector3 = _switch_nodes[switch_idx].global_position if switch_idx < _switch_nodes.size() else (SWITCH_SPECS[switch_idx]["pos"] as Vector3)
 	_spawn_spark_burst(spos, Color(1.0, 0.88, 0.34))
 	if audio_chime != null:
 		audio_chime.play_iron_clang()
@@ -1831,7 +1999,7 @@ func _check_reflected_projectile_hits() -> void:
 		# 1. 远程轰开转舱铜铃（含顶 180°！）
 		var hit_switch: bool = false
 		for i in range(SWITCH_SPECS.size()):
-			var spos: Vector3 = SWITCH_SPECS[i]["pos"] as Vector3
+			var spos: Vector3 = _switch_nodes[i].global_position if i < _switch_nodes.size() else (SWITCH_SPECS[i]["pos"] as Vector3)
 			if ppos.distance_to(spos) <= 1.85:
 				trigger_switch(i, false, true)
 				proj.queue_free()
@@ -2046,6 +2214,10 @@ func _unhandled_input(event: InputEvent) -> void:
 		KEY_T:
 			escape_reset()
 			get_viewport().set_input_as_handled()
+		KEY_P:
+			set_pre_fight_power(not pre_fight_power_enabled)
+			_show_toast("供电已合闸（无限拉环）！" if pre_fight_power_enabled else "供电已断开（高难模式 · 拉环耗蓝）！", Color(0.45, 0.96, 1.0) if pre_fight_power_enabled else Color(1.0, 0.56, 0.24))
+			get_viewport().set_input_as_handled()
 
 
 # ── 重置 / 脱战 / 回调 ──
@@ -2094,6 +2266,7 @@ func full_retry_reset() -> void:
 	set_chamber_gravity(1.0)
 	set_vacuum_mode(false)
 	player.reset_for_playground(PLAYER_START_POS)
+	set_pre_fight_power(pre_fight_power_enabled)
 	boss.reset_boss(BOSS_START_POS)
 	_refresh_all_hud()
 	_show_toast("已秒重置压载转轮室！100 HP · 0° · 4 块电容箱！", Color(1.0, 0.88, 0.42))
