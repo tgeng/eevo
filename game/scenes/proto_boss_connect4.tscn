@@ -425,7 +425,7 @@ mesh = SubResource("Mesh_escape_curb")
 surface_material_override/0 = SubResource("Mat_trim_gold")
 
 [node name="BossConnect4" type="CharacterBody3D" parent="."]
-position = Vector3(0.0, -3.2, 0.0)
+position = Vector3(4.2, -9.8, 0.0)
 script = ExtResource("5_boss")
 
 [node name="EevoPlayer" type="CharacterBody3D" parent="."]

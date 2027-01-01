@@ -29,10 +29,11 @@ const WEDGE_ANGLE_DEG: float = 38.0 # 35°~40° 分流斜楔
 
 const WARNING_DURATION: float = 0.70
 const FLIP_DURATION: float = 2.40
-const ROTATION_COOLDOWN_SEC: float = 4.50
+const ROTATION_COOLDOWN_SEC: float = 6.50
 const CRATE_HAZARD_MIN_SPEED: float = 3.50
 const CRATE_LAUNCH_SPEED: float = 20.0
 const CRATE_LAUNCH_DAMAGE: int = 8
+const CRATE_BOSS_HIT_RADIUS: float = 1.25
 const CRATE_RECHARGE_SEC: float = 1.65
 const CHUTE_DROP_DURATION: float = 0.36
 const BASE_PLAYER_GRAVITY: float = 34.0
@@ -42,7 +43,7 @@ const BASE_CRATE_TERMINAL_VEL: float = 20.0
 const CAM_NORMAL_Z: float = 33.5
 const CAM_FLIP_Z: float = 42.0
 const PLAYER_START_POS := Vector3(-4.2, -10.1, 0.0)
-const BOSS_START_POS := Vector3(0.0, -3.2, 0.0)
+const BOSS_START_POS := Vector3(4.2, -9.8, 0.0)
 
 # 3 枚始终正立的黄铜翻舱开关（左 +90° / 右 -90° / 顶 180°）
 const SWITCH_SPECS: Array[Dictionary] = [
@@ -83,11 +84,13 @@ class FloorShockWave extends EnemyProjectile:
 
 	func _init() -> void:
 		can_swallow = false
+		can_parry = false
 		damage = 1
 
 	func _ready() -> void:
 		add_to_group(&"enemy_projectiles")
 		can_swallow = false
+		can_parry = false
 		_life = 4.0
 		velocity = Vector3(dir_x * move_speed, 0.0, 0.0)
 		var col := CollisionShape3D.new()
@@ -1146,31 +1149,43 @@ func _tick_crates_physics(delta: float) -> void:
 		c["local_pos"] = right_dir * u + g_dir * v
 		c["local_vel"] = right_dir * vu + g_dir * vv
 
-		# 电容箱砸中 Boss：B+LB 弹飞箱 = 8 HP + 1.6s 晕；普通落箱 (>= 5.5 m/s) = 5 HP + 0.75s 晕
+		# 电容箱砸中 Boss：B+LB 弹飞箱 (speed >= 4.0) = 8 HP + 1.6s 晕 + 强击退；普通落/滑箱 (speed >= 5.0) = 5 HP + 0.85s 晕 + 击退
 		if not bool(c["hit_boss_this_drop"]) and boss != null and not boss.is_defeated:
 			var speed_now: float = (c["local_vel"] as Vector2).length()
-			var min_boss_spd: float = 4.0 if bool(c["launched_by_player"]) else 5.5
+			var min_boss_spd: float = 4.0 if bool(c["launched_by_player"]) else 5.0
 			if speed_now >= min_boss_spd:
 				var wpos: Vector3 = crate_world_pos(c)
-				if wpos.distance_to(boss.global_position) <= 2.45:
+				var boss_center: Vector3 = boss.get_hit_center()
+				if wpos.distance_to(boss_center) <= CRATE_BOSS_HIT_RADIUS:
 					c["hit_boss_this_drop"] = true
 					crate_boss_hit_count += 1
+					var kb_dir: Vector3 = boss_center - wpos
+					kb_dir.z = 0.0
+					if kb_dir.length_squared() < 0.01:
+						var lv_now: Vector2 = c["local_vel"] as Vector2
+						kb_dir = Vector3(lv_now.x, 0.0, 0.0)
+					if kb_dir.length_squared() < 0.01:
+						kb_dir = Vector3.RIGHT
+					kb_dir = kb_dir.normalized()
 					if bool(c["launched_by_player"]):
 						crate_launch_boss_hit_count += 1
 						c["launched_by_player"] = false
 						c["local_vel"] = -(c["local_vel"] as Vector2) * 0.40
-						boss.take_damage(CRATE_LAUNCH_DAMAGE, (boss.global_position - wpos).normalized(), true, true, &"crate_launch")
+						boss.take_damage(CRATE_LAUNCH_DAMAGE, kb_dir, true, true, &"crate_launch")
 						if not boss.is_defeated and boss.state != BossConnect4.BossState.PHASE_TRANSITION:
 							boss.apply_stun(1.60, Vector3.ZERO)
-						_spawn_spark_burst(boss.global_position, Color(1.0, 0.86, 0.24))
+							boss.apply_crate_knockback(kb_dir * 15.0 + Vector3.UP * 8.5)
+						_spawn_spark_burst(boss_center, Color(1.0, 0.86, 0.24))
 						_on_camera_shake(0.38, 0.22)
 						_show_toast("弹飞重箱狠砸铁枢！-%d HP · 大硬直 1.6s！" % CRATE_LAUNCH_DAMAGE, Color(1.0, 0.86, 0.24))
 					else:
-						boss.take_damage(5, Vector3.DOWN, true, true, &"crate_drop")
+						boss.take_damage(5, kb_dir, true, true, &"crate_drop")
 						if not boss.is_defeated and boss.state != BossConnect4.BossState.PHASE_TRANSITION:
-							boss.apply_stun(0.75, Vector3.ZERO)
+							boss.apply_stun(0.85, Vector3.ZERO)
+							boss.apply_crate_knockback(kb_dir * 10.5 + Vector3.UP * 6.5)
+						_spawn_spark_burst(boss_center, Color(1.0, 0.84, 0.34))
 						_on_camera_shake(0.28, 0.16)
-						_show_toast("电容箱砸中铁枢！-5 HP！", Color(1.0, 0.84, 0.34))
+						_show_toast("电容箱砸中铁枢！-5 HP · 击退眩晕！", Color(1.0, 0.84, 0.34))
 
 	# 箱体与 4 处旋转对称方墩的 AABB 滑移碰撞（防止穿透方墩）
 	var pier_sum: float = CRATE_HALF + ANCHOR_PIER_HALF
@@ -1606,6 +1621,29 @@ func _tick_pending_explosions(delta: float) -> void:
 	pending_explosions = remaining
 
 
+func get_nearest_pending_explosion(from_pos: Vector3) -> Dictionary:
+	var best: Dictionary = {}
+	var best_dist: float = INF
+	for exp_entry in pending_explosions:
+		var cluster: Array[int] = exp_entry["cluster"] as Array[int]
+		if cluster.is_empty():
+			continue
+		var c_sum := Vector3.ZERO
+		for idx in cluster:
+			c_sum += crate_world_pos(crates[idx])
+		var center: Vector3 = c_sum / float(cluster.size())
+		var d: float = from_pos.distance_to(center)
+		if d < best_dist:
+			best_dist = d
+			best = {
+				"center": center,
+				"distance": d,
+				"timer": float(exp_entry["timer"]),
+				"radius": BLAST_RADIUS,
+			}
+	return best
+
+
 func _complete_pending_explosion(cluster: Array[int]) -> Dictionary:
 	var count: int = cluster.size()
 	var center_sum := Vector3.ZERO
@@ -1624,11 +1662,12 @@ func _complete_pending_explosion(cluster: Array[int]) -> Dictionary:
 		var next_i: int = (i + 1) % world_pts.size()
 		_spawn_arc_beam(world_pts[i], world_pts[next_i], Color(0.90, 1.0, 1.0), 0.32)
 
-	var dist_to_boss: float = center.distance_to(boss.global_position) if boss != null else 99.0
-	var is_close: bool = dist_to_boss <= ARC_CLOSE_RADIUS
+	var boss_center: Vector3 = boss.get_hit_center() if boss != null else Vector3(999.0, 999.0, 0.0)
+	var dist_to_boss: float = center.distance_to(boss_center) if boss != null else 99.0
+	var is_close: bool = dist_to_boss <= BLAST_RADIUS
 	var dmg: int = 0
 	var stun_sec: float = 0.0
-	var src: StringName = &"ballast_arc"
+	var src: StringName = &"none"
 
 	if is_close:
 		if count >= 5:
@@ -1639,21 +1678,23 @@ func _complete_pending_explosion(cluster: Array[int]) -> Dictionary:
 			dmg = 16
 		stun_sec = 2.40
 		src = &"ballast_arc"
-		_spawn_arc_beam(center, boss.global_position, Color(0.92, 1.0, 1.0), 0.38)
+		_spawn_arc_beam(center, boss_center, Color(0.92, 1.0, 1.0), 0.38)
 	else:
-		# 四壁铜母排保底传导 9–10 HP！
-		dmg = 10 if count >= 4 else 9
-		stun_sec = 1.20
-		src = &"ballast_busbar"
-		busbar_fallback_count += 1
-		_energize_perimeter_busbars()
-		_spawn_arc_beam(Vector3(center.x, -BUSBAR_HALF, 0.0), boss.global_position, Color(0.48, 0.96, 1.0), 0.32)
+		# 无全图免费传导伤害：铁枢不在 5.2m 爆圈内 → 0 伤害、0 眩晕！
+		dmg = 0
+		stun_sec = 0.0
+		src = &"none"
+		_spawn_spark_burst(center, Color(1.0, 0.60, 0.28))
 
 	arc_detonation_count += 1
-	if boss != null and not boss.is_defeated:
-		boss.take_damage(dmg, (boss.global_position - center).normalized(), true, true, src)
+	if is_close and boss != null and not boss.is_defeated:
+		var kb_dir: Vector3 = boss_center - center
+		kb_dir.z = 0.0
+		kb_dir = kb_dir.normalized() if kb_dir.length_squared() > 0.01 else Vector3.UP
+		boss.take_damage(dmg, kb_dir, true, true, src)
 		if boss.state != BossConnect4.BossState.PHASE_TRANSITION and not boss.is_defeated:
 			boss.apply_stun(stun_sec, Vector3.ZERO)
+			boss.apply_crate_knockback(kb_dir * 12.0 + Vector3.UP * 6.0)
 
 	# 玩家波及（BLAST_RADIUS = 5.2m）：无 LB 扣 1 HP，有 LB 精准弹反无伤回满蓝 + 1 爆槽！
 	last_player_arc_result = ""
@@ -1682,8 +1723,9 @@ func _complete_pending_explosion(cluster: Array[int]) -> Dictionary:
 	if audio_chime != null:
 		audio_chime.play_jackpot_chime()
 		audio_chime.play_heavy_clash_boom()
-	_on_camera_shake(0.52 if is_close else 0.34, 0.30)
-	_on_hitstop(0.065)
+	_on_camera_shake(0.52 if is_close else 0.24, 0.30 if is_close else 0.18)
+	if is_close:
+		_on_hitstop(0.065)
 
 	var summary := {
 		"crate_count": count,
@@ -1695,9 +1737,9 @@ func _complete_pending_explosion(cluster: Array[int]) -> Dictionary:
 	}
 	last_arc_summary = summary
 	if is_close:
-		_show_toast("短路高压大爆炸！（%d 箱近距）-%d HP · 大眩晕 2.4s！" % [count, dmg], Color(0.45, 0.98, 1.0))
+		_show_toast("短路高压大爆炸！（%d 箱命中爆圈）-%d HP · 大眩晕 2.4s！" % [count, dmg], Color(0.45, 0.98, 1.0))
 	else:
-		_show_toast("铜母排远距传导爆炸！（%d 箱）保底 -%d HP！" % [count, dmg], Color(0.45, 0.94, 0.96))
+		_show_toast("爆炸未波及铁枢！把它困在 5.2m 爆圈里再引爆！", Color(1.0, 0.62, 0.28))
 	_refresh_boss_meta_hud()
 	return summary
 
@@ -1793,8 +1835,12 @@ func get_active_bell_switch_idx() -> int:
 	return 0 if player.facing < 0.0 else 1
 
 
+func can_rotate_chamber() -> bool:
+	return (not is_rotating) and (not is_warning) and _switch_cd <= 0.0
+
+
 func can_player_ring_to_rotate() -> bool:
-	if player == null or is_rotating or is_warning or _switch_cd > 0.0:
+	if player == null or not can_rotate_chamber():
 		return false
 	if player.in_vacuum and not player.is_on_floor():
 		return false
@@ -1827,15 +1873,16 @@ func trigger_switch(switch_idx: int, instant: bool = false, bypass_cooldown: boo
 		return false
 	if not bypass_cooldown and _switch_cd > 0.0 and not instant:
 		return false
-	_switch_cd = ROTATION_COOLDOWN_SEC
 	switches_triggered_count += 1
 	_pulse_switch(switch_idx)
 	var deg: float = float(SWITCH_SPECS[switch_idx]["deg"])
-	return request_chamber_rotation(deg, instant, "switch")
+	return request_chamber_rotation(deg, instant, "switch", bypass_cooldown)
 
 
-func request_chamber_rotation(deg_step: float, instant: bool = false, reason: String = "switch") -> bool:
+func request_chamber_rotation(deg_step: float, instant: bool = false, reason: String = "switch", bypass_cooldown: bool = false) -> bool:
 	if (is_rotating or is_warning) and not instant:
+		return false
+	if not instant and not bypass_cooldown and _switch_cd > 0.0:
 		return false
 	var step_snapped: float = roundf(deg_step / 90.0) * 90.0
 	if absf(step_snapped) < 1.0:
@@ -1921,6 +1968,7 @@ func _tick_rotation(delta: float) -> void:
 		player.gravity_dir = Vector3(0.0, -1.0, 0.0)
 		player.set_physics_process(true)
 		rotation_count += 1
+		_switch_cd = ROTATION_COOLDOWN_SEC
 		_hide_all_drop_shadows()
 		_refresh_boss_meta_hud()
 
@@ -1955,6 +2003,8 @@ func _physics_process(delta: float) -> void:
 		_tick_crates_physics(delta)
 
 	_update_decor_and_shake(delta)
+	if _switch_cd > 0.0 or is_warning or is_rotating:
+		_refresh_angle_label()
 
 
 ## X/J 挥鞭打转舱铜铃：只迸火花提示“按 Y 摇铃或 D-60 射开”，绝不误触翻舱！
@@ -1996,12 +2046,12 @@ func _check_reflected_projectile_hits() -> void:
 			continue
 		var ppos: Vector3 = proj.global_position
 
-		# 1. 远程轰开转舱铜铃（含顶 180°！）
+		# 1. 远程轰开转舱铜铃（含顶 180°！严格遵守 6.5s 共享冷却）
 		var hit_switch: bool = false
 		for i in range(SWITCH_SPECS.size()):
 			var spos: Vector3 = _switch_nodes[i].global_position if i < _switch_nodes.size() else (SWITCH_SPECS[i]["pos"] as Vector3)
 			if ppos.distance_to(spos) <= 1.85:
-				trigger_switch(i, false, true)
+				trigger_switch(i, false, false)
 				proj.queue_free()
 				hit_switch = true
 				break
@@ -2078,17 +2128,19 @@ func _on_boss_floor_slam_wave(origin_x: float) -> void:
 
 
 func _on_boss_bell_spin_chamber(deg_step: float) -> void:
+	if not can_rotate_chamber():
+		return
 	boss_bell_spin_count += 1
 	var target_idx: int = 0 if deg_step >= 0.0 else 1
 	_pulse_switch(target_idx)
-	request_chamber_rotation(deg_step, false, "boss_bell")
+	request_chamber_rotation(deg_step, false, "boss_bell", false)
 
 
 func _on_boss_phase2_overdrive() -> void:
 	if not p2_extra_crates_dropped:
 		p2_extra_crates_dropped = true
 		_spawn_crates_for_count(6)
-	request_chamber_rotation(180.0, false, "phase2_free_flip")
+	request_chamber_rotation(180.0, false, "phase2_free_flip", true)
 
 
 # ── 特效与装饰更新 ──
@@ -2395,9 +2447,7 @@ func _refresh_boss_meta_hud() -> void:
 	if boss_phase_label != null:
 		boss_phase_label.text = "P1 · 压载工字轨" if boss.phase == 1 else "P2 · 过载六箱"
 	if angle_label != null:
-		var env_tag: String = " · 真空" if chamber_in_vacuum else ""
-		var g_tag: String = "" if is_equal_approx(chamber_gravity_ratio, 1.0) else " · %.2fg" % chamber_gravity_ratio
-		angle_label.text = "角度 %d°%s%s" % [int(roundf(chamber_angle_deg)), g_tag, env_tag]
+		_refresh_angle_label()
 	if crate_label != null:
 		crate_label.text = "电容箱 %d / %d" % [get_active_crate_count(), get_total_crate_count()]
 	if arc_label != null:
@@ -2406,6 +2456,15 @@ func _refresh_boss_meta_hud() -> void:
 		boss_state_label.text = boss.get_state_label()
 	if retry_button != null and not boss.is_defeated:
 		retry_button.text = "R 秒重打 (%d/%d)" % [boss.hp, boss.max_hp]
+
+
+func _refresh_angle_label() -> void:
+	if angle_label == null:
+		return
+	var env_tag: String = " · 真空" if chamber_in_vacuum else ""
+	var g_tag: String = "" if is_equal_approx(chamber_gravity_ratio, 1.0) else " · %.2fg" % chamber_gravity_ratio
+	var cd_tag: String = " · 翻舱冷却 %.1fs" % _switch_cd if _switch_cd > 0.0 else ""
+	angle_label.text = "角度 %d°%s%s%s" % [int(roundf(chamber_angle_deg)), g_tag, env_tag, cd_tag]
 
 
 func _show_toast(msg: String, accent: Color) -> void:

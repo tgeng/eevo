@@ -46,10 +46,19 @@ const RAIL_HALF: float = 9.40
 const ARENA_FLOOR_Y: float = -11.0
 const BOSS_WALL_CLEARANCE: float = 1.60
 const BELL_SPIN_WINDUP_SEC: float = 0.75
-const REACHABLE_Y_MIN: float = -8.8
-const REACHABLE_Y_MAX: float = 2.0
-const PHASE_TRANSITION_POS := Vector3(0.0, -1.5, 0.0)
-const DEFEATED_FLOOR_POS := Vector3(0.0, -9.2, 0.0)
+const REACHABLE_Y_MIN: float = -10.45
+const REACHABLE_Y_MAX: float = 9.8
+const BASE_GRAVITY: float = 34.0
+const TERMINAL_FALL_VEL: float = 22.0
+const MOVE_SPEED_P1: float = 8.0
+const MOVE_SPEED_P2: float = 9.6
+const EVADE_SPEED_P1: float = 10.4
+const EVADE_SPEED_P2: float = 12.0
+const JUMP_SPEED: float = 16.5
+const BLAST_AVOID_RADIUS: float = 6.4 # BLAST_RADIUS (5.2) + 1.2m safety margin
+const BOSS_RIG_SCALE: float = 0.46
+const BOSS_HALF_W: float = 0.55
+const BOSS_HALF_H: float = 0.72
 
 const MOVE_CYCLE_P1: Array[StringName] = [
 	&"TONG_SWEEP",
@@ -115,6 +124,10 @@ var _bell_spin_dir_deg: float = 90.0
 var _bell_wave_progress: float = 0.0
 var _phase2_triggered: bool = false
 var _bow_progress: float = 0.0
+var _jump_cooldown: float = 0.0
+var _slam_jumped: bool = false
+var _evading_blast: bool = false
+var _evade_dir: float = 1.0
 var _switch_positions: Array[Vector3] = [
 	Vector3(-10.15, -6.5, 0.0),
 	Vector3(10.15, -6.5, 0.0),
@@ -136,13 +149,18 @@ var _warn_ring: MeshInstance3D = null
 var _warn_ring_mat: StandardMaterial3D = null
 var _bell_wave_rings: Array[MeshInstance3D] = []
 var _bell_wave_mats: Array[StandardMaterial3D] = []
+var _rival_ring: MeshInstance3D = null
+var _rival_ring_mat: StandardMaterial3D = null
 var _popup_font: SystemFont = null
 
 
 func _ready() -> void:
 	add_to_group(&"enemies")
 	collision_layer = 2
-	collision_mask = 0
+	collision_mask = 1
+	up_direction = Vector3.UP
+	floor_stop_on_slope = true
+	floor_snap_length = 0.20
 	_popup_font = _create_cjk_font()
 	_build_collider()
 	_build_boiler_steward_rig()
@@ -163,8 +181,9 @@ func _build_collider() -> void:
 		if c is CollisionShape3D:
 			return
 	var col := CollisionShape3D.new()
+	col.name = "CollisionShape3D"
 	var box := BoxShape3D.new()
-	box.size = Vector3(2.4, 2.3, 1.8)
+	box.size = Vector3(0.86, 1.32, 1.0)
 	col.shape = box
 	add_child(col)
 
@@ -294,6 +313,42 @@ func _build_boiler_steward_rig() -> void:
 		wheel.set_surface_override_material(0, _brass_mat)
 		_rig.add_child(wheel)
 		_trolley_wheels.append(wheel)
+
+	# 顶部黄铜劲敌光环（玩家同尺寸下依旧一眼认出 Boss！）
+	_rival_ring = MeshInstance3D.new()
+	var rr_t := TorusMesh.new()
+	rr_t.inner_radius = 1.05
+	rr_t.outer_radius = 1.28
+	rr_t.rings = 24
+	rr_t.ring_segments = 8
+	_rival_ring.mesh = rr_t
+	_rival_ring.rotation.x = PI * 0.5
+	_rival_ring.position = Vector3(0.0, 2.15, 0.0)
+	_rival_ring_mat = StandardMaterial3D.new()
+	_rival_ring_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	_rival_ring_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	_rival_ring_mat.albedo_color = Color(1.0, 0.72, 0.22, 0.90)
+	_rival_ring.set_surface_override_material(0, _rival_ring_mat)
+	_rig.add_child(_rival_ring)
+
+	# 弹簧靴双腿（替换浮空吊架外观，清晰表达接地跑跳！）
+	var boot_mesh := BoxMesh.new()
+	boot_mesh.size = Vector3(0.56, 0.28, 0.62)
+	for bx in [-0.52, 0.52]:
+		var spring := MeshInstance3D.new()
+		var s_cyl := CylinderMesh.new()
+		s_cyl.top_radius = 0.16
+		s_cyl.bottom_radius = 0.16
+		s_cyl.height = 0.42
+		spring.mesh = s_cyl
+		spring.position = Vector3(bx, -1.16, 0.0)
+		spring.set_surface_override_material(0, _brass_mat)
+		_rig.add_child(spring)
+		var boot := MeshInstance3D.new()
+		boot.mesh = boot_mesh
+		boot.position = Vector3(bx, -1.42, 0.06)
+		boot.set_surface_override_material(0, dark_iron_mat)
+		_rig.add_child(boot)
 
 	# 胸前黄铜转舱警钟（BELL_SPIN_CHAMBER 时摇响并发出扩张金波）
 	_chest_bell_pivot = Node3D.new()
@@ -440,6 +495,9 @@ func reset_boss(start_pos: Vector3) -> void:
 	_hit_cooldown = 0.0
 	_hurt_flash_timer = 0.0
 	_bow_progress = 0.0
+	_jump_cooldown = 0.0
+	_slam_jumped = false
+	_evading_blast = false
 	_orbs_left_in_volley = 0
 	_orb_shot_cd = 0.0
 	velocity = Vector3.ZERO
@@ -455,9 +513,9 @@ func set_gravity_ratio(g_ratio: float) -> void:
 
 func _reset_visuals() -> void:
 	if _rig != null:
-		_rig.rotation = Vector3.ZERO # 默认低位正立战斗态
-		_rig.position = Vector3.ZERO
-		_rig.scale = Vector3.ONE
+		_rig.rotation = Vector3.ZERO
+		_rig.position = Vector3(0.0, 0.08, 0.0)
+		_rig.scale = Vector3.ONE * BOSS_RIG_SCALE
 	if _furnace_mat != null:
 		_furnace_mat.albedo_color = Color(1.0, 0.48, 0.14)
 		_furnace_mat.emission = Color(1.0, 0.42, 0.08)
@@ -541,8 +599,8 @@ func _enter_state(next_state: BossState, dur: float) -> void:
 				audio_chime.play_orb_pickup()
 			boss_feedback.emit("胸炉电弧双投！LB 吞弹 → D-60 反轰 5 HP / 远程摇铃！", Color(0.46, 0.98, 1.0))
 		BossState.CRATE_SHOVE_MOVE:
-			var side_x: float = -6.8 if randf() < 0.5 else 6.8
-			_shove_target_pos = Vector3(side_x, clampf(randf_range(-1.5, 2.5), -1.5, 2.5), 0.0)
+			var side_x: float = -7.8 if randf() < 0.5 else 7.8
+			_shove_target_pos = Vector3(side_x, global_position.y, 0.0)
 			_target_rail_s = 3.5 if side_x < 0.0 else 1.5
 		BossState.CRATE_SHOVE_STRIKE:
 			shoves_fired_count += 1
@@ -554,11 +612,14 @@ func _enter_state(next_state: BossState, dur: float) -> void:
 			_bell_wave_progress = 0.0
 			is_telegraphing = true
 			is_parryable = false
+			velocity.x = 0.0
 			if audio_chime != null:
 				audio_chime.play_beetle_bell_ring()
 				audio_chime.play_brass_band_snap()
 			boss_feedback.emit("铁枢摇响胸前黄铜钟！%+.0f° 翻舱前摇，X/J 挥鞭打断（3 HP）！" % _bell_spin_dir_deg, Color(1.0, 0.86, 0.24))
 		BossState.FLOOR_SLAM_DROP:
+			_slam_jumped = false
+			velocity.y = 19.0
 			if audio_chime != null:
 				audio_chime.play_beetle_steam_chug()
 		BossState.FLOOR_SLAM_RECOVER:
@@ -567,11 +628,11 @@ func _enter_state(next_state: BossState, dur: float) -> void:
 				audio_chime.play_beetle_ear_slam()
 			camera_shake_requested.emit(0.32, 0.22)
 			request_floor_slam_wave.emit(global_position.x)
-			boss_feedback.emit("震地电波！按 A 跳起或轻 LB 弹反！", Color(1.0, 0.80, 0.26))
+			boss_feedback.emit("震地电波（D-87 不可弹反）！按 A 跳起躲避！", Color(1.0, 0.80, 0.26))
 		BossState.STUNNED:
-			stun_timer = dur
-			velocity = Vector3.ZERO
+			stun_timer = maxf(stun_timer, dur)
 		BossState.PHASE_TRANSITION:
+			velocity = Vector3(0.0, 10.0, 0.0)
 			if audio_chime != null:
 				audio_chime.play_heavy_clash_boom()
 				audio_chime.play_brass_band_snap()
@@ -579,17 +640,45 @@ func _enter_state(next_state: BossState, dur: float) -> void:
 		BossState.DEFEATED:
 			is_defeated = true
 			permanently_defeated = true
-			velocity = Vector3.ZERO
+			velocity.x = 0.0
 			if audio_chime != null:
 				audio_chime.play_beetle_pass_sigh()
 			boss_feedback.emit("铁枢柜匠熄炉鞠躬！压载转轮室已转为自由摇铃玩具！", Color(1.0, 0.92, 0.56))
 			defeated_signal.emit()
 
 
+func _apply_gravity_and_slide(delta: float, grav_scale: float = 1.0) -> void:
+	var g_accel: float = BASE_GRAVITY * maxf(0.0, chamber_gravity_ratio) * grav_scale
+	velocity.y = maxf(-TERMINAL_FALL_VEL, velocity.y - g_accel * delta)
+	velocity.z = 0.0
+	move_and_slide()
+	global_position.z = 0.0
+	global_position.x = clampf(global_position.x, -10.5, 10.5)
+	global_position.y = clampf(global_position.y, -10.45, 9.8)
+
+
+func _try_jump(speed_y: float = JUMP_SPEED) -> bool:
+	if is_on_floor() and _jump_cooldown <= 0.0:
+		velocity.y = speed_y
+		_jump_cooldown = 0.28
+		return true
+	return false
+
+
+func _query_evade_danger() -> Dictionary:
+	if arena_ctrl == null or not arena_ctrl.has_method("get_nearest_pending_explosion"):
+		return {}
+	var d: Variant = arena_ctrl.call("get_nearest_pending_explosion", global_position)
+	if d is Dictionary:
+		return d as Dictionary
+	return {}
+
+
 func _physics_process(delta: float) -> void:
 	_anim_time += delta
 	_hit_cooldown = maxf(0.0, _hit_cooldown - delta)
 	_hurt_flash_timer = maxf(0.0, _hurt_flash_timer - delta)
+	_jump_cooldown = maxf(0.0, _jump_cooldown - delta)
 	if stun_timer > 0.0:
 		stun_timer = maxf(0.0, stun_timer - delta)
 
@@ -600,113 +689,190 @@ func _physics_process(delta: float) -> void:
 
 	if state == BossState.DEFEATED:
 		_bow_progress = minf(1.0, _bow_progress + delta * 1.4)
-		global_position = global_position.lerp(DEFEATED_FLOOR_POS, minf(1.0, delta * 3.0))
+		velocity.x = move_toward(velocity.x, 0.0, 22.0 * delta)
+		_apply_gravity_and_slide(delta)
 		_update_visuals(delta)
 		return
 
 	if state == BossState.DORMANT:
+		velocity.x = move_toward(velocity.x, 0.0, 18.0 * delta)
+		_apply_gravity_and_slide(delta)
 		_update_visuals(delta)
 		return
 
+	_evading_blast = false
 	_state_timer -= delta
+	var move_spd: float = MOVE_SPEED_P2 if phase == 2 else MOVE_SPEED_P1
+	var evade_spd: float = EVADE_SPEED_P2 if phase == 2 else EVADE_SPEED_P1
+
+	# Bomberman 避爆 AI：若未被眩晕且身处即将引爆的 5.2m 爆圈附近，优先奔跑+跳跃逃离！
+	if state != BossState.STUNNED and state != BossState.PHASE_TRANSITION and state != BossState.BELL_SPIN_WINDUP:
+		var danger: Dictionary = _query_evade_danger()
+		if not danger.is_empty() and float(danger.get("distance", 99.0)) <= BLAST_AVOID_RADIUS:
+			_evading_blast = true
+			var center_v: Vector3 = danger.get("center", Vector3.ZERO) as Vector3
+			var dx: float = global_position.x - center_v.x
+			if absf(dx) < 0.35:
+				_evade_dir = -1.0 if global_position.x > 0.0 else 1.0
+			else:
+				_evade_dir = signf(dx)
+			# 若靠墙角被堵则反向跃起尝试翻越
+			if absf(global_position.x) > 9.1 and signf(global_position.x) == _evade_dir:
+				_evade_dir = -_evade_dir
+				_try_jump(JUMP_SPEED * 1.05)
+			velocity.x = move_toward(velocity.x, _evade_dir * evade_spd, 48.0 * delta)
+			_facing = _evade_dir
+			if is_on_wall() or float(danger.get("timer", 1.0)) < 0.52:
+				_try_jump(JUMP_SPEED)
+			_apply_gravity_and_slide(delta)
+			_update_visuals(delta)
+			return
+
 	match state:
 		BossState.PATROL:
-			var spd_mult: float = 1.28 if phase == 2 else 1.0
-			_patrol_phase += delta * 1.15 * spd_mult * _rail_dir
-			var px: float = sin(_patrol_phase) * 7.2
-			var py: float = clampf(-3.2 + sin(_patrol_phase * 1.7) * 3.8, REACHABLE_Y_MIN, REACHABLE_Y_MAX)
-			global_position = global_position.lerp(Vector3(px, py, 0.0), minf(1.0, delta * 5.0))
-			_rail_s = 2.5
+			var target_x: float = 0.0
+			if _player_ref != null:
+				var p_pos: Vector3 = _player_ref.global_position
+				var dir_to_p: float = signf(p_pos.x - global_position.x)
+				if absf(p_pos.x - global_position.x) > 4.2:
+					target_x = dir_to_p * move_spd
+				elif absf(p_pos.x - global_position.x) < 2.2:
+					target_x = -dir_to_p * move_spd * 0.85
+				else:
+					target_x = sin(_anim_time * 2.6) * move_spd * 0.55
+				if p_pos.y > global_position.y + 2.2:
+					_try_jump(JUMP_SPEED)
+			else:
+				_patrol_phase += delta * 1.4
+				target_x = sin(_patrol_phase) * move_spd
+			velocity.x = move_toward(velocity.x, target_x, 36.0 * delta)
+			if absf(target_x) > 0.4:
+				_facing = signf(target_x)
+			if is_on_wall() and absf(velocity.x) < 1.0:
+				_try_jump(JUMP_SPEED)
+			_apply_gravity_and_slide(delta)
 			if _state_timer <= 0.0:
 				_advance_next_move()
 		BossState.TONG_WINDUP:
-			var approach_pos: Vector3 = global_position
 			if _player_ref != null:
-				approach_pos = Vector3(
-					clampf(_player_ref.global_position.x - _facing * 2.6, -RAIL_HALF, RAIL_HALF),
-					clampf(_player_ref.global_position.y + 0.6, REACHABLE_Y_MIN, REACHABLE_Y_MAX),
-					0.0
-				)
-			global_position = global_position.lerp(approach_pos, minf(1.0, delta * 4.5))
+				_facing = 1.0 if _player_ref.global_position.x >= global_position.x else -1.0
+				var gap_x: float = _player_ref.global_position.x - global_position.x
+				var chase_vx: float = _facing * move_spd * 0.9 if absf(gap_x) > 2.4 else 0.0
+				velocity.x = move_toward(velocity.x, chase_vx, 34.0 * delta)
+			_apply_gravity_and_slide(delta)
 			if _state_timer <= 0.0:
-				_enter_state(BossState.TONG_SWEEP, 0.44)
+				_enter_state(BossState.TONG_SWEEP, 0.38)
+				velocity.y = maxf(velocity.y, 8.5)
 		BossState.TONG_SWEEP:
-			# 原地广角机械钳横扫（非冲刺！仅轻微前探 2.8 m/s）
-			global_position.x = clampf(global_position.x + _facing * 2.8 * delta, -RAIL_HALF, RAIL_HALF)
-			global_position.y = clampf(global_position.y, REACHABLE_Y_MIN, REACHABLE_Y_MAX)
-			if not _hit_done_this_attack and _is_close_to_player(3.1):
+			velocity.x = _facing * (move_spd * 1.15)
+			if not _hit_done_this_attack and _is_close_to_player(2.05):
 				_hit_done_this_attack = true
 				_damage_player_if_unparried(Vector3(_facing, 0.35, 0.0))
+			_apply_gravity_and_slide(delta)
 			if _state_timer <= 0.0:
-				_enter_state(BossState.PATROL, 0.85 if phase == 1 else 0.58)
+				_enter_state(BossState.PATROL, 0.80 if phase == 1 else 0.55)
 		BossState.ARC_ORB_WINDUP:
 			_orb_shot_cd -= delta
+			if _player_ref != null:
+				var strafe_dir: float = -signf(_player_ref.global_position.x - global_position.x)
+				if absf(_player_ref.global_position.x - global_position.x) > 6.5:
+					strafe_dir = -strafe_dir
+				velocity.x = move_toward(velocity.x, strafe_dir * move_spd * 0.65, 28.0 * delta)
+				if is_on_wall():
+					_try_jump(JUMP_SPEED * 0.95)
 			if _orbs_left_in_volley > 0 and _orb_shot_cd <= 0.0:
 				_orbs_left_in_volley -= 1
-				_orb_shot_cd = 0.55 if phase == 1 else 0.42
+				_orb_shot_cd = 0.52 if phase == 1 else 0.40
 				orbs_fired_count += 1
-				var dir := Vector3.DOWN
+				var dir := Vector3.RIGHT * _facing
 				if _player_ref != null:
 					var diff: Vector3 = _player_ref.global_position - global_position
 					diff.z = 0.0
 					if diff.length_squared() > 0.04:
 						dir = diff.normalized()
-				request_spawn_arc_orb.emit(global_position + dir * 1.4, dir)
+				request_spawn_arc_orb.emit(global_position + dir * 0.95, dir)
+			_apply_gravity_and_slide(delta)
 			if _state_timer <= 0.0 and _orbs_left_in_volley <= 0:
-				_enter_state(BossState.PATROL, 0.90 if phase == 1 else 0.60)
+				_enter_state(BossState.PATROL, 0.85 if phase == 1 else 0.58)
 		BossState.CRATE_SHOVE_MOVE:
-			global_position = global_position.move_toward(_shove_target_pos, 11.5 * delta)
-			if global_position.distance_to(_shove_target_pos) < 0.35 or _state_timer <= 0.0:
-				_enter_state(BossState.CRATE_SHOVE_STRIKE, 0.52)
+			var dx_shove: float = _shove_target_pos.x - global_position.x
+			velocity.x = move_toward(velocity.x, signf(dx_shove) * move_spd * 1.1, 42.0 * delta)
+			_facing = signf(dx_shove) if absf(dx_shove) > 0.1 else _facing
+			if is_on_wall():
+				_try_jump(JUMP_SPEED)
+			_apply_gravity_and_slide(delta)
+			if absf(dx_shove) < 0.85 or _state_timer <= 0.0:
+				_enter_state(BossState.CRATE_SHOVE_STRIKE, 0.46)
 		BossState.CRATE_SHOVE_STRIKE:
+			velocity.x = move_toward(velocity.x, 0.0, 26.0 * delta)
+			_apply_gravity_and_slide(delta)
 			if _state_timer <= 0.0:
-				_enter_state(BossState.PATROL, 0.85 if phase == 1 else 0.60)
+				_enter_state(BossState.PATROL, 0.80 if phase == 1 else 0.58)
 		BossState.BELL_SPIN_WINDUP:
+			velocity.x = move_toward(velocity.x, 0.0, 30.0 * delta)
 			_bell_wave_progress = clampf(1.0 - (_state_timer / maxf(0.01, BELL_SPIN_WINDUP_SEC)), 0.0, 1.0)
+			_apply_gravity_and_slide(delta)
 			if _state_timer <= 0.0:
 				var spin_deg: float = _bell_spin_dir_deg
 				_bell_spin_dir_deg = -_bell_spin_dir_deg
 				bell_spin_count += 1
 				request_bell_spin_chamber.emit(spin_deg)
-				_enter_state(BossState.PATROL, 1.15 if phase == 1 else 0.85)
+				_enter_state(BossState.PATROL, 1.10 if phase == 1 else 0.82)
 		BossState.FLOOR_SLAM_DROP:
-			var slam_spd: float = 23.0 * maxf(0.28, sqrt(maxf(0.05, chamber_gravity_ratio)))
-			global_position.y = move_toward(global_position.y, -RAIL_HALF, slam_spd * delta)
-			if global_position.y <= -RAIL_HALF + 0.08 or _state_timer <= 0.0:
-				global_position.y = -RAIL_HALF
-				_enter_state(BossState.FLOOR_SLAM_RECOVER, 0.72)
+			if not _slam_jumped and velocity.y <= 0.5:
+				_slam_jumped = true
+				velocity.y = -26.0
+			if _player_ref != null and not _slam_jumped:
+				velocity.x = move_toward(velocity.x, signf(_player_ref.global_position.x - global_position.x) * move_spd * 0.8, 22.0 * delta)
+			else:
+				velocity.x = move_toward(velocity.x, 0.0, 16.0 * delta)
+			_apply_gravity_and_slide(delta, 1.35 if _slam_jumped else 0.95)
+			if (_slam_jumped and is_on_floor()) or _state_timer <= 0.0:
+				_enter_state(BossState.FLOOR_SLAM_RECOVER, 0.68)
 		BossState.FLOOR_SLAM_RECOVER:
+			velocity.x = move_toward(velocity.x, 0.0, 26.0 * delta)
+			_apply_gravity_and_slide(delta)
 			if _state_timer <= 0.0:
-				_rail_s = 2.5
-				_enter_state(BossState.PATROL, 0.85 if phase == 1 else 0.58)
+				_enter_state(BossState.PATROL, 0.80 if phase == 1 else 0.55)
 		BossState.STUNNED:
+			var fric: float = 14.0 if is_on_floor() else 2.5
+			velocity.x = move_toward(velocity.x, 0.0, fric * delta)
+			_apply_gravity_and_slide(delta)
 			if stun_timer <= 0.0 and _state_timer <= 0.0:
-				_enter_state(BossState.PATROL, 0.80)
+				_enter_state(BossState.PATROL, 0.75)
 		BossState.PHASE_TRANSITION:
-			global_position = global_position.lerp(PHASE_TRANSITION_POS, minf(1.0, delta * 8.0))
+			velocity.x = move_toward(velocity.x, 0.0, 18.0 * delta)
+			_apply_gravity_and_slide(delta, 0.45)
 			if _state_timer <= 0.0:
 				request_phase2_overdrive.emit()
-				_enter_state(BossState.PATROL, 0.90)
+				_enter_state(BossState.PATROL, 0.85)
 
-	global_position.z = 0.0
 	_update_visuals(delta)
+
+
+func _can_boss_rotate_chamber() -> bool:
+	if arena_ctrl != null and arena_ctrl.has_method("can_rotate_chamber"):
+		return bool(arena_ctrl.call("can_rotate_chamber"))
+	return true
 
 
 func _advance_next_move() -> void:
 	var cycle: Array[StringName] = MOVE_CYCLE_P1 if phase == 1 else MOVE_CYCLE_P2
 	var move_name: StringName = cycle[_move_idx % cycle.size()]
 	_move_idx += 1
+	if move_name == &"BELL_SPIN_CHAMBER" and not _can_boss_rotate_chamber():
+		move_name = &"ARC_ORB_THROW" if randf() < 0.5 else &"CRATE_SHOVE"
 	match move_name:
 		&"TONG_SWEEP":
-			_enter_state(BossState.TONG_WINDUP, 0.72 if phase == 1 else 0.58)
+			_enter_state(BossState.TONG_WINDUP, 0.62 if phase == 1 else 0.50)
 		&"ARC_ORB_THROW":
-			_enter_state(BossState.ARC_ORB_WINDUP, 1.45 if phase == 1 else 1.15)
+			_enter_state(BossState.ARC_ORB_WINDUP, 1.35 if phase == 1 else 1.05)
 		&"CRATE_SHOVE":
-			_enter_state(BossState.CRATE_SHOVE_MOVE, 1.10)
+			_enter_state(BossState.CRATE_SHOVE_MOVE, 1.05)
 		&"BELL_SPIN_CHAMBER":
 			_enter_state(BossState.BELL_SPIN_WINDUP, BELL_SPIN_WINDUP_SEC)
 		&"FLOOR_DROP_SLAM":
-			_enter_state(BossState.FLOOR_SLAM_DROP, 1.05)
+			_enter_state(BossState.FLOOR_SLAM_DROP, 1.45)
 
 
 func _is_close_to_player(radius: float) -> bool:
@@ -732,7 +898,15 @@ func get_hit_center() -> Vector3:
 
 
 func get_hit_half_extents() -> Vector2:
-	return Vector2(1.25, 1.25)
+	return Vector2(BOSS_HALF_W, BOSS_HALF_H)
+
+
+func apply_crate_knockback(impulse: Vector3) -> void:
+	if is_defeated:
+		return
+	velocity.x = impulse.x
+	velocity.y = maxf(velocity.y, impulse.y)
+	velocity.z = 0.0
 
 
 func get_attack_weight() -> StringName:
@@ -866,7 +1040,7 @@ func spawn_popup(text: String, color: Color) -> void:
 		lbl.font = _popup_font
 	lbl.top_level = true
 	parent_node.add_child(lbl)
-	lbl.global_position = global_position + Vector3(0.0, 2.05, 1.0)
+	lbl.global_position = global_position + Vector3(0.0, 1.25, 1.0)
 	var tw := create_tween()
 	tw.set_parallel(true)
 	tw.tween_property(lbl, "global_position:y", lbl.global_position.y + 1.4, 0.92).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
@@ -889,11 +1063,11 @@ func get_state_label() -> String:
 		BossState.BELL_SPIN_WINDUP:
 			return "摇响胸前黄铜钟！（X/J 打断 3 HP！）"
 		BossState.FLOOR_SLAM_DROP, BossState.FLOOR_SLAM_RECOVER:
-			return "落底震地波（跳 A 或轻 LB 弹反）"
+			return "落底震地波（D-87 不可弹反 · 跳 A 躲避）"
 		BossState.PHASE_TRANSITION:
 			return "半血过载！即将 180° 翻转加落 2 箱！"
 		_:
-			return "低空巡轨（Y 摇铃翻舱 → 3+ 电容箱预告爆炸！）"
+			return "避爆游走（把铁枢困在 5.2m 爆圈里再引爆！）"
 
 
 func _update_visuals(delta: float) -> void:
@@ -914,6 +1088,14 @@ func _update_visuals(delta: float) -> void:
 		_rig.rotation.x = 0.0
 		target_rz = clampf(-cos(_patrol_phase) * 0.08, -0.14, 0.14) if state == BossState.PATROL else 0.0
 	_rig.rotation.z = lerp_angle(_rig.rotation.z, target_rz, minf(1.0, delta * 9.0))
+
+	if _rival_ring_mat != null:
+		if _evading_blast:
+			_rival_ring_mat.albedo_color = Color(1.0, 0.28, 0.18, 0.96)
+		elif phase == 2:
+			_rival_ring_mat.albedo_color = Color(1.0, 0.42, 0.16, 0.92)
+		else:
+			_rival_ring_mat.albedo_color = Color(1.0, 0.78, 0.24, 0.90)
 
 	# 2. 吊架滑轮转动与压力表指针晃动
 	for w in _trolley_wheels:

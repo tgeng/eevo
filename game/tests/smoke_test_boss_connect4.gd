@@ -110,7 +110,21 @@ func _run_checks() -> void:
 	_assert(int(scene.get("arc_detonation_count")) == 0, "Zero premature arc detonation on spawn")
 	_assert(int(scene.get("silent_crate_deletions")) == 0, "Zero silent crate deletions allowed")
 
-	# 3b. Boss 常态巡轨必须保持在可达中低空 (y <= 3.5)
+	# 3b. ★ 玩家同尺寸、有重力、碰撞地面的灵活劲敌校验
+	_assert(boss.collision_mask == 1, "Boss must have collision_mask == 1 to collide with floor/walls/crates")
+	var boss_col := boss.get_node_or_null("CollisionShape3D") as CollisionShape3D
+	_assert(boss_col != null and boss_col.shape is BoxShape3D, "Boss must have a BoxShape3D collider")
+	if boss_col != null and boss_col.shape is BoxShape3D:
+		var bsize: Vector3 = (boss_col.shape as BoxShape3D).size
+		_assert(bsize.x <= 1.2 and bsize.y <= 1.6, "Boss collider must be player-sized (got %.2f x %.2f)" % [bsize.x, bsize.y])
+	boss.force_state_for_test(BossConnect4.BossState.DORMANT, 0.0)
+	boss.global_position = Vector3(5.0, -2.0, 0.0)
+	boss.velocity = Vector3.ZERO
+	for _f in range(60):
+		await physics_frame
+	_assert(boss.global_position.y < -9.5 and boss.is_on_floor(), "Boss must fall onto floor under real gravity (got y=%.2f, on_floor=%s)" % [boss.global_position.y, str(boss.is_on_floor())])
+
+	# 3c. Boss 常态巡轨必须保持在可达中低空 (y <= 3.5)
 	var max_patrol_y: float = -99.0
 	boss.force_state_for_test(BossConnect4.BossState.PATROL, 2.5)
 	for _f in range(60):
@@ -163,6 +177,16 @@ func _run_checks() -> void:
 	_assert(int(scene.get("crate_launch_boss_hit_count")) >= 1 and boss.hp == 92, "Launched crate hitting Boss must deal 8 HP (hp=%d, hits=%d)" % [boss.hp, int(scene.get("crate_launch_boss_hit_count"))])
 	_assert(boss.stun_timer >= 0.8, "Launched crate hit must stun Boss (stun=%.2f)" % boss.stun_timer)
 	scene.call("set_pre_fight_power", true)
+
+	# 5b. ★ 普通下落/高速箱砸中 Boss 扣 5 HP + 眩晕 + 物理击退速度！
+	scene.call("full_retry_reset")
+	boss.force_state_for_test(BossConnect4.BossState.DORMANT, 0.0)
+	boss.global_position = Vector3(0.0, -9.8, 0.0)
+	boss.velocity = Vector3.ZERO
+	scene.call("set_crate_hazard_for_test", 0, Vector2(-0.6, -9.5), Vector2(8.0, 0.0))
+	await physics_frame
+	_assert(boss.hp == 95 and boss.stun_timer >= 0.5, "Fast falling/sliding crate hitting Boss must deal 5 HP + stun (hp=%d, stun=%.2f)" % [boss.hp, boss.stun_timer])
+	_assert(boss.velocity.length() > 3.0, "Crate hitting Boss must apply real knockback velocity (vel=%s)" % str(boss.velocity))
 
 	# 6. ★ Boss 推箱绝不静默删箱！推落后仍存在全部 4 箱（只是解扣下落）
 	scene.call("full_retry_reset")
@@ -225,23 +249,25 @@ func _run_checks() -> void:
 		await physics_frame
 	_assert(boss.hp == 78, "5-crate close arc must deal 22 HP (hp=%d, crate_hits=%d, summary=%s, src=%s)" % [boss.hp, int(scene.get("crate_boss_hit_count")), str(scene.get("last_arc_summary")), String(boss.last_damage_source)])
 
-	# 7d. 远距铜母排保底传导 9-10 HP
+	# 7d. ★ 无全图免费传导伤害！铁枢在 5.2m 爆圈外 → 0 伤害、0 眩晕！
 	scene.call("full_retry_reset")
 	boss.force_state_for_test(BossConnect4.BossState.DORMANT, 0.0)
-	boss.global_position = Vector3(0.0, 9.4, 0.0)
-	player.global_position = Vector3(9.0, -10.1, 0.0)
+	boss.global_position = Vector3(9.0, -10.2, 0.0) # 距中心 (0, -9.9) 约 9.0m > 5.2m
+	player.global_position = Vector3(-9.0, -10.1, 0.0)
 	scene.call("set_crate_local_pos_for_test", 0, Vector2(-2.6, -9.9), true)
 	scene.call("set_crate_local_pos_for_test", 1, Vector2(0.0, -9.9), true)
 	scene.call("set_crate_local_pos_for_test", 2, Vector2(2.6, -9.9), true)
 	scene.call("check_and_detonate_arc_clusters")
 	for _f in range(65):
 		await physics_frame
-	var far_dmg: int = 100 - boss.hp
-	_assert(far_dmg >= 9 and far_dmg <= 10 and int(scene.get("busbar_fallback_count")) >= 1, "Far busbar fallback must deal 9-10 HP (got %d)" % far_dmg)
+	var far_summary: Dictionary = scene.get("last_arc_summary") as Dictionary
+	_assert(boss.hp == 100 and boss.stun_timer <= 0.01, "Far explosion outside 5.2m must deal 0 dmg and 0 stun (hp=%d, stun=%.2f)" % [boss.hp, boss.stun_timer])
+	_assert(not bool(far_summary.get("is_close", true)) and int(far_summary.get("damage", -1)) == 0 and String(far_summary.get("source", "")) == "none", "Far explosion summary must record is_close=false, damage=0, source='none' (got %s)" % str(far_summary))
 
 	# 7e. 玩家在 5.2m 爆圈内：无 LB 扣 1 HP，有 LB 弹反 0 伤 + 1 爆槽！
 	scene.call("full_retry_reset")
 	boss.force_state_for_test(BossConnect4.BossState.DORMANT, 0.0)
+	boss.global_position = Vector3(-9.0, -10.2, 0.0)
 	player.hp = 5
 	player._parry_window_timer = 0.0
 	player._invuln_timer = 0.0
@@ -256,6 +282,7 @@ func _run_checks() -> void:
 
 	scene.call("full_retry_reset")
 	boss.force_state_for_test(BossConnect4.BossState.DORMANT, 0.0)
+	boss.global_position = Vector3(-9.0, -10.2, 0.0)
 	player.hp = 5
 	player.overcharge_energy = 0.0
 	player.global_position = Vector3(4.2, -10.1, 0.0)
@@ -340,6 +367,27 @@ func _run_checks() -> void:
 	shot.setup_player_reflected(Vector3.UP, 17.5)
 	await physics_frame
 	_assert(bool(scene.get("is_warning")) and is_equal_approx(float(scene.get("_rot_deg_step")), 180.0), "D-60 shot must still trigger Top 180° bell switch")
+
+	# 8e. ★ 共享 6.50s 翻舱冷却 & Boss 摇铃遵守冷却 & FloorShockWave D-87 不可弹反
+	_assert(float(scene.ROTATION_COOLDOWN_SEC) >= 6.0, "ROTATION_COOLDOWN_SEC must be >= 6.0s (got %.2f)" % float(scene.ROTATION_COOLDOWN_SEC))
+	scene.call("full_retry_reset")
+	boss.force_state_for_test(BossConnect4.BossState.DORMANT, 0.0)
+	scene.set("_switch_cd", 4.0)
+	_assert(not bool(scene.call("can_rotate_chamber")), "can_rotate_chamber() must be false while _switch_cd > 0")
+	_assert(not bool(scene.call("trigger_switch", 0, false, false)), "trigger_switch must return false while _switch_cd > 0")
+	_assert(not bool(scene.call("request_chamber_rotation", 90.0, false, "switch", false)), "request_chamber_rotation must return false while _switch_cd > 0")
+	_assert(not bool(scene.get("is_warning")) and not bool(scene.get("is_rotating")), "Chamber must NOT rotate while on cooldown")
+	scene.call("_on_boss_bell_spin_chamber", 90.0)
+	_assert(not bool(scene.get("is_warning")) and not bool(scene.get("is_rotating")) and int(scene.get("boss_bell_spin_count")) == 0, "Boss BELL_SPIN_CHAMBER must NOT rotate while on cooldown")
+
+	scene.call("_on_boss_floor_slam_wave", 0.0)
+	await physics_frame
+	var found_wave: bool = false
+	for pnode in get_nodes_in_group(&"enemy_projectiles"):
+		if pnode is EnemyProjectile and String(pnode.name).begins_with("BallastSlamWave"):
+			found_wave = true
+			_assert(not (pnode as EnemyProjectile).can_parry, "FloorShockWave must have can_parry == false (D-87)")
+	_assert(found_wave, "FloorShockWave must spawn for D-87 check")
 
 	# 9. 微/低重力接口就绪校验
 	scene.call("set_chamber_gravity", 0.25)
