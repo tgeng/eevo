@@ -54,6 +54,10 @@ const PINBALL_MIN_SPEED: float = 12.0
 const PINBALL_MAX_SPEED: float = 32.0
 const PINBALL_BANANA_ACCEL: float = 18.0
 
+# 被动弹射统一门槛：必须有真实初速度（下落/冲撞/弹飞）才弹，原地站着按 B 绝不抽搐起弹
+const PLAYER_BOUNCE_MIN_SPEED: float = 5.5
+const ORANGE_BOUNCE_MIN_NORMAL_SPEED: float = 0.8
+
 # 移动与跳跃参数（参考 Ori：起步急刹干脆，空中灵活不发飘）
 @export var gravity_dir: Vector3 = Vector3(0.0, -1.0, 0.0)
 @export var gravity_strength: float = 34.0
@@ -608,7 +612,7 @@ func _physics_process(delta: float) -> void:
 	var move_x: float = Input.get_axis(&"move_left", &"move_right")
 	var aim_input: Vector2 = get_dash_aim_vector()
 	var holding_down: bool = Input.is_action_pressed(&"move_down")
-	var holding_iron_ball: bool = Input.is_action_pressed(&"iron_ball")
+	var holding_iron_ball: bool = is_holding_iron_ball()
 	var just_iron_ball: bool = Input.is_action_just_pressed(&"iron_ball") or (holding_iron_ball and not _iron_ball_was_pressed)
 	_iron_ball_was_pressed = holding_iron_ball
 	var holding_tuck: bool = Input.is_action_pressed(&"bell_tuck")
@@ -646,7 +650,7 @@ func _physics_process(delta: float) -> void:
 	_swallow_suppress_chime_frame = false
 	_swallow_suppress_dash_frame = false
 
-	var in_whiff_recovery: bool = _parry_whiff_recovery_timer > 0.0
+	var in_whiff_recovery: bool = is_parry_whiff_locked()
 
 	if not suppress_chime:
 		_handle_chime_input(just_chime)
@@ -693,28 +697,14 @@ func _physics_process(delta: float) -> void:
 
 	# 1. 按下 LB / L：永远免费掐停 Y/K 钟声；精确成功零后摇，空挥失败进入短后摇期间禁止再开弹反窗
 	if just_tuck:
-		stop_chime(true)
-		if current_state != MoveState.MAGNET:
-			if not in_whiff_recovery and _parry_cooldown_timer <= 0.0:
-				if holding_iron_ball:
-					if can_use_energy:
-						_open_parry_window(&"heavy")
-						_check_melee_parry_enemy()
-					else:
-						state_feedback.emit("能量耗尽中，无法开启 B+LB 重钟弹反（单按 LB 轻弹反仍可用）", Color(0.95, 0.42, 0.36))
-				else:
-					_open_parry_window(&"light")
-					_check_melee_parry_enemy()
-			elif in_whiff_recovery or _parry_window_timer <= 0.0:
-				_flash_parry_ring(false, &"cooldown")
-				state_feedback.emit("弹反空挥后摇中，稍等再按 LB", Color(0.74, 0.80, 0.88))
+		_handle_parry_button_press(holding_iron_ball, can_use_energy)
 
 	# 1.2. 双向升格宽容窗：仍按住 LB 且 0.12s 内补按 B（有能量时），自动升格为重钟窗（总有效窗封顶 0.32s）
-	if _heavy_upgrade_grace_timer > 0.0 and _parry_window_timer > 0.0 and _parry_tier == &"light" and holding_tuck and holding_iron_ball and can_use_energy:
+	if _can_upgrade_light_parry(holding_tuck, holding_iron_ball, can_use_energy):
 		_upgrade_light_to_heavy_parry()
 		_check_melee_parry_enemy()
 
-	# 1.5 弹球狂欢态仅在按住 B（iron_ball）时维持：一松开 B 立刻退出并恢复自由跑跳/追砍！
+	# 1.5 弹球狂欢态仅在按住 B 时维持：松开 B 立刻退出并恢复自由操控（Boss 仍继续乱弹）
 	if _pinball_rally_active and not holding_iron_ball:
 		exit_pinball_rally(true)
 
@@ -875,7 +865,7 @@ func _tick_timers(delta: float) -> void:
 			_parry_hit_success = false
 			_heavy_upgrade_grace_timer = 0.0
 			# 弹反失败（窗口走完仍未弹中任何攻击/抛射物）→ 进入短后摇！成功绝不会进这里（零后摇）
-			if not hit_ok and current_state != MoveState.RESPAWN and current_state != MoveState.MAGNET and current_state != MoveState.SWING and not _pinball_rally_active:
+			if _should_enter_parry_whiff(hit_ok):
 				var recovery: float = HEAVY_PARRY_WHIFF_RECOVERY if ended_tier == &"heavy" else LIGHT_PARRY_WHIFF_RECOVERY
 				_parry_whiff_recovery_timer = recovery
 				_parry_cooldown_timer = maxf(_parry_cooldown_timer, recovery)
@@ -1114,6 +1104,74 @@ func get_active_parry_tier() -> StringName:
 	return &"light"
 
 
+## 统一查询：当前是否按住 B 变重（黑铁球意图）
+func is_holding_iron_ball() -> bool:
+	return Input.is_action_pressed(&"iron_ball")
+
+
+## 统一卫语句：能否触发被动弹射机关（蓝垫/撞柱/三角板/青瓷板）
+## 必须同时满足：未处于复活态 + 按住 B + 有真实初速度（原地站着按 B 绝不弹起）
+func can_bounce_off_pad(min_speed: float = PLAYER_BOUNCE_MIN_SPEED, min_down_speed: float = 0.0) -> bool:
+	if current_state == MoveState.RESPAWN or not is_holding_iron_ball():
+		return false
+	if min_down_speed > 0.0:
+		# 地板型弹垫：正在高速向上飞时不压回；向下砸落够快或高速斜撞进来才弹
+		if velocity.y > 1.5:
+			return false
+		if velocity.y <= -min_down_speed:
+			return true
+	return min_speed > 0.0 and velocity.length() >= min_speed
+
+
+## 统一卫语句：是否处于弹反空挥失败后的短后摇（锁再弹反/攻击/跳/冲；精确成功零后摇）
+func is_parry_whiff_locked() -> bool:
+	return _parry_whiff_recovery_timer > 0.0
+
+
+## 统一处理按下 LB：免费掐停钟声后，扁平早退判断是否开轻/重弹反窗
+func _handle_parry_button_press(holding_iron_ball: bool, can_use_energy: bool) -> void:
+	stop_chime(true)
+	if current_state == MoveState.MAGNET:
+		return
+	if is_parry_whiff_locked() or _parry_cooldown_timer > 0.0:
+		if is_parry_whiff_locked() or _parry_window_timer <= 0.0:
+			_flash_parry_ring(false, &"cooldown")
+			state_feedback.emit("弹反空挥后摇中，稍等再按 LB", Color(0.74, 0.80, 0.88))
+		return
+	if holding_iron_ball and not can_use_energy:
+		state_feedback.emit("能量耗尽中，无法开启 B+LB 重钟弹反（单按 LB 轻弹反仍可用）", Color(0.95, 0.42, 0.36))
+		return
+	_open_parry_window(&"heavy" if holding_iron_ball else &"light")
+	_check_melee_parry_enemy()
+
+
+func _can_upgrade_light_parry(holding_tuck: bool, holding_iron_ball: bool, can_use_energy: bool) -> bool:
+	return (
+		_heavy_upgrade_grace_timer > 0.0
+		and _parry_window_timer > 0.0
+		and _parry_tier == &"light"
+		and holding_tuck
+		and holding_iron_ball
+		and can_use_energy
+	)
+
+
+func _should_enter_parry_whiff(hit_ok: bool) -> bool:
+	if hit_ok or _pinball_rally_active:
+		return false
+	return current_state != MoveState.RESPAWN and current_state != MoveState.MAGNET and current_state != MoveState.SWING
+
+
+## 精确弹反成功统一清空窗口/冷却/后摇（保证零后摇可立刻连弹或追砍）
+func _consume_parry_success() -> void:
+	_parry_window_timer = 0.0
+	_parry_tier = &""
+	_parry_cooldown_timer = 0.0
+	_parry_whiff_recovery_timer = 0.0
+	_parry_hit_success = true
+	_heavy_upgrade_grace_timer = 0.0
+
+
 ## 弹反失败（空挥）后的短后摇：水平急刹，空中仍受正常重力下落不浮空僵死，期间禁止攻击/再弹反/冲刺/起跳
 ## 若玩家仍按住 B（黑铁球），保持 IRON_BALL 实体不误松开通风口/中断滚球，仅让头顶瓷钟歪斜暗灰提示小破绽
 func _process_parry_whiff_recovery(delta: float, keep_iron_ball: bool = false) -> void:
@@ -1199,7 +1257,7 @@ func is_pinball_rally_active() -> bool:
 
 func _process_pinball_rally(delta: float, aim_input: Vector2) -> void:
 	# 双保险：哪怕外部直接调用，只要松开 B 就立刻停弹
-	if not Input.is_action_pressed(&"iron_ball"):
+	if not is_holding_iron_ball():
 		exit_pinball_rally(true)
 		return
 	_pinball_rally_timer += delta
@@ -2240,8 +2298,9 @@ func _resolve_single_collision(collider_obj: Object, raw_normal: Vector3, contac
 					velocity.y = maxf(velocity.y, rej_vy)
 		return false
 
-	# 狂欢态仅在按住 B 时撞实体墙体保持高速弹性反弹（速率钳死 [12.0, 32.0]），松 B 绝不反弹
-	if _pinball_rally_active and Input.is_action_pressed(&"iron_ball") and (collider_obj is StaticBody3D) and not (collider_obj is WallSurface and (collider_obj as WallSurface).surface_kind == WallSurface.SurfaceKind.BRITTLE):
+	# 狂欢态仅在按住 B 且有初速度时撞实体墙体保持高速弹性反弹（速率钳死 [12.0, 32.0]），松 B 绝不反弹
+	var is_solid_rally_wall: bool = (collider_obj is StaticBody3D) and not (collider_obj is WallSurface and (collider_obj as WallSurface).surface_kind == WallSurface.SurfaceKind.BRITTLE)
+	if _pinball_rally_active and is_holding_iron_ball() and pre_vel.length() >= PLAYER_BOUNCE_MIN_SPEED and is_solid_rally_wall:
 		if _last_bounce_wall == collider_obj and _bounce_same_wall_cd > 0.0:
 			return true
 		var r_dir: Vector3 = pre_vel.bounce(n)
@@ -2271,12 +2330,7 @@ func _resolve_single_collision(collider_obj: Object, raw_normal: Vector3, contac
 			_bounce_unsnap_timer = 0.16
 			global_position += n * 0.08
 			if _parry_window_timer > 0.0:
-				_parry_window_timer = 0.0
-				_parry_tier = &""
-				_parry_hit_success = true
-				_parry_cooldown_timer = 0.0
-				_parry_whiff_recovery_timer = 0.0
-				_heavy_upgrade_grace_timer = 0.0
+				_consume_parry_success()
 				var reflected: Vector3 = pre_vel.bounce(n)
 				if reflected.length_squared() < 1.0 or reflected.dot(n) < 0.2 * reflected.length():
 					reflected = n
@@ -2382,67 +2436,62 @@ func _resolve_single_collision(collider_obj: Object, raw_normal: Vector3, contac
 			return true
 		return false
 
-	# 3. 亮柿子橙弹性墙：铁球 / 喷气 100% 无损反弹（±12° 微偏 + 防穿墙限速钳制！）
+	# 3. 亮柿子橙弹性墙：铁球/喷气须有真实初速度（>= 5.5）且法向真正撞上（>= 0.8），防原地紧贴按 B 飞出！
 	# 注意：普通形态踩上去绝对不会乱弹！
-	if wall.surface_kind == WallSurface.SurfaceKind.ORANGE_BOUNCE and (current_state == MoveState.IRON_BALL or current_state == MoveState.IRON_JET):
+	if wall.surface_kind == WallSurface.SurfaceKind.ORANGE_BOUNCE and is_ball_or_jet:
 		if _last_bounce_wall == wall and _bounce_same_wall_cd > 0.0:
 			return false
-		if impact_normal_speed >= 1.2 or total_speed >= 2.0:
-			var reflected: Vector3 = pre_vel.bounce(n)
-			if reflected.length_squared() < 1.0:
-				reflected = n * wall.bounce_speed_min
-			# 方向键微偏 ±12°，方便精准爬弹球塔
-			if absf(move_x) > 0.1:
-				var steer_rad: float = deg_to_rad(-12.0 * signf(move_x))
-				reflected = reflected.rotated(Vector3.BACK, steer_rad)
-				# 保证反弹依然朝墙外飞，不能扎回墙里！
-				if reflected.dot(n) < 0.22 * reflected.length():
-					reflected = pre_vel.bounce(n)
-			var clamped_speed: float = clampf(reflected.length(), wall.bounce_speed_min, wall.bounce_speed_max)
-			var is_perfect_bounce: bool = _parry_window_timer > 0.0
+		if total_speed < PLAYER_BOUNCE_MIN_SPEED or impact_normal_speed < ORANGE_BOUNCE_MIN_NORMAL_SPEED:
+			return false
+		var reflected: Vector3 = pre_vel.bounce(n)
+		if reflected.length_squared() < 1.0:
+			reflected = n * wall.bounce_speed_min
+		# 方向键微偏 ±12°，方便精准爬弹球塔
+		if absf(move_x) > 0.1:
+			var steer_rad: float = deg_to_rad(-12.0 * signf(move_x))
+			reflected = reflected.rotated(Vector3.BACK, steer_rad)
+			# 保证反弹依然朝墙外飞，不能扎回墙里！
+			if reflected.dot(n) < 0.22 * reflected.length():
+				reflected = pre_vel.bounce(n)
+		var clamped_speed: float = clampf(reflected.length(), wall.bounce_speed_min, wall.bounce_speed_max)
+		var is_perfect_bounce: bool = _parry_window_timer > 0.0
+		if is_perfect_bounce:
+			_consume_parry_success()
+			clamped_speed = minf(clamped_speed * 1.20, wall.bounce_speed_max * 1.25)
+			_refill_normal_energy(24.0)
+			_flash_parry_ring(true)
+		_last_orange_bounce_type = &"orange_parry_boost" if is_perfect_bounce else &"orange_bounce"
+		velocity = reflected.normalized() * clamped_speed
+		global_position += n * 0.08
+		_bounce_unsnap_timer = 0.16
+		_air_dash_available = true
+		if _continuous_jet_active and _continuous_jet_is_iron and _has_any_energy():
+			# D-39：持续 B+RB 铁球喷气撞橙墙后不断流、不锁键，改向并短暂锁住反射方向继续飞！
+			_jet_dir = reflected.normalized()
+			_bounce_dir_lock_timer = 0.16
+			_apply_collider_mode(true)
+			current_state = MoveState.IRON_JET
+		else:
+			_jet_timer = 0.0
+			_continuous_jet_active = false
+			_continuous_jet_is_iron = false
+			_jet_lock_until_release = true
+			_restore_state_after_jet_wall_stop()
+		_last_bounce_wall = wall
+		_bounce_same_wall_cd = 0.08
+		wall.trigger_bounce(contact_pos, n)
+		if audio_chime != null:
 			if is_perfect_bounce:
-				_parry_window_timer = 0.0
-				_parry_tier = &""
-				_parry_hit_success = true
-				_parry_cooldown_timer = 0.0
-				_parry_whiff_recovery_timer = 0.0
-				_heavy_upgrade_grace_timer = 0.0
-				clamped_speed = minf(clamped_speed * 1.20, wall.bounce_speed_max * 1.25)
-				_refill_normal_energy(24.0)
-				_flash_parry_ring(true)
-			_last_orange_bounce_type = &"orange_parry_boost" if is_perfect_bounce else &"orange_bounce"
-			velocity = reflected.normalized() * clamped_speed
-			global_position += n * 0.08
-			_bounce_unsnap_timer = 0.16
-			_air_dash_available = true
-			if _continuous_jet_active and _continuous_jet_is_iron and _has_any_energy():
-				# D-39：持续 B+RB 铁球喷气撞橙墙后不断流、不锁键，改向并短暂锁住反射方向继续飞！
-				_jet_dir = reflected.normalized()
-				_bounce_dir_lock_timer = 0.16
-				_apply_collider_mode(true)
-				current_state = MoveState.IRON_JET
+				audio_chime.play_parry_ding()
 			else:
-				_jet_timer = 0.0
-				_continuous_jet_active = false
-				_continuous_jet_is_iron = false
-				_jet_lock_until_release = true
-				_restore_state_after_jet_wall_stop()
-			_last_bounce_wall = wall
-			_bounce_same_wall_cd = 0.08
-			wall.trigger_bounce(contact_pos, n)
-			if audio_chime != null:
-				if is_perfect_bounce:
-					audio_chime.play_parry_ding()
-				else:
-					audio_chime.play_bounce_boing()
-			hitstop_requested.emit(0.045 if is_perfect_bounce else 0.03)
-			camera_shake_requested.emit(0.24 if is_perfect_bounce else 0.18, 0.14 if is_perfect_bounce else 0.12)
-			if is_perfect_bounce:
-				state_feedback.emit("卡点弹反！超速连弹 +24 蓝", Color(1.0, 0.88, 0.28))
-			else:
-				state_feedback.emit("橙墙 100% 弹性反弹！（撞击瞬间按 LB 可超速 +24 蓝）", Color(1.0, 0.56, 0.18))
-			return true
-		return false
+				audio_chime.play_bounce_boing()
+		hitstop_requested.emit(0.045 if is_perfect_bounce else 0.03)
+		camera_shake_requested.emit(0.24 if is_perfect_bounce else 0.18, 0.14 if is_perfect_bounce else 0.12)
+		if is_perfect_bounce:
+			state_feedback.emit("卡点弹反！超速连弹 +24 蓝", Color(1.0, 0.88, 0.28))
+		else:
+			state_feedback.emit("橙墙 100% 弹性反弹！（撞击瞬间按 LB 可超速 +24 蓝）", Color(1.0, 0.56, 0.18))
+		return true
 
 	return false
 
@@ -2450,7 +2499,7 @@ func _resolve_single_collision(collider_obj: Object, raw_normal: Vector3, contac
 ## 喷气撞上铁墙或弹性墙中断后，若玩家仍按住 B 保持黑铁球，若仅按住 LB 保持缩钟（不闪烁、不重发提示）
 func _restore_state_after_jet_wall_stop() -> void:
 	if _has_any_energy():
-		if Input.is_action_pressed(&"iron_ball"):
+		if is_holding_iron_ball():
 			_apply_collider_mode(true)
 			current_state = MoveState.IRON_BALL
 		elif Input.is_action_pressed(&"bell_tuck"):
@@ -2659,12 +2708,7 @@ func _trigger_light_vs_heavy_guard_break(enemy: Node3D) -> void:
 
 func _trigger_parry_success(enemy: Node3D = null, emit_hitstop: bool = true, parry_tier: StringName = &"light") -> void:
 	# 任一弹反成功：绝对零后摇！立刻清空窗口、冷却、后摇（0.0s），回满 100% 蓝、解除力竭并 +1 爆槽！
-	_parry_window_timer = 0.0
-	_parry_tier = &""
-	_parry_cooldown_timer = 0.0
-	_parry_whiff_recovery_timer = 0.0
-	_parry_hit_success = true
-	_heavy_upgrade_grace_timer = 0.0
+	_consume_parry_success()
 	_air_dash_available = true
 	gain_overcharge(1)
 	_refill_normal_energy(max_normal_energy)
@@ -2809,7 +2853,7 @@ func _tick_swallow_freeze(raw_dt: float) -> void:
 	var just_dash: bool = holding_dash and not _swallow_dash_was_down
 	_swallow_dash_was_down = holding_dash
 	if not holding_dash and _continuous_jet_active:
-		_stop_continuous_jet(false, Input.is_action_pressed(&"iron_ball"), holding_tuck)
+		_stop_continuous_jet(false, is_holding_iron_ball(), holding_tuck)
 
 	if raw_dt > 0.0:
 		_swallow_aim_timer = maxf(0.0, _swallow_aim_timer - raw_dt)
@@ -3091,7 +3135,7 @@ func cycle_overcharge_max() -> void:
 func toggle_jet_mode() -> void:
 	jet_mode_unlocked = not jet_mode_unlocked
 	if not jet_mode_unlocked and _continuous_jet_active:
-		_stop_continuous_jet(false, Input.is_action_pressed(&"iron_ball"), Input.is_action_pressed(&"bell_tuck"))
+		_stop_continuous_jet(false, is_holding_iron_ball(), Input.is_action_pressed(&"bell_tuck"))
 	_jet_lock_until_release = false
 	if jet_mode_unlocked:
 		state_feedback.emit("模式切换：后期全向持续喷气（按住 RB 任意方向一直冲！）", Color(0.46, 0.94, 0.96))
@@ -3300,7 +3344,7 @@ func get_state_label_text() -> String:
 				base_text = "常态 · 待机"
 	if has_swallowed_projectile:
 		base_text += " · 吞弹瞄准中（松 LB / 按 Y·RB 反吐）"
-	if _parry_whiff_recovery_timer > 0.0:
+	if is_parry_whiff_locked():
 		base_text += " · 弹反空挥后摇"
 	if energy_exhausted:
 		base_text += " (力竭·静止回满)"
@@ -3338,7 +3382,7 @@ func _update_visuals(delta: float) -> void:
 		if in_parry_tuck or dash_parry_glow or _parry_window_timer > 0.0:
 			_waist_ring_mat.emission = Color(1.0, 0.96, 0.72) if get_active_parry_tier() != &"heavy" else Color(1.0, 0.84, 0.22)
 			_waist_ring_mat.emission_energy_multiplier = 3.4
-		elif _parry_whiff_recovery_timer > 0.0:
+		elif is_parry_whiff_locked():
 			# 弹反空挥后摇：金缮环短暂暗灰，提示小破绽
 			_waist_ring_mat.emission = Color(0.46, 0.44, 0.42)
 			_waist_ring_mat.emission_energy_multiplier = 0.25
@@ -3384,7 +3428,7 @@ func _update_visuals(delta: float) -> void:
 				_iron_wobble_pivot.rotation.z -= (velocity.x * 1.65) * delta
 		if _iron_bell_cap != null:
 			# B+LB 重窗：钟沿位置压在 0.16（露出下方半颗黑铁球），同时亮出宽一圈熔金厚钟罩；空挥后摇则歪斜微晃
-			var whiff_iron: bool = _parry_whiff_recovery_timer > 0.0
+			var whiff_iron: bool = is_parry_whiff_locked()
 			var target_cap_y: float = 0.16 if in_heavy_shield else (-0.04 if in_parry_tuck else (0.30 if whiff_iron else 0.36))
 			var target_cap_scale: Vector3 = Vector3(1.24, 1.18, 1.24) if in_parry_tuck else (Vector3(1.06, 0.88, 1.06) if whiff_iron else Vector3.ONE)
 			_iron_bell_cap.position.y = lerpf(_iron_bell_cap.position.y, target_cap_y, minf(1.0, delta * 24.0))
@@ -3410,7 +3454,7 @@ func _update_visuals(delta: float) -> void:
 			elif current_state == MoveState.JELLY:
 				target_scale = Vector3(1.36, 0.84, 1.36)
 				target_y = 0.30
-			elif _parry_whiff_recovery_timer > 0.0:
+			elif is_parry_whiff_locked():
 				target_scale = Vector3(1.08, 0.86, 1.08)
 				target_y = 0.18
 				target_rot_z = -facing * 0.24 + sin(_anim_time * 32.0) * 0.12

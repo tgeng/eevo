@@ -336,7 +336,7 @@ func _run_checks() -> void:
 	var ult_ok: bool = boss.take_damage(3, Vector3.RIGHT, true, true, &"ultimate_shockwave")
 	_assert(ult_ok and boss.hp == 97 and not boss.is_pinball_vulnerable(), "LT ultimate must deal direct dmg WITHOUT pinball_vulnerable")
 
-	# 7. ★ 对称规则：未按 B 不弹 / 按住 B 才弹；主动冲刺穿透机关 0 伤；非弹射态全 0 伤
+	# 7. ★ 对称规则：未按 B 不弹 / 静止按 B 也不弹（蓝垫、撞柱、三角板、青瓷板、橙墙）/ 有初速度按 B 才弹；蒸汽喷口主动喷风仍可用
 	_clear_inputs()
 	player.exit_pinball_rally()
 	player.reset_for_playground(Vector3(-12.6, 11.8, 0.0))
@@ -353,18 +353,59 @@ func _run_checks() -> void:
 	scene.call("_check_vents_and_spring_pad")
 	_assert(is_equal_approx(player.velocity.y, 0.0), "Player NOT holding B must NOT launch off vent geyser")
 
+	# 7a. 静止站在蓝垫 SpringPad 上按住 B 跑 10 物理帧 → 纹丝不动，绝不弹起！
+	boss._enter_state(BossPinballBeetle.BossState.DORMANT, 0.0)
+	boss.global_position = Vector3(14.0, 0.0, 0.0)
+	player.reset_for_playground(Vector3(0.0, 0.65, 0.0))
+	player.velocity = Vector3.ZERO
+	player.normal_energy = 100.0
+	player.energy_exhausted = false
 	Input.action_press(&"iron_ball")
+	for _f in range(10):
+		await physics_frame
+	_assert(player.global_position.y <= 0.85 and player.velocity.y <= 0.5, "Stationary player holding B on SpringPad for 10 frames must NOT bounce (y=%.2f, vy=%.2f)" % [player.global_position.y, player.velocity.y])
+
+	# 7b. 静止站在撞柱 / 三角板 / 青瓷板 / 橙墙边按住 B（vel = 0 / 慢速 2.0）→ 不被弹飞！
 	player.global_position = Vector3(-12.6, 11.8, 0.0)
+	player.velocity = Vector3.ZERO
 	player.normal_energy = 20.0
 	scene._bumper_player_cd[0] = 0.0
-	_assert(bool(scene.call("apply_bumper_hit_to_player", 0, Vector3.UP)) and is_equal_approx(player.normal_energy, 30.0), "Player holding B MUST bounce off bumper (+10 blue)")
+	_assert(not bool(scene.call("apply_bumper_hit_to_player", 0, Vector3.UP)) and is_equal_approx(player.velocity.length(), 0.0) and is_equal_approx(player.normal_energy, 20.0), "Stationary player holding B must NOT bounce off bumper")
+	player.global_position = Vector3(-10.2, 5.9, 0.0)
+	player.velocity = Vector3.ZERO
+	scene._slingshot_player_cd[0] = 0.0
+	_assert(not bool(scene.call("apply_slingshot_hit_to_player", 0)) and is_equal_approx(player.velocity.length(), 0.0), "Stationary player holding B must NOT bounce off slingshot")
+	player.global_position = Vector3(-18.5, 7.0, 0.0)
+	player.velocity = Vector3.ZERO
 	scene._player_spring_cd[0] = 0.0
-	_assert(bool(scene.call("apply_player_spring_wall_hit", 0)) and is_equal_approx(player.normal_energy, 65.0) and absf(player.velocity.length() - 26.0) < 0.25, "Player holding B MUST bounce off celadon wall at 26 m/s (+35 blue)")
+	_assert(not bool(scene.call("apply_player_spring_wall_hit", 0)) and is_equal_approx(player.velocity.length(), 0.0), "Stationary player holding B must NOT bounce off celadon spring wall")
+	var defl_l := scene.get_node("PinballParts/Deflectors/DeflectorTopL") as WallSurface
+	player.current_state = EevoPlayer.MoveState.IRON_BALL
+	player._last_bounce_wall = null
+	player._bounce_same_wall_cd = 0.0
+	_assert(not player._resolve_single_collision(defl_l, Vector3(0.707, -0.707, 0.0), defl_l.global_position, Vector3(-2.0, 0.0, 0.0), 0.0), "Slow iron ball (2.0 m/s) must NOT bounce off ORANGE_BOUNCE deflector")
+
+	# 7c. 从高处落向蓝垫（vy = -8.0）并按住 B → 正常弹起 vy >= 14.0 且 +15 蓝！
+	player.global_position = Vector3(0.0, 0.85, 0.0)
+	player.velocity = Vector3(0.0, -8.0, 0.0)
+	player.normal_energy = 20.0
+	scene._spring_cd_player = 0.0
+	scene.call("_check_vents_and_spring_pad")
+	_assert(player.velocity.y >= 14.0 and is_equal_approx(player.normal_energy, 35.0), "Falling onto SpringPad (vy=-8.0) while holding B MUST bounce vy>=14.0 and +15 blue (vy=%.2f, e=%.1f)" % [player.velocity.y, player.normal_energy])
+
+	# 7d. 有真实初速度（vy = -8.0）按住 B → 撞柱 / 青瓷板正常弹起；主动蒸汽喷口坐着（vel = 0）按 B 仍能喷飞！
+	player.global_position = Vector3(-12.6, 11.8, 0.0)
+	player.velocity = Vector3(0.0, -8.0, 0.0)
+	player.normal_energy = 20.0
+	scene._bumper_player_cd[0] = 0.0
+	_assert(bool(scene.call("apply_bumper_hit_to_player", 0, Vector3.UP)) and is_equal_approx(player.normal_energy, 30.0), "Player holding B with initial speed MUST bounce off bumper (+10 blue)")
+	scene._player_spring_cd[0] = 0.0
+	_assert(bool(scene.call("apply_player_spring_wall_hit", 0)) and is_equal_approx(player.normal_energy, 65.0) and absf(player.velocity.length() - 26.0) < 0.25, "Player holding B with initial speed MUST bounce off celadon wall at 26 m/s (+35 blue)")
 	player.global_position = Vector3(-9.5, 0.6, 0.0)
 	player.velocity = Vector3.ZERO
 	scene._vent_player_cd[0] = 0.0
 	scene.call("_check_vents_and_spring_pad")
-	_assert(player.velocity.y >= 26.0, "Player holding B MUST launch upward off vent geyser (vy=26.5)")
+	_assert(player.velocity.y >= 26.0, "Player holding B sitting on active vent geyser (vel=0) MUST still launch upward (vy=26.5)")
 	Input.action_release(&"iron_ball")
 
 	# 主动冲刺穿透机关 0 伤 & 非弹射态全 0 伤

@@ -528,11 +528,19 @@ func _on_heavy_clash_started(_b_vel: Vector3, _p_vel: Vector3) -> void:
 	_refresh_meta_hud()
 
 
-## 主角对称弹射规则：仅按住 B（iron_ball）才会被弹球机关弹射，松 B 瞬间即停（防父节点先跑导致的 1 帧多弹）
+## 规则 1（玩家被动弹射）：按住 B 且有真实初速度才会被弹球机关弹射（原地站着按 B 绝不弹！）
+func _can_player_bounce(min_speed: float = EevoPlayer.PLAYER_BOUNCE_MIN_SPEED, min_down_speed: float = 0.0) -> bool:
+	return player != null and player.can_bounce_off_pad(min_speed, min_down_speed)
+
+
+## 规则 2（Boss 弹射）：唯有被玩家 B+LB 重钟弹反打进 pinball_vulnerable 才吃整屋弹球机关
+func _can_boss_bounce() -> bool:
+	return boss != null and boss.is_pinball_vulnerable()
+
+
+## 兼容外部/测试调用的单一真相源入口：等价于 _can_player_bounce()
 func is_player_bounceable() -> bool:
-	if player == null or player.current_state == EevoPlayer.MoveState.RESPAWN:
-		return false
-	return Input.is_action_pressed(&"iron_ball")
+	return _can_player_bounce()
 
 
 ## ── 1. 构建 10 颗赤铜圆蘑菇撞柱（3 + 4 + 3）──
@@ -633,8 +641,8 @@ func compute_bumper_bounce_dir(raw_dir: Vector3, apply_random: bool = true) -> V
 func _check_bumpers() -> void:
 	var p_pos := Vector3(player.global_position.x, player.global_position.y, 0.0)
 	var b_pos: Vector3 = boss.get_hit_center() if boss != null else Vector3(999.0, 999.0, 0.0)
-	var player_can_bounce: bool = is_player_bounceable()
-	var boss_launched: bool = boss != null and boss.is_pinball_vulnerable()
+	var player_can_bounce: bool = _can_player_bounce()
+	var boss_can_bounce: bool = _can_boss_bounce()
 	var boss_active_dash: bool = boss != null and not boss.is_defeated and boss.is_in_active_dash()
 
 	for i in range(BUMPER_POSITIONS.size()):
@@ -645,7 +653,7 @@ func _check_bumpers() -> void:
 			if p_diff.length() <= BUMPER_RADIUS + 0.48:
 				apply_bumper_hit_to_player(i, p_diff)
 
-		if not boss_launched:
+		if not boss_can_bounce:
 			if boss_active_dash and _bumper_pass_cd[i] <= 0.0:
 				var pass_diff: Vector3 = b_pos - c
 				pass_diff.z = 0.0
@@ -662,7 +670,7 @@ func _check_bumpers() -> void:
 
 
 func apply_bumper_hit_to_player(idx: int, outward_dir: Vector3) -> bool:
-	if idx < 0 or idx >= BUMPER_POSITIONS.size() or _bumper_player_cd[idx] > 0.0 or not is_player_bounceable():
+	if idx < 0 or idx >= BUMPER_POSITIONS.size() or _bumper_player_cd[idx] > 0.0 or not _can_player_bounce():
 		return false
 	_bumper_player_cd[idx] = BUMPER_COOLDOWN
 	var dir: Vector3 = compute_bumper_bounce_dir(outward_dir, true)
@@ -686,9 +694,7 @@ func apply_bumper_hit_to_player(idx: int, outward_dir: Vector3) -> bool:
 
 
 func apply_bumper_hit_to_boss(idx: int, outward_dir: Vector3) -> bool:
-	if idx < 0 or idx >= BUMPER_POSITIONS.size() or boss == null or not boss.is_player_launched():
-		return false
-	if _bumper_boss_cd[idx] > 0.0:
+	if idx < 0 or idx >= BUMPER_POSITIONS.size() or _bumper_boss_cd[idx] > 0.0 or not _can_boss_bounce():
 		return false
 	_bumper_boss_cd[idx] = BUMPER_COOLDOWN
 	var dir: Vector3 = compute_bumper_bounce_dir(outward_dir, true)
@@ -919,8 +925,8 @@ func _closest_point_on_segment_xy(p: Vector3, a: Vector3, b: Vector3) -> Vector3
 func _check_slingshots() -> void:
 	var p_pos := Vector3(player.global_position.x, player.global_position.y, 0.0)
 	var b_pos: Vector3 = boss.get_hit_center() if boss != null else Vector3(999.0, 999.0, 0.0)
-	var player_can_bounce: bool = is_player_bounceable()
-	var boss_launched: bool = boss != null and boss.is_pinball_vulnerable()
+	var player_can_bounce: bool = _can_player_bounce()
+	var boss_can_bounce: bool = _can_boss_bounce()
 	var boss_active_dash: bool = boss != null and not boss.is_defeated and boss.is_in_active_dash()
 
 	for i in range(_slingshot_specs.size()):
@@ -935,7 +941,7 @@ func _check_slingshots() -> void:
 			if diff_p.length() <= 0.72 and diff_p.dot(n) >= -0.15:
 				apply_slingshot_hit_to_player(i)
 
-		if not boss_launched:
+		if not boss_can_bounce:
 			if boss_active_dash and _slingshot_pass_cd[i] <= 0.0:
 				var cp_pass: Vector3 = _closest_point_on_segment_xy(b_pos, a, b)
 				if (b_pos - cp_pass).length() <= BossPinballBeetle.PINBALL_RADIUS + 0.16:
@@ -951,7 +957,7 @@ func _check_slingshots() -> void:
 
 
 func apply_slingshot_hit_to_player(idx: int) -> bool:
-	if idx < 0 or idx >= _slingshot_specs.size() or _slingshot_player_cd[idx] > 0.0 or not is_player_bounceable():
+	if idx < 0 or idx >= _slingshot_specs.size() or _slingshot_player_cd[idx] > 0.0 or not _can_player_bounce():
 		return false
 	_slingshot_player_cd[idx] = SLINGSHOT_COOLDOWN
 	slingshot_hit_count += 1
@@ -966,9 +972,7 @@ func apply_slingshot_hit_to_player(idx: int) -> bool:
 
 
 func apply_slingshot_hit_to_boss(idx: int) -> bool:
-	if idx < 0 or idx >= _slingshot_specs.size() or boss == null or not boss.is_player_launched():
-		return false
-	if _slingshot_boss_cd[idx] > 0.0:
+	if idx < 0 or idx >= _slingshot_specs.size() or _slingshot_boss_cd[idx] > 0.0 or not _can_boss_bounce():
 		return false
 	_slingshot_boss_cd[idx] = SLINGSHOT_COOLDOWN
 	slingshot_hit_count += 1
@@ -1072,7 +1076,7 @@ func _build_player_spring_walls() -> void:
 
 
 func _check_player_spring_walls() -> void:
-	if not is_player_bounceable():
+	if not _can_player_bounce():
 		return
 	var p := player.global_position
 	for i in range(PLAYER_SPRING_POSITIONS.size()):
@@ -1084,7 +1088,7 @@ func _check_player_spring_walls() -> void:
 
 
 func apply_player_spring_wall_hit(idx: int) -> bool:
-	if idx < 0 or idx >= PLAYER_SPRING_POSITIONS.size() or _player_spring_cd[idx] > 0.0 or not is_player_bounceable():
+	if idx < 0 or idx >= PLAYER_SPRING_POSITIONS.size() or _player_spring_cd[idx] > 0.0 or not _can_player_bounce():
 		return false
 	_player_spring_cd[idx] = PLAYER_SPRING_COOLDOWN
 	player_spring_hit_count += 1
@@ -1194,7 +1198,7 @@ func _build_boss_targets() -> void:
 
 
 func _check_boss_targets() -> void:
-	if boss == null or not boss.is_player_launched():
+	if not _can_boss_bounce():
 		return
 	var b_pos: Vector3 = boss.get_hit_center()
 	for i in range(BOSS_TARGET_POSITIONS.size()):
@@ -1213,9 +1217,7 @@ func _count_lit_targets() -> int:
 
 
 func apply_boss_target_hit(idx: int) -> bool:
-	if idx < 0 or idx >= BOSS_TARGET_POSITIONS.size() or boss == null or not boss.is_player_launched():
-		return false
-	if _target_boss_cd[idx] > 0.0:
+	if idx < 0 or idx >= BOSS_TARGET_POSITIONS.size() or _target_boss_cd[idx] > 0.0 or not _can_boss_bounce():
 		return false
 	_target_boss_cd[idx] = BOSS_TARGET_COOLDOWN
 	target_lit[idx] = true
@@ -1320,9 +1322,9 @@ func _build_spinners() -> void:
 
 func _check_spinners() -> void:
 	var p_pos := Vector3(player.global_position.x, player.global_position.y, 0.0)
-	var p_can_spin: bool = is_player_bounceable()
+	var p_can_spin: bool = _can_player_bounce()
 	var b_pos: Vector3 = boss.get_hit_center() if boss != null else Vector3(999.0, 999.0, 0.0)
-	var b_vuln: bool = boss != null and boss.is_pinball_vulnerable()
+	var b_vuln: bool = _can_boss_bounce()
 
 	var reflected_shots: Array[Node3D] = []
 	for node in get_tree().get_nodes_in_group(&"enemy_projectiles"):
@@ -1347,7 +1349,7 @@ func trigger_spinner(idx: int, hit_by_boss: bool, hit_by_proj: bool = false) -> 
 	if idx < 0 or idx >= SPINNER_POSITIONS.size():
 		return false
 	if hit_by_boss:
-		if boss == null or not boss.is_pinball_vulnerable() or _spinner_boss_cd[idx] > 0.0:
+		if _spinner_boss_cd[idx] > 0.0 or not _can_boss_bounce():
 			return false
 		_spinner_boss_cd[idx] = SPINNER_COOLDOWN
 	elif not hit_by_proj:
@@ -1456,9 +1458,9 @@ func _check_drop_targets() -> void:
 			whip_half = Vector2(1.40, 1.05)
 
 	var p_pos: Vector3 = player.global_position
-	var p_ball: bool = is_player_bounceable()
+	var p_ball: bool = _can_player_bounce()
 	var b_pos: Vector3 = boss.get_hit_center() if boss != null else Vector3(999.0, 999.0, 0.0)
-	var b_vuln: bool = boss != null and boss.is_pinball_vulnerable()
+	var b_vuln: bool = _can_boss_bounce()
 
 	var shots: Array[Node3D] = []
 	for node in get_tree().get_nodes_in_group(&"enemy_projectiles"):
@@ -1494,7 +1496,7 @@ func knock_down_drop_target(idx: int, from_boss: bool = false) -> bool:
 	_drop_hit_cd[idx] = 0.20
 	if audio_chime != null:
 		audio_chime.play_iron_clang()
-	if from_boss and boss != null and boss.is_pinball_vulnerable():
+	if from_boss and _can_boss_bounce():
 		boss.apply_damage_with_phase_lock(1, &"drop_target")
 	if idx < _drop_visuals.size():
 		var vis: Node3D = _drop_visuals[idx]
@@ -1651,7 +1653,7 @@ func _build_brittle_vaults() -> void:
 
 
 func _check_brittle_vaults_boss() -> void:
-	if boss == null or not boss.is_pinball_vulnerable():
+	if not _can_boss_bounce():
 		return
 	var b_pos: Vector3 = boss.get_hit_center()
 	for wall in _brittle_walls:
@@ -1742,8 +1744,14 @@ func _build_vents_and_spring_pad() -> void:
 
 
 func _check_vents_and_spring_pad() -> void:
-	# 软弹簧垫（按 B 弹 vy=15, +15 蓝）
-	if is_player_bounceable() and _spring_cd_player <= 0.0 and absf(player.global_position.x - SPRING_PAD_POS.x) <= SPRING_PAD_HALF_W and player.global_position.y <= 1.05 and player.velocity.y <= 1.5:
+	_check_spring_pad()
+	_check_vent_geysers()
+
+
+## 软弹簧垫（被动弹垫）：必须按住 B 且有真实下落/冲撞初速度才弹起（原地站着按 B 绝不弹！）
+func _check_spring_pad() -> void:
+	var min_spd: float = EevoPlayer.PLAYER_BOUNCE_MIN_SPEED
+	if _can_player_bounce(min_spd, min_spd) and _spring_cd_player <= 0.0 and absf(player.global_position.x - SPRING_PAD_POS.x) <= SPRING_PAD_HALF_W and player.global_position.y <= 1.05:
 		_spring_cd_player = 0.25
 		player.velocity.y = SPRING_PAD_VY
 		player._refill_normal_energy(15.0)
@@ -1751,21 +1759,26 @@ func _check_vents_and_spring_pad() -> void:
 			audio_chime.play_bounce_boing()
 		_pulse_node(_spring_pad_node, Vector3(1.15, 0.55, 1.0))
 
-	if _spring_cd_boss <= 0.0 and boss != null and boss.is_pinball_vulnerable():
-		if absf(boss.global_position.x - SPRING_PAD_POS.x) <= SPRING_PAD_HALF_W and boss.global_position.y <= 0.85 and boss.velocity.y < 2.0:
-			_spring_cd_boss = 0.25
-			var bx: float = boss.velocity.x
-			if absf(bx) < 3.0:
-				bx = -signf(boss.global_position.x) * 6.5 if absf(boss.global_position.x) > 0.2 else 6.5
-			boss.set_pinball_velocity(Vector3(bx, SPRING_PAD_VY, 0.0))
-			if audio_chime != null:
-				audio_chime.play_bounce_boing()
-			_pulse_node(_spring_pad_node, Vector3(1.15, 0.55, 1.0))
+	if not _can_boss_bounce() or _spring_cd_boss > 0.0:
+		return
+	if absf(boss.global_position.x - SPRING_PAD_POS.x) <= SPRING_PAD_HALF_W and boss.global_position.y <= 0.85 and boss.velocity.y < 2.0:
+		_spring_cd_boss = 0.25
+		var bx: float = boss.velocity.x
+		if absf(bx) < 3.0:
+			bx = -signf(boss.global_position.x) * 6.5 if absf(boss.global_position.x) > 0.2 else 6.5
+		boss.set_pinball_velocity(Vector3(bx, SPRING_PAD_VY, 0.0))
+		if audio_chime != null:
+			audio_chime.play_bounce_boing()
+		_pulse_node(_spring_pad_node, Vector3(1.15, 0.55, 1.0))
 
-	# 2 处热蒸汽喷口（按 B 把玩家高高喷上星群！）
+
+## 热蒸汽喷口（主动喷风）：坐在口上按住 B 即可憋气蓄力喷飞，故意不要求初速度（不同于被动蓝垫）
+func _check_vent_geysers() -> void:
+	var player_plugging_vent: bool = player != null and player.current_state != EevoPlayer.MoveState.RESPAWN and player.is_holding_iron_ball()
+	var boss_can_bounce: bool = _can_boss_bounce()
 	for i in range(VENT_POSITIONS.size()):
 		var vp: Vector3 = VENT_POSITIONS[i]
-		if is_player_bounceable() and _vent_player_cd[i] <= 0.0 and absf(player.global_position.x - vp.x) <= VENT_HALF_W and player.global_position.y <= 1.25:
+		if player_plugging_vent and _vent_player_cd[i] <= 0.0 and absf(player.global_position.x - vp.x) <= VENT_HALF_W and player.global_position.y <= 1.25:
 			_vent_player_cd[i] = 0.35
 			vent_launch_count += 1
 			player.velocity.y = VENT_LAUNCH_VY_PLAYER
@@ -1776,16 +1789,17 @@ func _check_vents_and_spring_pad() -> void:
 			_pulse_node(_vent_nodes[i], Vector3(1.22, 0.65, 1.22))
 			_show_toast("热蒸汽喷口！直冲上层星群！", Color(1.0, 0.82, 0.42))
 
-		if _vent_boss_cd[i] <= 0.0 and boss != null and boss.is_pinball_vulnerable():
-			if absf(boss.global_position.x - vp.x) <= VENT_HALF_W + 0.65 and boss.global_position.y <= 1.1:
-				_vent_boss_cd[i] = 0.35
-				vent_launch_count += 1
-				var vx: float = clampf(boss.velocity.x * 0.7, -9.0, 9.0)
-				boss.set_pinball_velocity(Vector3(vx, VENT_LAUNCH_VY_BOSS, 0.0))
-				if audio_chime != null:
-					audio_chime.play_beetle_steam_chug()
-				_spawn_vent_steam(vp, 6)
-				_pulse_node(_vent_nodes[i], Vector3(1.22, 0.65, 1.22))
+		if not boss_can_bounce or _vent_boss_cd[i] > 0.0:
+			continue
+		if absf(boss.global_position.x - vp.x) <= VENT_HALF_W + 0.65 and boss.global_position.y <= 1.1:
+			_vent_boss_cd[i] = 0.35
+			vent_launch_count += 1
+			var vx: float = clampf(boss.velocity.x * 0.7, -9.0, 9.0)
+			boss.set_pinball_velocity(Vector3(vx, VENT_LAUNCH_VY_BOSS, 0.0))
+			if audio_chime != null:
+				audio_chime.play_beetle_steam_chug()
+			_spawn_vent_steam(vp, 6)
+			_pulse_node(_vent_nodes[i], Vector3(1.22, 0.65, 1.22))
 
 
 func _spawn_vent_steam(origin: Vector3, count: int) -> void:
@@ -1896,7 +1910,7 @@ func _build_jackpot_and_mini_bells() -> void:
 
 
 func _check_mini_bells() -> void:
-	if boss == null or not boss.is_player_launched():
+	if not _can_boss_bounce():
 		return
 	var b_pos: Vector3 = boss.get_hit_center()
 	for i in range(MINI_BELL_POSITIONS.size()):
@@ -1907,9 +1921,7 @@ func _check_mini_bells() -> void:
 
 
 func trigger_mini_bell(idx: int) -> bool:
-	if idx < 0 or idx >= MINI_BELL_POSITIONS.size() or boss == null or not boss.is_player_launched():
-		return false
-	if _mini_bell_cd[idx] > 0.0:
+	if idx < 0 or idx >= MINI_BELL_POSITIONS.size() or _mini_bell_cd[idx] > 0.0 or not _can_boss_bounce():
 		return false
 	_mini_bell_cd[idx] = MINI_BELL_COOLDOWN
 	mini_bell_hit_count += 1
@@ -1929,14 +1941,15 @@ func trigger_mini_bell(idx: int) -> bool:
 
 
 func _check_jackpot_bell() -> void:
-	if boss != null and boss.is_player_launched() and jackpot_cooldown_timer <= 0.0:
-		var dist: float = (boss.get_hit_center() - JACKPOT_POS).length()
-		if dist <= JACKPOT_RADIUS + BossPinballBeetle.PINBALL_RADIUS:
-			trigger_boss_jackpot()
+	if not _can_boss_bounce() or jackpot_cooldown_timer > 0.0:
+		return
+	var dist: float = (boss.get_hit_center() - JACKPOT_POS).length()
+	if dist <= JACKPOT_RADIUS + BossPinballBeetle.PINBALL_RADIUS:
+		trigger_boss_jackpot()
 
 
 func trigger_boss_jackpot() -> bool:
-	if jackpot_cooldown_timer > 0.0 or boss == null or not boss.is_player_launched():
+	if jackpot_cooldown_timer > 0.0 or not _can_boss_bounce():
 		return false
 	jackpot_cooldown_timer = JACKPOT_COOLDOWN
 	jackpot_hit_count += 1
@@ -2357,7 +2370,7 @@ func _clear_projectiles() -> void:
 
 ## ── 动态防晕跟镜（0.35s 拉远全景 / 0.80s 滞回防抖 / 0.65s 缓回跟镜）──
 func _update_camera(delta: float) -> void:
-	var want_panorama: bool = (boss != null and boss.is_pinball_vulnerable()) or player.is_pinball_rally_active()
+	var want_panorama: bool = _can_boss_bounce() or player.is_pinball_rally_active()
 	if want_panorama:
 		cam_panorama_active = true
 		cam_zoom_hold_timer = CAM_ZOOM_HYSTERESIS
@@ -2427,7 +2440,7 @@ func _update_visuals(delta: float) -> void:
 			_spawn_vent_steam(vp, 1)
 
 	var in_fever: bool = fever_timer > 0.0 or drop_bonus_timer > 0.0
-	var boss_launched: bool = boss != null and boss.is_player_launched()
+	var boss_launched: bool = _can_boss_bounce()
 	for m in _bumper_mats:
 		if in_fever:
 			m.albedo_color = Color(1.0, 0.88, 0.24)
@@ -2540,10 +2553,10 @@ func _refresh_player_hud() -> void:
 	overcharge_text.text = "爆槽 %.1f / %d" % [oc_float, player.overcharge_max]
 	if player.is_pinball_rally_active():
 		state_label.text = "状态：全景弹球狂欢！（松开 B 立刻停弹！）"
-	elif is_player_bounceable():
+	elif _can_player_bounce():
 		state_label.text = "状态：" + player.get_state_label_text() + "（可被弹射）"
 	else:
-		state_label.text = "状态：" + player.get_state_label_text() + "（按住 B 吃弹射）"
+		state_label.text = "状态：" + player.get_state_label_text() + "（按住 B + 初速度吃弹射）"
 
 
 func _refresh_boss_hud() -> void:
