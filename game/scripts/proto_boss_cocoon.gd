@@ -39,7 +39,14 @@ const LOOP_DMG_SMALL_SLAG: int = 6
 const LOOP_DMG_MANY_SLAG: int = 12
 const LOOP_DMG_BOSS_ONLY: int = 16
 const LOOP_DMG_BOSS_AND_SLAG: int = 20
+const LOOP_DMG_BOSS_AND_MANY_SLAG: int = 24
 const LOOP_OVERCHARGE_BONUS: int = 4
+const MOTH_LOOP_BONUS_HP: int = 2
+
+const ELECTRIC_RING_START_R: float = 1.85
+const ELECTRIC_RING_END_R: float = 9.8
+const ELECTRIC_RING_DURATION: float = 0.85
+const ELECTRIC_RING_HIT_BAND: float = 0.65
 
 const PLAYER_START_POS := Vector3(-8.5, 9.8, 0.0)
 const BOSS_START_POS := Vector3(5.4, 11.2, 0.0)
@@ -154,7 +161,8 @@ class ElectricMothEntity extends Node3D:
 	var is_defeated: bool = false
 	var is_grabbed: bool = false
 	var is_flung: bool = false
-	var stun_timer: float = 0.0
+	# 设为常正避免玩家飞过去拦截一鞭斩蛾时反被小飞虫碰伤（纯干扰扯钉机制，公平不恶心）
+	var stun_timer: float = 999.0
 	var is_parryable: bool = false
 	var attack_weight: StringName = &"light"
 	var yank_timer: float = 0.0
@@ -253,12 +261,13 @@ class ElectricMothEntity extends Node3D:
 @onready var boss_hp_bar: ProgressBar = $HUD/BossBarWrap/Panel/VBox/HpBarWrap/BossHpBar
 @onready var boss_hp_text: Label = $HUD/BossBarWrap/Panel/VBox/HpBarWrap/BossHpText
 @onready var boss_phase_label: Label = $HUD/BossBarWrap/Panel/VBox/Header/PhaseLabel
+@onready var priority_label: Label = $HUD/BossBarWrap/Panel/VBox/PriorityLabel
 @onready var meta_slag_label: Label = $HUD/BossBarWrap/Panel/VBox/MetaRow/SlagLabel
 @onready var meta_loop_label: Label = $HUD/BossBarWrap/Panel/VBox/MetaRow/LoopLabel
 @onready var boss_state_label: Label = $HUD/BossBarWrap/Panel/VBox/MetaRow/BossStateLabel
 @onready var retry_button: Button = $HUD/TopRight/RetryButton
 
-# 铜钉与金磁缆状态（对外可读，供冒烟测试与 HUD 查验）
+# 铜钉、金磁缆与生态参数状态（D-85，对外可读供冒烟测试与 HUD 查验）
 var pins: Array[Vector2] = []
 var pin_settle_pending: bool = false
 var pin_settle_timer: float = 0.0
@@ -268,6 +277,8 @@ var cable_zap_count: int = 0
 var loop_overcharged: bool = false
 var overcharge_bonus_hp: int = 0
 var player_in_vacuum_bubble: bool = false
+var chamber_gravity_g: float = 0.0
+var chamber_base_vacuum: bool = false
 
 # 统计指标（方便 HUD 与冒烟测试验证）
 var loops_closed_count: int = 0
@@ -278,24 +289,42 @@ var last_loop_damage: int = 0
 var last_loop_slag_count: int = 0
 var last_loop_had_boss: bool = false
 var last_loop_overcharged: bool = false
+var last_loop_moths_captured: int = 0
 var last_refill_orbs_spawned: int = 0
 var moths_killed_count: int = 0
 var pins_yanked_count: int = 0
 var lt_tighten_count: int = 0
 var vacuum_bubbles_active: bool = false
+var boss_cable_cross_sparks_count: int = 0
 
 var _pin_nodes: Array[Node3D] = []
 var _cable_beams: Array[MeshInstance3D] = []
 var _preview_beam: MeshInstance3D = null
+var _live_tether_beam: MeshInstance3D = null
 var _cable_mat: StandardMaterial3D
 var _preview_mat: StandardMaterial3D
+var _live_tether_mat: StandardMaterial3D
 var _pin_mat: StandardMaterial3D
 var _boss_preview_ring: MeshInstance3D = null
+var _snap_ring_mesh: MeshInstance3D = null
+var _snap_ring_mat: StandardMaterial3D = null
+var _loop_fill_mesh: MeshInstance3D = null
+var _loop_fill_mat: StandardMaterial3D = null
+var _settle_ring_mesh: MeshInstance3D = null
+var _settle_ring_mat: StandardMaterial3D = null
+var _aim_chevron_node: Node3D = null
+var _moth_yank_beams: Array[MeshInstance3D] = []
+var _moth_yank_mat: StandardMaterial3D = null
 
 var _slag_orbs: Array[SlagOrbEntity] = []
 var _moths: Array[ElectricMothEntity] = []
 var _refill_orbs: Array[Dictionary] = []
 var _vacuum_bubbles: Array[Dictionary] = []
+var _active_electric_rings: Array[Dictionary] = []
+var _implosion_polys: Array[Dictionary] = []
+var _floating_texts: Array[Dictionary] = []
+var _astrolabe_rings: Array[Node3D] = []
+var _dust_motes: Array[Dictionary] = []
 var _fx_rings: Array[Dictionary] = []
 var _hp_pips: Array[ColorRect] = []
 var _sys_font: SystemFont
@@ -312,6 +341,8 @@ var _shake_strength: float = 0.0
 var _hitstop_active: bool = false
 var _anim_time: float = 0.0
 var _cable_zap_cd: float = 0.0
+var _boss_cable_spark_cd: float = 0.0
+var _intro_demo_timer: float = 0.0
 
 
 func _ready() -> void:
@@ -350,6 +381,7 @@ func _ready() -> void:
 		boss.boss_feedback.connect(_show_toast)
 		boss.camera_shake_requested.connect(_on_camera_shake)
 		boss.hitstop_requested.connect(_on_hitstop)
+		boss.damaged.connect(_on_boss_damaged)
 		boss.defeated_signal.connect(_on_boss_defeated)
 		boss.wake_up()
 
@@ -366,9 +398,10 @@ func _ready() -> void:
 		camera.fov = 42.0
 
 	_spawn_slag_burst(INITIAL_SLAG_COUNT, BOSS_START_POS)
+	_trigger_opening_demo()
 	_refresh_player_hud()
 	_refresh_boss_hud()
-	_show_toast("0.0g 增压封环舱：A 水母飞 · Y 刹停布钉 · 绕包渣团或母茧自动金环内爆！", Color(1.0, 0.88, 0.34))
+	_show_toast("开局 20s 禁针保护！方向键转朝向 · A 喷飞 · Y 落钉绕包渣团或母茧！", Color(1.0, 0.88, 0.34))
 
 
 func _exit_tree() -> void:
@@ -380,6 +413,8 @@ func _physics_process(delta: float) -> void:
 	_toast_timer = maxf(0.0, _toast_timer - delta)
 	_suppress_no_oc_toast_timer = maxf(0.0, _suppress_no_oc_toast_timer - delta)
 	_cable_zap_cd = maxf(0.0, _cable_zap_cd - delta)
+	_boss_cable_spark_cd = maxf(0.0, _boss_cable_spark_cd - delta)
+	_intro_demo_timer = maxf(0.0, _intro_demo_timer - delta)
 	if _toast_timer <= 0.0 and toast_label != null and toast_label.text != "":
 		toast_label.text = ""
 
@@ -391,13 +426,14 @@ func _physics_process(delta: float) -> void:
 		return
 	_prev_retry_down = r_down
 
-	# LT 收束磁网拦截（在 EevoPlayer 处理之前抢跑扣除 1 爆槽，避免误放洪钟震波）
+	# LT 收束磁网拦截（在 EevoPlayer 处理之前抢跑扣除 1 爆槽，并锁住当帧防多爆槽误双放洪钟震波）
 	var u_down: bool = Input.is_action_pressed(&"ultimate")
 	var u_just: bool = u_down and not _prev_ultimate_down
 	_prev_ultimate_down = u_down
 	if u_just and pins.size() >= 2 and player != null:
 		if player.overcharge_energy >= 100.0:
 			_suppress_no_oc_toast_timer = 0.20
+			player.set("_ultimate_was_pressed", true)
 			trigger_lt_tighten_net(true)
 		else:
 			_show_toast("收束磁网需 1 格爆槽（LB 吞针 / B+LB 震停可攒！）", Color(0.95, 0.54, 0.36))
@@ -416,16 +452,22 @@ func _physics_process(delta: float) -> void:
 		_update_camera_shake(delta)
 		return
 
+	_tick_decor_and_motes(delta)
 	_tick_vacuum_bubbles(delta)
 	_tick_pin_settle(delta)
 	_tick_cable_timers(delta)
 	_tick_slag_orbs(delta)
 	_tick_moths(delta)
+	_tick_boss_cable_sparks()
+	_tick_electric_rings(delta)
 	_tick_projectiles(delta)
 	_tick_refill_orbs(delta)
 	_tick_fx_rings(delta)
+	_tick_implosion_polys(delta)
+	_tick_floating_texts(delta)
 	_update_preview_highlights()
 	_update_cable_visuals()
+	_update_player_guides()
 	_update_camera_shake(delta)
 	_refresh_boss_hud()
 	_refresh_player_hud()
@@ -460,19 +502,87 @@ func _build_porcelain_chamber_decor() -> void:
 		m.set_surface_override_material(0, ring_mat)
 		decor_root.add_child(m)
 
-	# 冰蓝瓷拱廊立柱剪影
+	# 冰蓝瓷拱廊立柱剪影 + 发光铜缆导槽
 	var pillar_mat := StandardMaterial3D.new()
 	pillar_mat.albedo_color = Color(0.18, 0.28, 0.36)
 	pillar_mat.roughness = 0.42
 	pillar_mat.metallic = 0.32
 	var pm := BoxMesh.new()
 	pm.size = Vector3(0.72, 22.0, 0.8)
+	var conduit_mat := StandardMaterial3D.new()
+	conduit_mat.albedo_color = Color(0.84, 0.62, 0.24)
+	conduit_mat.metallic = 0.82
+	conduit_mat.roughness = 0.28
+	conduit_mat.emission_enabled = true
+	conduit_mat.emission = Color(0.24, 0.72, 0.92)
+	conduit_mat.emission_energy_multiplier = 0.55
+	var cm := BoxMesh.new()
+	cm.size = Vector3(0.14, 22.0, 0.16)
 	for px in [-14.0, -7.0, 7.0, 14.0]:
 		var p := MeshInstance3D.new()
 		p.mesh = pm
 		p.position = Vector3(px, 11.0, -4.5)
 		p.set_surface_override_material(0, pillar_mat)
 		decor_root.add_child(p)
+		var c := MeshInstance3D.new()
+		c.mesh = cm
+		c.position = Vector3(px, 11.0, -4.02)
+		c.set_surface_override_material(0, conduit_mat)
+		decor_root.add_child(c)
+
+	# 缓慢旋转的黄铜磁束星盘环（增强 Chime 飞船核心舱机械奇观感）
+	_astrolabe_rings.clear()
+	var brass_ring_mat := StandardMaterial3D.new()
+	brass_ring_mat.albedo_color = Color(0.74, 0.56, 0.22)
+	brass_ring_mat.metallic = 0.85
+	brass_ring_mat.roughness = 0.32
+	for r_spec in [
+		{"r": 6.4, "z": -3.1, "tilt": 0.18},
+		{"r": 11.4, "z": -3.5, "tilt": -0.14},
+	]:
+		var pivot := Node3D.new()
+		pivot.position = Vector3(0.0, 11.0, float(r_spec["z"]))
+		pivot.rotation = Vector3(float(r_spec["tilt"]), 0.0, 0.0)
+		decor_root.add_child(pivot)
+		var ring_m := MeshInstance3D.new()
+		var rt := TorusMesh.new()
+		rt.inner_radius = float(r_spec["r"]) - 0.10
+		rt.outer_radius = float(r_spec["r"]) + 0.10
+		rt.rings = 52
+		rt.ring_segments = 8
+		ring_m.mesh = rt
+		ring_m.rotation = Vector3(PI * 0.5, 0.0, 0.0)
+		ring_m.set_surface_override_material(0, brass_ring_mat)
+		pivot.add_child(ring_m)
+		var tick_m := BoxMesh.new()
+		tick_m.size = Vector3(0.22, 0.72, 0.12)
+		for ti in range(8):
+			var ang: float = TAU * float(ti) / 8.0
+			var tick := MeshInstance3D.new()
+			tick.mesh = tick_m
+			tick.position = Vector3(cos(ang) * float(r_spec["r"]), sin(ang) * float(r_spec["r"]), 0.0)
+			tick.rotation = Vector3(0.0, 0.0, ang - PI * 0.5)
+			tick.set_surface_override_material(0, conduit_mat)
+			pivot.add_child(tick)
+		_astrolabe_rings.append(pivot)
+
+	# 增压空气浮尘（进入真空气泡时会变暗淡，直观传达有空气/真空切换！）
+	_dust_motes.clear()
+	var mote_mesh := SphereMesh.new()
+	mote_mesh.radius = 0.09
+	mote_mesh.height = 0.18
+	for i in range(18):
+		var mm := StandardMaterial3D.new()
+		mm.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		mm.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		mm.albedo_color = Color(0.54, 0.94, 1.0, 0.42)
+		var node := MeshInstance3D.new()
+		node.mesh = mote_mesh
+		node.set_surface_override_material(0, mm)
+		var base_p := Vector2(randf_range(-15.0, 15.0), randf_range(2.2, 20.0))
+		node.position = Vector3(base_p.x, base_p.y, randf_range(-2.2, -0.6))
+		decor_root.add_child(node)
+		_dust_motes.append({"node": node, "mat": mm, "base": base_p, "phase": randf() * TAU, "spd": randf_range(0.28, 0.62)})
 
 
 func _init_cable_materials() -> void:
@@ -498,6 +608,87 @@ func _init_cable_materials() -> void:
 	_preview_beam = _create_beam_mesh(_preview_mat, 0.08)
 	_preview_beam.visible = false
 	dynamic_root.add_child(_preview_beam)
+
+	_live_tether_mat = StandardMaterial3D.new()
+	_live_tether_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	_live_tether_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	_live_tether_mat.albedo_color = Color(1.0, 0.86, 0.42, 0.30)
+	_live_tether_beam = _create_beam_mesh(_live_tether_mat, 0.06)
+	_live_tether_beam.visible = false
+	dynamic_root.add_child(_live_tether_beam)
+
+	_moth_yank_mat = StandardMaterial3D.new()
+	_moth_yank_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	_moth_yank_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	_moth_yank_mat.albedo_color = Color(0.84, 0.40, 1.0, 0.88)
+	_moth_yank_beams.clear()
+	for _mi in range(MAX_MOTHS):
+		var yb := _create_beam_mesh(_moth_yank_mat, 0.09)
+		yb.visible = false
+		dynamic_root.add_child(yb)
+		_moth_yank_beams.append(yb)
+
+	_snap_ring_mat = StandardMaterial3D.new()
+	_snap_ring_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	_snap_ring_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	_snap_ring_mat.albedo_color = Color(1.0, 0.86, 0.30, 0.55)
+	_snap_ring_mesh = MeshInstance3D.new()
+	var sr := TorusMesh.new()
+	sr.inner_radius = CLOSE_SNAP_RADIUS - 0.09
+	sr.outer_radius = CLOSE_SNAP_RADIUS + 0.05
+	sr.rings = 48
+	sr.ring_segments = 8
+	_snap_ring_mesh.mesh = sr
+	_snap_ring_mesh.rotation = Vector3(PI * 0.5, 0.0, 0.0)
+	_snap_ring_mesh.set_surface_override_material(0, _snap_ring_mat)
+	_snap_ring_mesh.visible = false
+	dynamic_root.add_child(_snap_ring_mesh)
+
+	_loop_fill_mat = StandardMaterial3D.new()
+	_loop_fill_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	_loop_fill_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	_loop_fill_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	_loop_fill_mat.albedo_color = Color(1.0, 0.86, 0.28, 0.14)
+	_loop_fill_mesh = MeshInstance3D.new()
+	# 空 ArrayMesh 初始无 surface，必须用 material_override 而非 set_surface_override_material(0)
+	_loop_fill_mesh.material_override = _loop_fill_mat
+	_loop_fill_mesh.visible = false
+	dynamic_root.add_child(_loop_fill_mesh)
+
+	_settle_ring_mat = StandardMaterial3D.new()
+	_settle_ring_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	_settle_ring_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	_settle_ring_mat.albedo_color = Color(1.0, 0.90, 0.38, 0.92)
+	_settle_ring_mesh = MeshInstance3D.new()
+	var set_r := TorusMesh.new()
+	set_r.inner_radius = 0.72
+	set_r.outer_radius = 0.84
+	set_r.rings = 32
+	set_r.ring_segments = 8
+	_settle_ring_mesh.mesh = set_r
+	_settle_ring_mesh.rotation = Vector3(PI * 0.5, 0.0, 0.0)
+	_settle_ring_mesh.set_surface_override_material(0, _settle_ring_mat)
+	_settle_ring_mesh.visible = false
+	dynamic_root.add_child(_settle_ring_mesh)
+
+	# D-92 清晰 0.0g 朝向箭标（直观显示方向键只转朝向，点 A 沿箭头飞）
+	_aim_chevron_node = Node3D.new()
+	var chev_mat := StandardMaterial3D.new()
+	chev_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	chev_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	chev_mat.albedo_color = Color(0.46, 0.96, 1.0, 0.82)
+	var cone := MeshInstance3D.new()
+	var cm := CylinderMesh.new()
+	cm.top_radius = 0.0
+	cm.bottom_radius = 0.16
+	cm.height = 0.42
+	cone.mesh = cm
+	cone.rotation = Vector3(0.0, 0.0, -PI * 0.5)
+	cone.position = Vector3(1.18, 0.0, 0.25)
+	cone.set_surface_override_material(0, chev_mat)
+	_aim_chevron_node.add_child(cone)
+	_aim_chevron_node.visible = false
+	dynamic_root.add_child(_aim_chevron_node)
 
 	var bp_mat := StandardMaterial3D.new()
 	bp_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
@@ -609,7 +800,27 @@ func hide_vacuum_bubbles() -> void:
 		if node != null:
 			node.visible = false
 	if player != null:
-		player.set_in_vacuum(false)
+		player.set_in_vacuum(chamber_base_vacuum)
+
+
+## D-85 生态接口：允许控制室/二周目挪舱修改重力倍率（>0.05g 时渣团自然滚落聚底！）
+func set_chamber_gravity(g: float) -> void:
+	chamber_gravity_g = clampf(g, 0.0, 40.0)
+	if player != null:
+		player.gravity_strength = chamber_gravity_g
+	if chamber_gravity_g > 0.05:
+		_show_toast("舱室重力已切换至 %.1f：暗炭渣将自然下沉聚堆！" % chamber_gravity_g, Color(0.96, 0.86, 0.44))
+
+
+## D-85 / exp-29 §5.1 生态接口：永久真空开局取消禁针保护并立刻放可吞静电针+回蓝珠防干飘
+func set_vacuum_mode(vac: bool) -> void:
+	chamber_base_vacuum = vac
+	if player != null:
+		player.set_in_vacuum(chamber_base_vacuum or player_in_vacuum_bubble)
+	if vac and boss != null and not boss.is_defeated:
+		boss.prepare_for_vacuum_mode()
+		_spawn_refill_orbs(Vector2(player.global_position.x, player.global_position.y) if player != null else Vector2(-4.0, 10.0), 3)
+		_show_toast("进入永久真空：已立刻放出可吞静电针并补充 3 颗回蓝珠！", Color(0.84, 0.68, 1.0))
 
 
 func is_pos_in_vacuum_bubble(pos: Vector2) -> bool:
@@ -627,7 +838,7 @@ func _tick_vacuum_bubbles(_delta: float) -> void:
 		if player_in_vacuum_bubble:
 			player_in_vacuum_bubble = false
 			if player != null:
-				player.set_in_vacuum(false)
+				player.set_in_vacuum(chamber_base_vacuum)
 		return
 	var inside_any: bool = false
 	var p2 := Vector2(player.global_position.x, player.global_position.y) if player != null else Vector2.ZERO
@@ -649,10 +860,10 @@ func _tick_vacuum_bubbles(_delta: float) -> void:
 	if inside_any != player_in_vacuum_bubble:
 		player_in_vacuum_bubble = inside_any
 		if player != null:
-			player.set_in_vacuum(inside_any)
+			player.set_in_vacuum(chamber_base_vacuum or inside_any)
 		if inside_any:
 			_show_toast("进入真空气泡！无空气刹停，用 RB 喷气（铜缆不会断！）", Color(0.82, 0.68, 1.0))
-		else:
+		elif not chamber_base_vacuum:
 			_show_toast("离开真空气泡，恢复增压水母操控！", Color(0.48, 0.96, 1.0))
 
 
@@ -817,6 +1028,27 @@ func _update_cable_visuals() -> void:
 		else:
 			_preview_beam.visible = false
 
+	# 实时牵引虚缆：末钉 → 主角位置（布钉方向一眼看清！）
+	if _live_tether_beam != null:
+		if not pins.is_empty() and player != null and (boss == null or not boss.is_defeated):
+			_live_tether_beam.visible = true
+			var p_xy := Vector2(player.global_position.x, player.global_position.y)
+			_place_beam(_live_tether_beam, pins[pins.size() - 1], p_xy, 0.055)
+			_live_tether_mat.albedo_color = Color(0.46, 1.0, 0.92, 0.36) if loop_overcharged else Color(1.0, 0.88, 0.44, 0.28)
+		else:
+			_live_tether_beam.visible = false
+
+	# 首钉呼吸高亮（>=3 钉时提示回这里闭环；=6 钉满额时更明显提示即将顶掉最老钉）
+	if not _pin_nodes.is_empty() and is_instance_valid(_pin_nodes[0]):
+		if pins.size() >= 3:
+			var sc: float = 1.24 + 0.14 * sin(_anim_time * 9.0)
+			_pin_nodes[0].scale = Vector3(sc, sc, 1.0)
+		else:
+			_pin_nodes[0].scale = Vector3.ONE
+		for pi in range(1, _pin_nodes.size()):
+			if is_instance_valid(_pin_nodes[pi]):
+				_pin_nodes[pi].scale = Vector3.ONE
+
 
 func _place_beam(beam: MeshInstance3D, a: Vector2, b: Vector2, thickness: float) -> void:
 	var diff: Vector2 = b - a
@@ -906,21 +1138,31 @@ func _evaluate_and_pop_loop(poly: Array[Vector2], extra_radius: float, allow_two
 	var targets: Dictionary = _collect_enclosed_targets(poly, extra_radius, allow_two_pin)
 	var hit_boss: bool = bool(targets["has_boss"])
 	var slag_indices: Array = targets["slag_indices"]
+	var moth_indices: Array = targets["moth_indices"]
 	var slag_count: int = slag_indices.size()
+	var moth_count: int = moth_indices.size()
 
 	# 严禁空环误爆！
-	if not hit_boss and slag_count == 0:
+	if not hit_boss and slag_count == 0 and moth_count == 0:
 		return false
 
 	var base_dmg: int = 0
-	if hit_boss and slag_count > 0:
+	var combo_tag: String = ""
+	if hit_boss and slag_count >= 3:
+		base_dmg = LOOP_DMG_BOSS_AND_MANY_SLAG
+		combo_tag = "满贯！"
+	elif hit_boss and slag_count > 0:
 		base_dmg = LOOP_DMG_BOSS_AND_SLAG
 	elif hit_boss:
 		base_dmg = LOOP_DMG_BOSS_ONLY
 	elif slag_count >= 3:
 		base_dmg = LOOP_DMG_MANY_SLAG
-	else:
+	elif slag_count > 0:
 		base_dmg = LOOP_DMG_SMALL_SLAG
+
+	# 顺手兜住扯钉小电蛾：直接净化并额外 +2 HP / 掉回蓝珠
+	if moth_count > 0:
+		base_dmg += moth_count * MOTH_LOOP_BONUS_HP
 
 	var had_overcharge: bool = loop_overcharged
 	var total_dmg: int = base_dmg + (LOOP_OVERCHARGE_BONUS if had_overcharge else 0)
@@ -931,6 +1173,7 @@ func _evaluate_and_pop_loop(poly: Array[Vector2], extra_radius: float, allow_two
 	last_loop_slag_count = slag_count
 	last_loop_had_boss = hit_boss
 	last_loop_overcharged = had_overcharge
+	last_loop_moths_captured = moth_count
 
 	# 移除被内爆净化的暗炭渣团（降序删索引）
 	slag_indices.sort()
@@ -943,12 +1186,25 @@ func _evaluate_and_pop_loop(poly: Array[Vector2], extra_radius: float, allow_two
 				orb.queue_free()
 			_slag_orbs.remove_at(si)
 
+	# 净化圈内小电蛾（降序删索引）
+	moth_indices.sort()
+	for idx in range(moth_indices.size() - 1, -1, -1):
+		var mi: int = int(moth_indices[idx])
+		if mi >= 0 and mi < _moths.size():
+			var moth: ElectricMothEntity = _moths[mi]
+			if is_instance_valid(moth):
+				_spawn_fx_ring(moth.global_position, Color(0.84, 0.62, 1.0), 1.6, 0.28)
+				moth.is_defeated = true
+				moth.queue_free()
+			moths_killed_count += 1
+			_moths.remove_at(mi)
+
 	# 结算母茧伤害（不晕倒，维持丝滑舞步！）
 	if boss != null and not boss.is_defeated:
 		boss.apply_loop_implosion_damage(total_dmg, centroid)
 
-	# 爆出 3~4 颗回蓝能量珠 + 轻柔外扩气流圈
-	var orb_n: int = 4 if (hit_boss or had_overcharge or slag_count >= 3) else 3
+	# 爆出 3~4 颗回蓝能量珠（每净一只小电蛾多 1 颗）+ 轻柔外扩气流圈
+	var orb_n: int = (4 if (hit_boss or had_overcharge or slag_count >= 3) else 3) + moth_count
 	_spawn_refill_orbs(centroid, orb_n)
 	last_refill_orbs_spawned = orb_n
 
@@ -960,23 +1216,33 @@ func _evaluate_and_pop_loop(poly: Array[Vector2], extra_radius: float, allow_two
 
 	clear_cable()
 
-	var flash_col: Color = Color(0.46, 1.0, 0.92) if had_overcharge else Color(1.0, 0.86, 0.28)
+	var flash_col: Color = Color(0.46, 1.0, 0.92) if had_overcharge else (Color(1.0, 0.72, 0.24) if combo_tag != "" else Color(1.0, 0.86, 0.28))
+	_spawn_implosion_poly_flash(poly, centroid, flash_col, 0.34)
 	_spawn_fx_ring(Vector3(centroid.x, centroid.y, 0.25), flash_col, 6.2, 0.42)
 	_spawn_fx_ring(Vector3(centroid.x, centroid.y, 0.22), Color(0.48, 0.96, 1.0), 9.0, 0.55)
+	var popup_txt: String = "-%d" % total_dmg
+	if combo_tag != "":
+		popup_txt = "满贯 -%d!" % total_dmg
+	elif had_overcharge:
+		popup_txt = "过载 -%d!" % total_dmg
+	_spawn_floating_text(Vector3(centroid.x, centroid.y + 0.8, 0.7), popup_txt, flash_col, 48 if (hit_boss or had_overcharge) else 38)
+
 	if audio_chime != null:
 		audio_chime.play_heavy_clash_boom()
 		audio_chime.play_parry_ding()
-	_on_camera_shake(0.42 if hit_boss else 0.26, 0.24)
-	_on_hitstop(0.06 if hit_boss else 0.04)
+	_on_camera_shake(0.46 if combo_tag != "" else (0.42 if hit_boss else 0.26), 0.24)
+	_on_hitstop(0.075 if combo_tag != "" else (0.06 if hit_boss else 0.04))
 	_pulse_flash_overlay(Color(flash_col.r, flash_col.g, flash_col.b, 0.24), 0.22)
 
-	var tag: String = "过载！" if had_overcharge else ""
-	_show_toast("★ 金环内爆 %s-%d HP！（渣团×%d%s）" % [tag, total_dmg, slag_count, (" + 母茧" if hit_boss else "")], flash_col)
+	var tag: String = ("过载" if had_overcharge else "") + combo_tag
+	var moth_str: String = " + 电蛾×%d" % moth_count if moth_count > 0 else ""
+	_show_toast("★ 金环内爆 %s-%d HP！（渣团×%d%s%s）" % [tag, total_dmg, slag_count, (" + 母茧" if hit_boss else ""), moth_str], flash_col)
 	return true
 
 
 func _collect_enclosed_targets(poly: Array[Vector2], extra_radius: float, allow_two_pin: bool = false) -> Dictionary:
 	var slag_indices: Array = []
+	var moth_indices: Array = []
 	var has_boss: bool = false
 	if poly.size() == 2 and allow_two_pin:
 		var a: Vector2 = poly[0]
@@ -987,14 +1253,20 @@ func _collect_enclosed_targets(poly: Array[Vector2], extra_radius: float, allow_
 				continue
 			if _dist_point_to_segment(Vector2(orb.global_position.x, orb.global_position.y), a, b) <= SLAG_CAPTURE_RADIUS + extra_radius:
 				slag_indices.append(i)
+		for i in range(_moths.size()):
+			var moth := _moths[i]
+			if not is_instance_valid(moth) or moth.is_defeated:
+				continue
+			if _dist_point_to_segment(Vector2(moth.global_position.x, moth.global_position.y), a, b) <= 0.72 + extra_radius:
+				moth_indices.append(i)
 		if boss != null and not boss.is_defeated:
 			var bp := Vector2(boss.global_position.x, boss.global_position.y)
 			if _dist_point_to_segment(bp, a, b) <= BOSS_CAPTURE_MARGIN + extra_radius:
 				has_boss = true
-		return {"has_boss": has_boss, "slag_indices": slag_indices}
+		return {"has_boss": has_boss, "slag_indices": slag_indices, "moth_indices": moth_indices}
 
 	if poly.size() < 3:
-		return {"has_boss": false, "slag_indices": slag_indices}
+		return {"has_boss": false, "slag_indices": slag_indices, "moth_indices": moth_indices}
 
 	for i in range(_slag_orbs.size()):
 		var orb := _slag_orbs[i]
@@ -1004,6 +1276,14 @@ func _collect_enclosed_targets(poly: Array[Vector2], extra_radius: float, allow_
 		if _point_in_polygon(op, poly) or _dist_point_to_polygon(op, poly) <= SLAG_CAPTURE_RADIUS + extra_radius:
 			slag_indices.append(i)
 
+	for i in range(_moths.size()):
+		var moth := _moths[i]
+		if not is_instance_valid(moth) or moth.is_defeated:
+			continue
+		var mp := Vector2(moth.global_position.x, moth.global_position.y)
+		if _point_in_polygon(mp, poly) or _dist_point_to_polygon(mp, poly) <= 0.72 + extra_radius:
+			moth_indices.append(i)
+
 	if boss != null and not boss.is_defeated:
 		var bp := Vector2(boss.global_position.x, boss.global_position.y)
 		var b_margin: float = BOSS_CAPTURE_MARGIN + extra_radius
@@ -1011,7 +1291,7 @@ func _collect_enclosed_targets(poly: Array[Vector2], extra_radius: float, allow_
 			has_boss = true
 		elif _dist_point_to_polygon(bp, poly) <= 0.85 and _polygon_area(poly) >= 6.0:
 			has_boss = true
-	return {"has_boss": has_boss, "slag_indices": slag_indices}
+	return {"has_boss": has_boss, "slag_indices": slag_indices, "moth_indices": moth_indices}
 
 
 func _update_preview_highlights() -> void:
@@ -1020,12 +1300,46 @@ func _update_preview_highlights() -> void:
 		targets = _collect_enclosed_targets(pins, 0.0, false)
 	var hit_boss: bool = bool(targets.get("has_boss", false))
 	var slag_indices: Array = targets.get("slag_indices", [])
+	var moth_indices: Array = targets.get("moth_indices", [])
+	var has_any_target: bool = hit_boss or not slag_indices.is_empty() or not moth_indices.is_empty()
+
 	if _boss_preview_ring != null:
 		if hit_boss and boss != null and not boss.is_defeated:
 			_boss_preview_ring.visible = true
 			_boss_preview_ring.position = boss.global_position + Vector3(0.0, 0.0, 0.25)
 		else:
 			_boss_preview_ring.visible = false
+
+	# 2.6m 首钉自动吸附环（亮金=可内爆！灰暗=空环不可爆！）
+	if _snap_ring_mesh != null:
+		if pins.size() >= 3:
+			_snap_ring_mesh.visible = true
+			_snap_ring_mesh.position = Vector3(pins[0].x, pins[0].y, 0.14)
+			var pulse: float = 0.96 + 0.05 * sin(_anim_time * 10.0)
+			_snap_ring_mesh.scale = Vector3(pulse, pulse, 1.0)
+			_snap_ring_mat.albedo_color = (
+				Color(0.42, 1.0, 0.92, 0.72) if (has_any_target and loop_overcharged)
+				else (Color(1.0, 0.86, 0.28, 0.72) if has_any_target else Color(0.54, 0.64, 0.74, 0.34))
+			)
+		else:
+			_snap_ring_mesh.visible = false
+
+	# 半透明法拉第闭环预览填色（一眼看出当前圈住了哪一块！）
+	if _loop_fill_mesh != null:
+		if pins.size() >= 3 and has_any_target:
+			_loop_fill_mesh.visible = true
+			_loop_fill_mesh.mesh = _build_polygon_fan_mesh(pins, 0.04)
+			var fcol: Color = Color(0.42, 1.0, 0.92, 0.16) if loop_overcharged else Color(1.0, 0.86, 0.28, 0.14)
+			_loop_fill_mat.albedo_color = fcol
+		else:
+			_loop_fill_mesh.visible = false
+
+	if _preview_mat != null:
+		_preview_mat.albedo_color = (
+			Color(0.42, 1.0, 0.92, 0.62) if (has_any_target and loop_overcharged)
+			else (Color(1.0, 0.88, 0.34, 0.58) if has_any_target else Color(0.56, 0.66, 0.76, 0.26))
+		)
+
 	for i in range(_slag_orbs.size()):
 		var orb := _slag_orbs[i]
 		if is_instance_valid(orb):
@@ -1089,7 +1403,9 @@ func _tick_slag_orbs(delta: float) -> void:
 			var d: float = diff.length()
 			if d > 0.01 and d < 1.25:
 				orb.vel += diff.normalized() * (1.25 - d) * 4.5 * delta
-		orb.vel = orb.vel.move_toward(Vector2.ZERO, 2.4 * delta)
+		orb.vel = orb.vel.move_toward(Vector2.ZERO, (1.2 if chamber_gravity_g > 0.05 else 2.4) * delta)
+		if chamber_gravity_g > 0.05:
+			orb.vel.y -= minf(chamber_gravity_g, 24.0) * 0.42 * delta
 		p += orb.vel * delta
 		if p.x < ARENA_MIN_X + 1.4:
 			p.x = ARENA_MIN_X + 1.4
@@ -1099,7 +1415,11 @@ func _tick_slag_orbs(delta: float) -> void:
 			orb.vel.x = -absf(orb.vel.x) * 0.7
 		if p.y < ARENA_MIN_Y + 1.4:
 			p.y = ARENA_MIN_Y + 1.4
-			orb.vel.y = absf(orb.vel.y) * 0.7
+			if chamber_gravity_g > 0.05:
+				# 有重力时阻尼落地滚聚，避免无限弹球跳个不停
+				orb.vel.y = 0.0 if absf(orb.vel.y) < 1.2 else absf(orb.vel.y) * 0.25
+			else:
+				orb.vel.y = absf(orb.vel.y) * 0.7
 		elif p.y > ARENA_MAX_Y - 1.4:
 			p.y = ARENA_MAX_Y - 1.4
 			orb.vel.y = -absf(orb.vel.y) * 0.7
@@ -1116,6 +1436,10 @@ func _spawn_electric_moth(origin: Vector3) -> void:
 
 
 func _tick_moths(delta: float) -> void:
+	var beam_idx: int = 0
+	for yb in _moth_yank_beams:
+		if is_instance_valid(yb):
+			yb.visible = false
 	for i in range(_moths.size() - 1, -1, -1):
 		var moth := _moths[i]
 		if not is_instance_valid(moth) or moth.is_defeated:
@@ -1136,10 +1460,25 @@ func _tick_moths(delta: float) -> void:
 			target_pos = pins[best_idx]
 			if best_d <= 0.78:
 				moth.yank_timer += delta
+				if best_idx < _pin_nodes.size() and is_instance_valid(_pin_nodes[best_idx]):
+					_pin_nodes[best_idx].position = Vector3(
+						pins[best_idx].x + sin(_anim_time * 46.0) * 0.10,
+						pins[best_idx].y + cos(_anim_time * 39.0) * 0.08,
+						0.12
+					)
+				if beam_idx < _moth_yank_beams.size() and is_instance_valid(_moth_yank_beams[beam_idx]):
+					var yb: MeshInstance3D = _moth_yank_beams[beam_idx]
+					yb.visible = true
+					_place_beam(yb, mp, target_pos, 0.09 + 0.04 * (moth.yank_timer / MOTH_YANK_DURATION))
+					beam_idx += 1
 				if moth.yank_timer >= MOTH_YANK_DURATION:
 					pins.remove_at(best_idx)
 					pins_yanked_count += 1
 					moth.yank_timer = 0.0
+					if pins.size() < 2:
+						loop_overcharged = false
+						overcharge_bonus_hp = 0
+						cable_warn_timer = 0.0
 					_rebuild_pin_and_beam_nodes()
 					if audio_chime != null:
 						audio_chime.play_wobble_creak()
@@ -1209,13 +1548,10 @@ func _tick_projectiles(_delta: float) -> void:
 				if _is_point_near_cable(p_pos, 0.85):
 					proj.set_meta(&"cable_charged", true)
 					overcharge_loop_cable()
-			# 2. 若反吐针飞出远距离或快消逝且未击中母茧 → 远处自动种下起始锚钉！
-			if not proj.has_meta(&"spawn_origin"):
-				proj.set_meta(&"spawn_origin", p_pos)
-			var start_p: Vector2 = proj.get_meta(&"spawn_origin") as Vector2
-			var travel: float = p_pos.distance_to(start_p)
+			# 2. 若反吐针撞到外墙或即将自然消逝且未击中母茧 → 远处自动种下起始锚钉（不再飞一半乱种钉！）
 			var near_wall: bool = p_pos.x <= ARENA_MIN_X + 1.1 or p_pos.x >= ARENA_MAX_X - 1.1 or p_pos.y <= ARENA_MIN_Y + 1.1 or p_pos.y >= ARENA_MAX_Y - 1.1
-			if not proj.has_meta(&"pin_planted") and (near_wall or travel >= 11.0):
+			var life_left: float = float(proj.get("_life")) if ("_life" in proj) else 1.0
+			if not proj.has_meta(&"pin_planted") and (near_wall or life_left <= 0.18):
 				proj.set_meta(&"pin_planted", true)
 				place_pin_at(p_pos, true)
 				_show_toast("⚡ 远射吞针落地，钉下起始锚钉！", Color(1.0, 0.90, 0.34))
@@ -1226,8 +1562,9 @@ func _tick_projectiles(_delta: float) -> void:
 				handle_enemy_needle_hit_cable(p_pos)
 
 
-func handle_enemy_needle_hit_cable(_hit_pos: Vector2) -> void:
+func handle_enemy_needle_hit_cable(hit_pos: Vector2) -> void:
 	cable_warn_timer = 0.85
+	_spawn_fx_ring(Vector3(hit_pos.x, hit_pos.y, 0.2), Color(1.0, 0.24, 0.18), 1.8, 0.28)
 	if audio_chime != null:
 		audio_chime.play_guard_break_clack()
 	if player != null and _cable_zap_cd <= 0.0:
@@ -1262,13 +1599,292 @@ func _is_point_near_cable(pt: Vector2, thresh: float) -> bool:
 
 
 func _on_boss_electric_ring(origin: Vector3, radius: float) -> void:
-	# 严格遵守：P2 扩散电环绝不切断玩家铜缆，仅在玩家未躲闪时扣 1 HP！
-	_spawn_fx_ring(origin + Vector3(0.0, 0.0, 0.2), Color(0.32, 0.92, 1.0), radius, 0.48)
-	if player != null:
-		var d: float = Vector2(player.global_position.x - origin.x, player.global_position.y - origin.y).length()
-		if absf(d - radius * 0.65) <= 2.4:
-			var k: Vector3 = (player.global_position - origin).normalized()
-			player.take_damage(1, k, &"electric_ring")
+	# 严格遵守：P2 扩散电环绝不切断玩家铜缆，且按真实扩散半径逐帧判定（非 1 帧瞬炸！）
+	var end_r: float = maxf(ELECTRIC_RING_END_R, radius)
+	var m := MeshInstance3D.new()
+	var tm := TorusMesh.new()
+	tm.inner_radius = 0.90
+	tm.outer_radius = 1.0
+	tm.rings = 48
+	tm.ring_segments = 10
+	m.mesh = tm
+	m.position = Vector3(origin.x, origin.y, 0.22)
+	m.rotation = Vector3(PI * 0.5, 0.0, 0.0)
+	var mat := StandardMaterial3D.new()
+	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	mat.albedo_color = Color(0.32, 0.94, 1.0, 0.92)
+	m.set_surface_override_material(0, mat)
+	dynamic_root.add_child(m)
+	_active_electric_rings.append({
+		"node": m,
+		"mat": mat,
+		"origin": Vector2(origin.x, origin.y),
+		"cur_r": ELECTRIC_RING_START_R,
+		"start_r": ELECTRIC_RING_START_R,
+		"end_r": end_r,
+		"t": 0.0,
+		"dur": ELECTRIC_RING_DURATION,
+		"hit_player": false,
+		"can_parry": false, # D-87：电环扩散波不可弹反，靠 RB / 位移闪避
+	})
+
+
+func _tick_electric_rings(delta: float) -> void:
+	for i in range(_active_electric_rings.size() - 1, -1, -1):
+		var ring: Dictionary = _active_electric_rings[i]
+		var node := ring["node"] as MeshInstance3D
+		var t: float = float(ring["t"]) + delta
+		var dur: float = float(ring["dur"])
+		if t >= dur or not is_instance_valid(node):
+			if is_instance_valid(node):
+				node.queue_free()
+			_active_electric_rings.remove_at(i)
+			continue
+		var p: float = t / dur
+		var cur_r: float = lerpf(float(ring["start_r"]), float(ring["end_r"]), p)
+		ring["t"] = t
+		ring["cur_r"] = cur_r
+		node.scale = Vector3(cur_r, cur_r, 1.0)
+		var mat := ring["mat"] as StandardMaterial3D
+		mat.albedo_color = Color(0.32, 0.94, 1.0, lerpf(0.95, 0.16, p))
+
+		if not bool(ring["hit_player"]) and player != null:
+			var orig: Vector2 = ring["origin"]
+			var p2 := Vector2(player.global_position.x, player.global_position.y)
+			if absf(p2.distance_to(orig) - cur_r) <= ELECTRIC_RING_HIT_BAND:
+				ring["hit_player"] = true
+				var k2: Vector2 = (p2 - orig).normalized() if p2.distance_to(orig) > 0.04 else Vector2(0.0, 1.0)
+				player.take_damage(1, Vector3(k2.x, k2.y, 0.0), &"electric_ring")
+		_active_electric_rings[i] = ring
+
+
+func _tick_boss_cable_sparks() -> void:
+	if _boss_cable_spark_cd > 0.0 or boss == null or boss.is_defeated or pins.size() < 2:
+		return
+	if boss.state != BossCocoon.CocoonState.ROLL_RAM:
+		return
+	var bp := Vector2(boss.global_position.x, boss.global_position.y)
+	if _is_point_near_cable(bp, 1.8):
+		_boss_cable_spark_cd = 0.28
+		boss_cable_cross_sparks_count += 1
+		_spawn_fx_ring(Vector3(bp.x, bp.y, 0.24), Color(1.0, 0.88, 0.34), 2.4, 0.22)
+		if audio_chime != null:
+			audio_chime.play_iron_clang()
+
+
+func _tick_decor_and_motes(delta: float) -> void:
+	for i in range(_astrolabe_rings.size()):
+		var p: Node3D = _astrolabe_rings[i]
+		if is_instance_valid(p):
+			p.rotation.z += delta * (0.09 if i == 0 else -0.055)
+	for i in range(_dust_motes.size()):
+		var m: Dictionary = _dust_motes[i]
+		var node := m["node"] as MeshInstance3D
+		if not is_instance_valid(node):
+			continue
+		var bp: Vector2 = m["base"]
+		var ph: float = float(m["phase"])
+		var spd: float = float(m["spd"])
+		var pos := Vector2(bp.x + cos(_anim_time * spd + ph) * 0.65, bp.y + sin(_anim_time * spd * 1.2 + ph) * 0.45)
+		node.position = Vector3(pos.x, pos.y, node.position.z)
+		var mat := m["mat"] as StandardMaterial3D
+		var in_vac: bool = chamber_base_vacuum or is_pos_in_vacuum_bubble(pos)
+		mat.albedo_color = Color(0.54, 0.94, 1.0, 0.08 if in_vac else 0.42)
+
+
+func _update_player_guides() -> void:
+	if _settle_ring_mesh != null:
+		if pin_settle_pending and player != null:
+			_settle_ring_mesh.visible = true
+			_settle_ring_mesh.position = Vector3(player.global_position.x, player.global_position.y, 0.25)
+			var p: float = clampf(pin_settle_timer / PIN_SETTLE_DURATION, 0.0, 1.0)
+			var sc: float = lerpf(0.35, 1.35, p)
+			_settle_ring_mesh.scale = Vector3(sc, sc, 1.0)
+			_settle_ring_mat.albedo_color = Color(1.0, 0.90, 0.34, lerpf(0.95, 0.55, p))
+		else:
+			_settle_ring_mesh.visible = false
+
+	if _aim_chevron_node != null:
+		if player != null and player.gravity_strength <= 0.01 and (boss == null or not boss.is_defeated):
+			var raw_aim: Variant = player.get("_zero_g_aim_dir")
+			if raw_aim is Vector2 and (raw_aim as Vector2).length_squared() > 0.04:
+				var d: Vector2 = (raw_aim as Vector2).normalized()
+				_aim_chevron_node.visible = true
+				_aim_chevron_node.position = Vector3(player.global_position.x, player.global_position.y, 0.0)
+				_aim_chevron_node.rotation = Vector3(0.0, 0.0, atan2(d.y, d.x))
+			else:
+				_aim_chevron_node.visible = false
+		else:
+			_aim_chevron_node.visible = false
+
+
+func _trigger_opening_demo() -> void:
+	_intro_demo_timer = 1.6
+	_spawn_fx_ring(BOSS_START_POS + Vector3(0.0, 0.0, 0.2), Color(1.0, 0.88, 0.34), 6.4, 1.25)
+
+
+## 耳切法三角剖分（支持任意凹凸 2D 闭环，避免质心扇形在凹多边形外溢）
+func _triangulate_polygon_2d(poly: Array[Vector2]) -> Array[Vector2]:
+	var tris: Array[Vector2] = []
+	var n: int = poly.size()
+	if n < 3:
+		return tris
+	var work: Array[Vector2] = poly.duplicate()
+	var signed_area: float = 0.0
+	for i in range(n):
+		signed_area += work[i].cross(work[(i + 1) % n])
+	if signed_area < 0.0:
+		work.reverse()
+	var guard: int = n * n + 8
+	while work.size() > 3 and guard > 0:
+		guard -= 1
+		var clipped: bool = false
+		var m: int = work.size()
+		for i in range(m):
+			var prev_p: Vector2 = work[(i + m - 1) % m]
+			var curr_p: Vector2 = work[i]
+			var next_p: Vector2 = work[(i + 1) % m]
+			if (curr_p - prev_p).cross(next_p - curr_p) <= 0.0001:
+				continue
+			var any_inside: bool = false
+			for j in range(m):
+				if j == i or j == (i + m - 1) % m or j == (i + 1) % m:
+					continue
+				if _point_in_triangle(work[j], prev_p, curr_p, next_p):
+					any_inside = true
+					break
+			if not any_inside:
+				tris.append(prev_p)
+				tris.append(curr_p)
+				tris.append(next_p)
+				work.remove_at(i)
+				clipped = true
+				break
+		if not clipped:
+			break
+	if work.size() == 3:
+		tris.append(work[0])
+		tris.append(work[1])
+		tris.append(work[2])
+	elif tris.is_empty():
+		var c: Vector2 = _polygon_centroid(poly)
+		for i in range(n):
+			tris.append(c)
+			tris.append(poly[i])
+			tris.append(poly[(i + 1) % n])
+	return tris
+
+
+func _point_in_triangle(p: Vector2, a: Vector2, b: Vector2, c: Vector2) -> bool:
+	var c1: float = (b - a).cross(p - a)
+	var c2: float = (c - b).cross(p - b)
+	var c3: float = (a - c).cross(p - c)
+	return c1 >= -0.0001 and c2 >= -0.0001 and c3 >= -0.0001
+
+
+func _build_polygon_fan_mesh(poly: Array[Vector2], z_pos: float = 0.04) -> ArrayMesh:
+	var mesh := ArrayMesh.new()
+	if poly.size() < 3:
+		return mesh
+	var tri_pts: Array[Vector2] = _triangulate_polygon_2d(poly)
+	if tri_pts.is_empty():
+		return mesh
+	var verts := PackedVector3Array()
+	for pt in tri_pts:
+		verts.append(Vector3(pt.x, pt.y, z_pos))
+	var arrays: Array = []
+	arrays.resize(Mesh.ARRAY_MAX)
+	arrays[Mesh.ARRAY_VERTEX] = verts
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+	return mesh
+
+
+func _spawn_implosion_poly_flash(poly: Array[Vector2], centroid: Vector2, color: Color, duration: float) -> void:
+	if poly.size() < 3:
+		return
+	var local_poly: Array[Vector2] = []
+	for p in poly:
+		local_poly.append(p - centroid)
+	var built: ArrayMesh = _build_polygon_fan_mesh(local_poly, 0.16)
+	if built.get_surface_count() == 0:
+		return
+	var m := MeshInstance3D.new()
+	m.mesh = built
+	m.position = Vector3(centroid.x, centroid.y, 0.0)
+	var mat := StandardMaterial3D.new()
+	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	mat.albedo_color = Color(color.r, color.g, color.b, 0.52)
+	m.material_override = mat
+	dynamic_root.add_child(m)
+	_implosion_polys.append({"node": m, "mat": mat, "t": 0.0, "dur": duration, "col": color})
+
+
+func _tick_implosion_polys(delta: float) -> void:
+	for i in range(_implosion_polys.size() - 1, -1, -1):
+		var item: Dictionary = _implosion_polys[i]
+		var node := item["node"] as MeshInstance3D
+		var t: float = float(item["t"]) + delta
+		var dur: float = float(item["dur"])
+		if t >= dur or not is_instance_valid(node):
+			if is_instance_valid(node):
+				node.queue_free()
+			_implosion_polys.remove_at(i)
+			continue
+		var p: float = t / dur
+		var sc: float = lerpf(1.0, 0.08, p * p)
+		node.scale = Vector3(sc, sc, 1.0)
+		var mat := item["mat"] as StandardMaterial3D
+		var col: Color = item["col"]
+		mat.albedo_color = Color(col.r, col.g, col.b, (1.0 - p) * 0.56)
+		item["t"] = t
+		_implosion_polys[i] = item
+
+
+func _spawn_floating_text(world_pos: Vector3, text: String, color: Color, font_size: int = 38) -> void:
+	var lbl := Label3D.new()
+	lbl.text = text
+	lbl.position = world_pos
+	lbl.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+	lbl.no_depth_test = true
+	lbl.font_size = font_size
+	lbl.pixel_size = 0.015
+	lbl.modulate = color
+	lbl.outline_size = 8
+	lbl.outline_modulate = Color(0.04, 0.06, 0.10, 0.96)
+	if _sys_font != null:
+		lbl.font = _sys_font
+	dynamic_root.add_child(lbl)
+	_floating_texts.append({"node": lbl, "t": 0.0, "dur": 0.95, "col": color, "vy": 2.2})
+
+
+func _tick_floating_texts(delta: float) -> void:
+	for i in range(_floating_texts.size() - 1, -1, -1):
+		var item: Dictionary = _floating_texts[i]
+		var lbl := item["node"] as Label3D
+		var t: float = float(item["t"]) + delta
+		var dur: float = float(item["dur"])
+		if t >= dur or not is_instance_valid(lbl):
+			if is_instance_valid(lbl):
+				lbl.queue_free()
+			_floating_texts.remove_at(i)
+			continue
+		var p: float = t / dur
+		lbl.position.y += float(item["vy"]) * delta * (1.0 - p * 0.6)
+		var col: Color = item["col"]
+		lbl.modulate = Color(col.r, col.g, col.b, 1.0 - p * p)
+		item["t"] = t
+		_floating_texts[i] = item
+
+
+func _on_boss_damaged(dmg: int, source: StringName, world_pos: Vector3) -> void:
+	if source == &"loop_implosion":
+		return
+	var col: Color = Color(0.46, 0.98, 0.92) if source == &"swallow_shot" else Color(1.0, 0.94, 0.72)
+	var prefix: String = "吞针 -" if source == &"swallow_shot" else "-"
+	_spawn_floating_text(world_pos + Vector3(randf_range(-0.6, 0.6), 1.8, 0.6), "%s%d" % [prefix, dmg], col, 34)
 
 
 ## ── 6. 一次性回蓝能量珠（内爆后掉 3~4 颗）──
@@ -1447,10 +2063,18 @@ func _on_boss_phase_changed(new_phase: int) -> void:
 func _on_boss_defeated() -> void:
 	hide_vacuum_bubbles()
 	clear_cable()
+	for r in _active_electric_rings:
+		var rn := r["node"] as MeshInstance3D
+		if is_instance_valid(rn):
+			rn.queue_free()
+	_active_electric_rings.clear()
 	for moth in _moths:
 		if is_instance_valid(moth):
 			moth.queue_free()
 	_moths.clear()
+	for yb in _moth_yank_beams:
+		if is_instance_valid(yb):
+			yb.visible = false
 	_show_toast("✓ 渊核母茧敞开化作温柔失重天灯！按 R 再战或右上角 [B] 撤离", Color(0.56, 1.0, 0.84))
 
 
@@ -1476,9 +2100,33 @@ func reset_fight() -> void:
 		if is_instance_valid(n):
 			n.queue_free()
 	_fx_rings.clear()
+	for r in _active_electric_rings:
+		var rn := r["node"] as MeshInstance3D
+		if is_instance_valid(rn):
+			rn.queue_free()
+	_active_electric_rings.clear()
+	for ip in _implosion_polys:
+		var ipn := ip["node"] as MeshInstance3D
+		if is_instance_valid(ipn):
+			ipn.queue_free()
+	_implosion_polys.clear()
+	for ft in _floating_texts:
+		var ftn := ft["node"] as Label3D
+		if is_instance_valid(ftn):
+			ftn.queue_free()
+	_floating_texts.clear()
+	for yb in _moth_yank_beams:
+		if is_instance_valid(yb):
+			yb.visible = false
+	if _loop_fill_mesh != null:
+		_loop_fill_mesh.visible = false
+	if _snap_ring_mesh != null:
+		_snap_ring_mesh.visible = false
 
 	pin_settle_pending = false
 	pin_settle_timer = 0.0
+	chamber_gravity_g = 0.0
+	chamber_base_vacuum = false
 	cable_zap_count = 0
 	loops_closed_count = 0
 	empty_loops_rejected_count = 0
@@ -1488,12 +2136,15 @@ func reset_fight() -> void:
 	last_loop_slag_count = 0
 	last_loop_had_boss = false
 	last_loop_overcharged = false
+	last_loop_moths_captured = 0
 	last_refill_orbs_spawned = 0
 	moths_killed_count = 0
 	pins_yanked_count = 0
 	lt_tighten_count = 0
+	boss_cable_cross_sparks_count = 0
 	_escape_hold_timer = 0.0
 	_cable_zap_cd = 0.0
+	_boss_cable_spark_cd = 0.0
 
 	if player != null:
 		player.reset_for_playground(PLAYER_START_POS)
@@ -1507,9 +2158,10 @@ func reset_fight() -> void:
 		boss.reset_boss(BOSS_START_POS)
 
 	_spawn_slag_burst(INITIAL_SLAG_COUNT, BOSS_START_POS)
+	_trigger_opening_demo()
 	_refresh_player_hud()
 	_refresh_boss_hud()
-	_show_toast("已重置！0.0g 增压封环舱 · Y 刹停落钉绕包母茧！", Color(1.0, 0.88, 0.34))
+	_show_toast("已重置！开局 20s 禁针 · 方向键转朝向 · Y 落钉绕包母茧！", Color(1.0, 0.88, 0.34))
 
 
 func _on_escape_entered(body: Node3D) -> void:
@@ -1620,10 +2272,13 @@ func _refresh_player_hud() -> void:
 		pin_status_label.text = "铜钉 %d / %d · 缆长 %.1f / %.0fm%s%s" % [pins.size(), MAX_PINS, get_total_cable_length(), MAX_CABLE_LENGTH, oc_tag, warn_tag]
 	if env_label != null:
 		if player.in_vacuum:
-			env_label.text = "环境：0.0g 真空！（无空气刹，请用 RB 喷气）"
+			env_label.text = "环境：0.0g 真空零阻力！（纯惯性，请用 RB 喷气推进）"
 			env_label.modulate = Color(0.84, 0.66, 1.0)
+		elif chamber_gravity_g > 0.05:
+			env_label.text = "环境：重力 %.1f（暗炭渣沉底方便一锅端！）" % chamber_gravity_g
+			env_label.modulate = Color(0.98, 0.86, 0.44)
 		else:
-			env_label.text = "环境：0.0g 增压有空气（A 水母 / 按住 A 刹停）"
+			env_label.text = "环境：0.0g 增压（方向键转朝向 · 点 A 飞 / 按住 A 刹）"
 			env_label.modulate = Color(0.46, 0.96, 1.0)
 	if state_label != null:
 		state_label.text = "状态：%s" % player.get_state_label_text()
@@ -1639,6 +2294,25 @@ func _refresh_boss_hud() -> void:
 		boss_hp_text.text = "%d / %d" % [boss.hp, boss.max_hp]
 	if boss_phase_label != null:
 		boss_phase_label.text = "P1 · 增压环绕" if boss.phase == 1 else "P2 · 局部真空气泡"
+	if priority_label != null:
+		if boss.is_defeated:
+			priority_label.text = "✓ 已通关！按 R 再战，或去右上角高位门龛按住 B 撤离"
+			priority_label.modulate = Color(0.56, 1.0, 0.84)
+		elif boss.state == BossCocoon.CocoonState.SPIN_STALLED:
+			priority_label.text = "★ 破壳旋停 %.1fs！快绕钉包住母茧 + 渣团打满贯！（或 X 3伤连斩）" % maxf(0.0, boss.spin_stall_timer)
+			priority_label.modulate = Color(1.0, 0.92, 0.30)
+		elif boss.state == BossCocoon.CocoonState.ROLL_WINDUP or boss.state == BossCocoon.CocoonState.ROLL_RAM:
+			priority_label.text = "⚠ 红激光闭壳滚撞！立刻按 [B+LB] 震停它，或 [RB] 冲刺闪开！"
+			priority_label.modulate = Color(1.0, 0.42, 0.30)
+		elif player != null and player.in_vacuum:
+			priority_label.text = "真空零阻力！用 [RB] 喷气移动 · [Y] 直接落钉 · 铜缆绝不会被气泡切断！"
+			priority_label.modulate = Color(0.84, 0.68, 1.0)
+		elif boss.phase == 1 and boss.needle_grace_timer > 0.0:
+			priority_label.text = "新手保护 %.0fs 禁针！点 [Y] 刹停落钉，绕圈包住渣团或母茧自动金环内爆！（母茧+3渣=24伤！）" % ceilf(boss.needle_grace_timer)
+			priority_label.modulate = Color(1.0, 0.90, 0.40)
+		else:
+			priority_label.text = "优先破局：[Y] 绕包母茧+3渣=24伤满贯 · 静电针 [LB] 吞弹过载+4 · 红激光 [B+LB] 震停"
+			priority_label.modulate = Color(1.0, 0.88, 0.40)
 	if meta_slag_label != null:
 		meta_slag_label.text = "渣团：%d · 电蛾：%d" % [_slag_orbs.size(), _moths.size()]
 	if meta_loop_label != null:

@@ -1,4 +1,4 @@
-[gd_scene load_steps=56 format=3]
+[gd_scene load_steps=58 format=3]
 
 [ext_resource type="Script" path="res://scripts/proto_boss_cocoon.gd" id="1_ctrl"]
 [ext_resource type="Script" path="res://scripts/audio_chime.gd" id="2_audio"]
@@ -144,6 +144,12 @@ size = Vector3(4.2, 0.50, 2.2)
 
 [sub_resource type="BoxMesh" id="Mesh_ledge_center"]
 size = Vector3(4.2, 0.50, 2.2)
+
+[sub_resource type="BoxShape3D" id="Shape_escape_lip"]
+size = Vector3(3.0, 0.45, 2.2)
+
+[sub_resource type="BoxMesh" id="Mesh_escape_lip"]
+size = Vector3(3.0, 0.45, 2.2)
 
 [sub_resource type="BoxShape3D" id="Shape_escape_zone"]
 size = Vector3(2.0, 2.4, 3.0)
@@ -435,6 +441,18 @@ script = ExtResource("6_grapple")
 position = Vector3(5.2, 17.6, 0.0)
 script = ExtResource("6_grapple")
 
+[node name="EscapeLip" type="StaticBody3D" parent="Arena"]
+position = Vector3(15.2, 17.15, 0.0)
+script = ExtResource("4_wall")
+surface_kind = 0
+
+[node name="CollisionShape3D" type="CollisionShape3D" parent="Arena/EscapeLip"]
+shape = SubResource("Shape_escape_lip")
+
+[node name="Mesh" type="MeshInstance3D" parent="Arena/EscapeLip"]
+mesh = SubResource("Mesh_escape_lip")
+surface_material_override/0 = SubResource("Mat_trim_gold")
+
 [node name="EscapeZone" type="Area3D" parent="."]
 position = Vector3(15.2, 18.6, 0.0)
 
@@ -671,19 +689,26 @@ anchors_preset = 12
 anchor_top = 1.0
 anchor_right = 1.0
 anchor_bottom = 1.0
-offset_top = -104.0
+offset_top = -124.0
 offset_bottom = -12.0
 grow_horizontal = 2
 grow_vertical = 0
 
 [node name="Panel" type="PanelContainer" parent="HUD/BossBarWrap"]
-custom_minimum_size = Vector2(900, 0)
+custom_minimum_size = Vector2(920, 0)
 layout_mode = 2
 theme_override_styles/panel = SubResource("Style_boss_panel")
 
 [node name="VBox" type="VBoxContainer" parent="HUD/BossBarWrap/Panel"]
 layout_mode = 2
 theme_override_constants/separation = 5
+
+[node name="PriorityLabel" type="Label" parent="HUD/BossBarWrap/Panel/VBox"]
+layout_mode = 2
+theme_override_colors/font_color = Color(1.0, 0.90, 0.40, 1)
+theme_override_font_size = 13
+text = "优先破局：方向键转朝向 · 点 A 喷飞 / 按住 A 刹停 · Y 落钉绕包渣团或母茧自动金环内爆！（母茧+3渣=24伤 满贯！）"
+horizontal_alignment = 1
 
 [node name="Header" type="HBoxContainer" parent="HUD/BossBarWrap/Panel/VBox"]
 layout_mode = 2
@@ -767,5 +792,5 @@ text = "R 秒重打 (92/92)"
 layout_mode = 2
 theme_override_colors/font_color = Color(0.84, 0.92, 0.96, 0.94)
 theme_override_font_size = 13
-text = "A 360°水母/按住刹 · Y 落钉闭环 · X 推渣斩蛾 · LB 吞针/过载 · B+LB 震停 · LT 收网"
+text = "方向键转朝向 · A 喷/刹 · Y 落钉 · X 推渣斩蛾 · LB 吞针过载 · B+LB 破红光 · LT 收网"
 horizontal_alignment = 2

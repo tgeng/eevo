@@ -162,6 +162,31 @@ func _run_checks() -> void:
 	scene.call("place_pin_at", Vector2(-3.4, 7.2))
 	_assert(hp_before - boss.hp == 20, "Boss + slag loop must deal 20 HP (got %d)" % (hp_before - boss.hp))
 
+	# 4d-2. 贪一圈满贯：母茧 + 3 渣团 = 24 HP（+过载 = 28 HP！）+ 顺手净化小电蛾 +2 HP
+	scene.call("reset_fight")
+	boss.set_physics_process(false)
+	scene.call("clear_all_slag_orbs")
+	boss.global_position = Vector3(0.0, 10.0, 0.0)
+	scene.call("spawn_slag_at", Vector2(-1.6, 10.2))
+	scene.call("spawn_slag_at", Vector2(1.6, 10.2))
+	scene.call("spawn_slag_at", Vector2(0.0, 12.1))
+	scene.call("place_pin_at", Vector2(-4.5, 6.5))
+	scene.call("place_pin_at", Vector2(4.5, 6.5))
+	scene.call("place_pin_at", Vector2(4.5, 14.0))
+	scene.call("place_pin_at", Vector2(-4.5, 14.0))
+	scene.call("overcharge_loop_cable")
+	hp_before = boss.hp
+	scene.call("place_pin_at", Vector2(-3.8, 7.2))
+	_assert(hp_before - boss.hp == 28, "Overcharged grand slam (Boss + 3 slag) must deal 28 HP (got %d)" % (hp_before - boss.hp))
+
+	# 4d-3. 凹多边形耳切三角剖分校验（L 型 6 顶点 -> 4 三角形 = 12 顶点）
+	var l_poly: Array[Vector2] = [
+		Vector2(0, 0), Vector2(6, 0), Vector2(6, 2),
+		Vector2(2, 2), Vector2(2, 6), Vector2(0, 6),
+	]
+	var tri_pts: Array = scene.call("_triangulate_polygon_2d", l_poly) as Array
+	_assert(tri_pts.size() == 12, "Concave L-polygon ear clipping must emit 4 triangles / 12 verts (got %d)" % tri_pts.size())
+
 	# 4e. 非相邻线段自交自动切尾闭环（零 8 字死锁！）
 	scene.call("reset_fight")
 	boss.set_physics_process(false)
@@ -199,26 +224,69 @@ func _run_checks() -> void:
 	scene.call("place_pin_at", Vector2(-3.4, 7.2))
 	_assert(hp_before - boss.hp == 20, "Overcharged Boss-only loop must deal 20 HP (16+4, got %d)" % (hp_before - boss.hp))
 
-	# 5b. 扯钉小电蛾生成 & 一鞭击杀计数
-	scene.call("_spawn_electric_moth", Vector3(-6.0, 10.0, 0.0))
+	# 5b. 扯钉小电蛾生成、无碰伤公平性、兜环净化 & 斩杀计数
+	scene.call("reset_fight")
+	boss.set_physics_process(false)
+	scene.call("clear_all_slag_orbs")
+	boss.global_position = Vector3(11.0, 16.0, 0.0)
+	scene.call("_spawn_electric_moth", Vector3(0.0, 10.0, 0.0))
 	await _step_frames(1)
 	var moths_arr: Array = scene.get("_moths") as Array
 	_assert(moths_arr.size() == 1, "Electric moth must spawn")
-	(moths_arr[0] as Node).call("take_damage", 1, Vector3.RIGHT, false, true, &"whip")
-	await _step_frames(2)
-	_assert(int(scene.get("moths_killed_count")) >= 1, "Killing moth must increment moths_killed_count")
+	var m0 := moths_arr[0] as Node
+	_assert(float(m0.get("stun_timer")) > 10.0, "Electric moth must not cheap-shot contact-damage the player")
+	(m0 as Node3D).global_position = Vector3(0.0, 10.0, 0.0)
+	hp_before = boss.hp
+	scene.call("place_pin_at", Vector2(-3.0, 7.5))
+	scene.call("place_pin_at", Vector2(3.0, 7.5))
+	scene.call("place_pin_at", Vector2(3.0, 12.5))
+	scene.call("place_pin_at", Vector2(-2.4, 8.2))
+	_assert(int(scene.get("last_loop_moths_captured")) == 1 and int(scene.get("moths_killed_count")) >= 1, "Loop must capture & purify electric moth inside")
+	_assert(hp_before - boss.hp == 2, "Purifying 1 moth in loop must deal +2 bonus HP (got %d)" % (hp_before - boss.hp))
 
-	# 6. B+LB 震破闭壳滚撞 → 原地旋停 2.0s + 易伤 X/J 3 HP
+	# 5c. 飞半空的反吐针不提前乱种钉（仅近外墙或快过期才种）
+	scene.call("clear_cable")
+	var mid_needle: EnemyProjectile = scene.call("_spawn_static_needle", Vector3(-12.0, 10.0, 0.0), Vector3(12.0, 10.0, 0.0)) as EnemyProjectile
+	mid_needle.setup_player_reflected(Vector3.RIGHT, 14.0)
+	mid_needle.global_position = Vector3(2.0, 10.0, 0.0) # 已飞 14m 但在场地中央
+	await _step_frames(2)
+	_assert((scene.get("pins") as Array).is_empty(), "Reflected needle flying mid-arena must NOT prematurely drop a pin")
+	mid_needle.queue_free()
+
+	# 6. B+LB 震破闭壳滚撞 → 原地旋停 2.6s + 易伤 X/J 3 HP + P2 转阶段清空旋停
 	scene.call("reset_fight")
 	boss.set_physics_process(false)
 	boss.start_roll_ram(Vector3.LEFT)
 	_assert(boss.is_parryable and boss.attack_weight == &"heavy", "Rolling ram must be parryable heavy attack")
 	boss.on_heavy_parried(player.global_position, Vector3.RIGHT)
 	_assert(boss.state == BossCocoon.CocoonState.SPIN_STALLED, "B+LB must put Boss into SPIN_STALLED")
-	_assert(boss.spin_stall_timer >= 1.9, "SPIN_STALLED must last ~2.0s")
+	_assert(boss.spin_stall_timer >= 2.5, "SPIN_STALLED must last ~2.6s (got %.2f)" % boss.spin_stall_timer)
 	hp_before = boss.hp
 	boss.take_damage(1, Vector3.RIGHT, false, true, &"whip")
 	_assert(hp_before - boss.hp == 3, "Whip during spin-stall must deal 3 HP weak damage")
+
+	# 6b. P2 扩散电环逐帧物理校验（绝不 t=0 瞬炸，且随扩散真实命中一次）
+	boss.take_damage(60, Vector3.UP, false, true, &"loop_implosion")
+	_assert(boss.hp == 46 and boss.phase == 2 and boss.spin_stall_timer == 0.0, "P1->P2 transition must clear spin_stall_timer and hard-lock at 46 HP")
+	player.global_position = Vector3(5.5, 11.2, 0.0) # 距 Boss(0..5.5) 中段
+	boss.global_position = Vector3(0.0, 11.2, 0.0)
+	php_before = player.hp
+	scene.call("_on_boss_electric_ring", boss.global_position, 9.8)
+	_assert(player.hp == php_before, "Electric ring must NOT instant-hit at frame 0 before expanding to player")
+	await _step_frames(32)
+	_assert(player.hp < php_before, "Expanding electric ring must hit player when ring sweeps past")
+
+	# 6c. D-85 生态接口：set_chamber_gravity 与 set_vacuum_mode
+	scene.call("reset_fight")
+	boss.set_physics_process(false)
+	scene.call("set_chamber_gravity", 34.0)
+	_assert(is_equal_approx(player.gravity_strength, 34.0), "set_chamber_gravity must propagate to player")
+	scene.call("set_vacuum_mode", true)
+	_assert(player.in_vacuum and is_equal_approx(boss.needle_grace_timer, 0.0), "set_vacuum_mode(true) must clear needle grace immediately")
+	_assert(boss.needles_fired_count >= 1, "set_vacuum_mode(true) must fire a swallowable needle at t=0")
+	for p_node in get_nodes_in_group(&"enemy_projectiles"):
+		if is_instance_valid(p_node):
+			p_node.queue_free()
 
 	# 7. LT 收束磁网（2 钉即可 +1.5m 扩吸强爆！）
 	scene.call("reset_fight")
@@ -258,10 +326,12 @@ func _run_checks() -> void:
 	await _step_frames(3)
 	_assert(not player.in_vacuum, "Player exiting bubble must restore in_vacuum == false")
 
-	# 9. 温柔天灯谢幕 + R 重打 + Engine.time_scale == 1.0
+	# 9. 温柔天灯谢幕（同步清空扩散电环）+ R 重打 + Engine.time_scale == 1.0
+	scene.call("_on_boss_electric_ring", boss.global_position, 9.8)
 	boss.take_damage(50, Vector3.UP, false, true, &"loop_implosion")
 	_assert(boss.is_defeated and boss.hp == 0 and boss.state == BossCocoon.CocoonState.DEFEATED, "Defeat must trigger gentle lantern state")
 	_assert(not bool(scene.get("vacuum_bubbles_active")), "Vacuum bubbles must dissolve on defeat")
+	_assert((scene.get("_active_electric_rings") as Array).is_empty(), "Defeat must clear any lingering electric rings")
 
 	scene.call("reset_fight")
 	await _step_frames(2)
