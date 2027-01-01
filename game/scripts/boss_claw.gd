@@ -81,17 +81,17 @@ const PIT_STAGGER_P2: float = 1.6
 
 const MOVE_CYCLE_P1: Array[StringName] = [
 	&"WELDER_SHOT",
-	&"WRENCH_SWIPE",
-	&"JUMP_SLAM",
-	&"BULLDOZER_CHARGE",
 	&"BELL_CALL_CLAW",
+	&"JUMP_SLAM",
+	&"WRENCH_SWIPE",
+	&"BULLDOZER_CHARGE",
 ]
 const MOVE_CYCLE_P2: Array[StringName] = [
 	&"FAKE_BELL_RING",
-	&"BULLDOZER_CHARGE",
-	&"WELDER_SHOT",
 	&"BELL_CALL_CLAW",
 	&"JUMP_SLAM",
+	&"BULLDOZER_CHARGE",
+	&"WELDER_SHOT",
 	&"WRENCH_SWIPE",
 ]
 
@@ -141,6 +141,7 @@ var _wrench_hit_done: bool = false
 var _skid_remaining: float = 0.0
 var _skid_dir: float = 1.0
 var _bell_pending_after_windup: bool = false
+var _bell_retry_pending: bool = false
 var _anim_time: float = 0.0
 var _jump_target_x: float = 0.0
 
@@ -152,6 +153,7 @@ var _titanium_mat: StandardMaterial3D
 var _orange_handle_mat: StandardMaterial3D
 var _eye_mat: StandardMaterial3D
 var _bell_mat: StandardMaterial3D
+var _chest_bell: MeshInstance3D
 var _arm_wrench: Node3D
 var _arm_welder: Node3D
 var _leg_l: Node3D
@@ -160,6 +162,8 @@ var _laser_line: MeshInstance3D
 var _laser_mat: StandardMaterial3D
 var _bell_ring_mesh: MeshInstance3D
 var _bell_ring_mat: StandardMaterial3D
+var _bell_ring_mesh_2: MeshInstance3D
+var _bell_ring_mat_2: StandardMaterial3D
 var _bell_ring_progress: float = 1.0
 var _stun_stars: Node3D
 var _warn_halo: MeshInstance3D
@@ -275,16 +279,16 @@ func _build_visuals() -> void:
 	_body_pivot.add_child(chest)
 
 	# 胸口嵌入式黄铜警钟（摇铃呼叫巨爪的核心视觉锚点！）
-	var chest_bell := MeshInstance3D.new()
+	_chest_bell = MeshInstance3D.new()
 	var bm := CylinderMesh.new()
 	bm.top_radius = 0.22
 	bm.bottom_radius = 0.38
 	bm.height = 0.34
-	chest_bell.mesh = bm
-	chest_bell.rotation = Vector3(PI * 0.5, 0.0, 0.0)
-	chest_bell.position = Vector3(0.0, 1.74, 0.72)
-	chest_bell.set_surface_override_material(0, _bell_mat)
-	_body_pivot.add_child(chest_bell)
+	_chest_bell.mesh = bm
+	_chest_bell.rotation = Vector3(PI * 0.5, 0.0, 0.0)
+	_chest_bell.position = Vector3(0.0, 1.74, 0.72)
+	_chest_bell.set_surface_override_material(0, _bell_mat)
+	_body_pivot.add_child(_chest_bell)
 
 	# 装甲头罩与凹陷暗钛目镜 + 琥珀单眸
 	var head := MeshInstance3D.new()
@@ -354,23 +358,40 @@ func _build_visuals() -> void:
 	_laser_line.visible = false
 	_visual_root.add_child(_laser_line)
 
-	# 胸铃金色扩散波纹环（真摇铃才出！）
+	# 胸铃双层金色扩散波纹环（真摇铃/锁爪才出，大而醒目！）
 	_bell_ring_mat = StandardMaterial3D.new()
 	_bell_ring_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	_bell_ring_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	_bell_ring_mat.albedo_color = Color(1.0, 0.86, 0.24, 0.92)
+	_bell_ring_mat.albedo_color = Color(1.0, 0.88, 0.24, 0.95)
 	_bell_ring_mesh = MeshInstance3D.new()
 	var rt := TorusMesh.new()
-	rt.inner_radius = 0.86
-	rt.outer_radius = 1.0
-	rt.rings = 36
+	rt.inner_radius = 0.84
+	rt.outer_radius = 1.04
+	rt.rings = 40
 	rt.ring_segments = 10
 	_bell_ring_mesh.mesh = rt
 	_bell_ring_mesh.rotation = Vector3(PI * 0.5, 0.0, 0.0)
-	_bell_ring_mesh.position = Vector3(0.0, 1.74, 0.85)
+	_bell_ring_mesh.position = Vector3(0.0, 1.74, 0.88)
 	_bell_ring_mesh.set_surface_override_material(0, _bell_ring_mat)
 	_bell_ring_mesh.visible = false
 	_visual_root.add_child(_bell_ring_mesh)
+
+	_bell_ring_mat_2 = StandardMaterial3D.new()
+	_bell_ring_mat_2.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	_bell_ring_mat_2.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	_bell_ring_mat_2.albedo_color = Color(1.0, 0.96, 0.62, 0.85)
+	_bell_ring_mesh_2 = MeshInstance3D.new()
+	var rt2 := TorusMesh.new()
+	rt2.inner_radius = 0.72
+	rt2.outer_radius = 0.92
+	rt2.rings = 40
+	rt2.ring_segments = 10
+	_bell_ring_mesh_2.mesh = rt2
+	_bell_ring_mesh_2.rotation = Vector3(PI * 0.5, 0.0, 0.0)
+	_bell_ring_mesh_2.position = Vector3(0.0, 1.74, 0.92)
+	_bell_ring_mesh_2.set_surface_override_material(0, _bell_ring_mat_2)
+	_bell_ring_mesh_2.visible = false
+	_visual_root.add_child(_bell_ring_mesh_2)
 
 	# 眩晕金星环
 	_stun_stars = Node3D.new()
@@ -553,14 +574,27 @@ func is_grabbable_by_claw() -> bool:
 	return not is_defeated and not is_claw_carried
 
 
-## 当爪子激光锁被玩家高速摆脱或倒计时完毕时，由舞台控制器呼唤 Boss 摇响胸铃！
+## 当爪子激光锁被玩家撞击/甩脱或倒计时触发时，由舞台控制器呼唤 Boss 摇响胸铃！
 func trigger_forced_bell_ring() -> void:
 	if is_defeated or is_claw_carried:
 		return
-	_spawn_bell_ring_vfx(false)
 	real_bells_rung += 1
+	play_bell_ring_pulse()
+
+
+## 播放胸铃金色扩散波纹 + 清脆铃声（不重复累加 real_bells_rung，供锁爪释放等二次视觉呼应）
+func play_bell_ring_pulse() -> void:
+	if is_defeated:
+		return
+	_spawn_bell_ring_vfx(false)
+	_spawn_popup("叮铃! 唤爪!", Color(1.0, 0.90, 0.30))
 	if audio_chime != null:
 		audio_chime.play_beetle_bell_ring()
+
+
+## 查询当前是否正在播放真胸铃扩散波纹（供冒烟测试与 HUD 确认可见性）
+func is_bell_ring_vfx_active() -> bool:
+	return _bell_ring_progress < 0.99
 
 
 func get_state_display_text() -> String:
@@ -599,7 +633,7 @@ func _physics_process(delta: float) -> void:
 	_hurt_cooldown = maxf(0.0, _hurt_cooldown - delta)
 	_hurt_flash_timer = maxf(0.0, _hurt_flash_timer - delta)
 	stun_timer = maxf(0.0, stun_timer - delta)
-	_bell_ring_progress = minf(1.0, _bell_ring_progress + delta * 2.4)
+	_bell_ring_progress = minf(1.0, _bell_ring_progress + delta * 1.18)
 
 	if is_defeated:
 		_update_visuals(delta)
@@ -678,15 +712,18 @@ func _physics_process(delta: float) -> void:
 			if (global_position.x <= DECK_MIN_X + 0.15 and velocity.x < 0.0) or (global_position.x >= DECK_MAX_X - 0.15 and velocity.x > 0.0):
 				velocity.x = 0.0
 				camera_shake_requested.emit(0.22, 0.14)
+				noise_emitted.emit(global_position.x)
+				_spawn_popup("撞墙巨响!", Color(1.0, 0.86, 0.30))
 				_enter_state(BossState.IDLE_STANCE, 1.0 if phase == 1 else 0.78)
 			elif _state_timer <= 0.0:
 				velocity.x *= 0.25
 				_enter_state(BossState.IDLE_STANCE, 1.0 if phase == 1 else 0.78)
 		BossState.BELL_WINDUP:
 			velocity.x = move_toward(velocity.x, 0.0, 28.0 * delta)
-			if _state_timer <= 0.0 and _bell_pending_after_windup:
-				_bell_pending_after_windup = false
-				_emit_real_bell()
+			if _state_timer <= 0.0:
+				if _bell_pending_after_windup:
+					_bell_pending_after_windup = false
+					_emit_real_bell()
 				_enter_state(BossState.IDLE_STANCE, 1.05 if phase == 1 else 0.85)
 		BossState.FAKE_BELL:
 			velocity.x = move_toward(velocity.x, 0.0, 28.0 * delta)
@@ -769,15 +806,26 @@ func _is_claw_busy_for_mutex() -> bool:
 
 func _trigger_next_move() -> void:
 	var cycle: Array[StringName] = MOVE_CYCLE_P1 if phase == 1 else MOVE_CYCLE_P2
-	var move_name: StringName = cycle[_next_move_idx % cycle.size()]
-	_next_move_idx += 1
+	var move_name: StringName
+	if _bell_retry_pending:
+		# 上次摇铃因巨爪冷却只跳过一次，本回合优先重试，绝不埋没到下一整轮！
+		_bell_retry_pending = false
+		if not _is_claw_busy_for_mutex():
+			move_name = &"BELL_CALL_CLAW"
+		else:
+			move_name = cycle[_next_move_idx % cycle.size()]
+			_next_move_idx += 1
+	else:
+		move_name = cycle[_next_move_idx % cycle.size()]
+		_next_move_idx += 1
 	_face_player()
 
 	# 互斥锁：巨爪正在锁定/落爪期间绝不发动推土机红激光冲撞！
 	if move_name == &"BULLDOZER_CHARGE" and _is_claw_busy_for_mutex():
 		move_name = &"WRENCH_SWIPE"
-	# 如果巨爪已在忙碌，则跳过真摇铃改为焊枪吐熔渣
+	# 若巨爪恰好处于忙碌/冷却中，仅跳过一次并挂起下次重试，避免摇铃永久沉底
 	if move_name == &"BELL_CALL_CLAW" and _is_claw_busy_for_mutex():
+		_bell_retry_pending = true
 		move_name = &"WELDER_SHOT"
 
 	match move_name:
@@ -830,8 +878,10 @@ func start_bell_call_claw() -> void:
 		_enter_state(BossState.BELL_WINDUP, BELL_INTERRUPT_WINDUP_P2)
 		boss_feedback.emit("Boss 胸铃蓄力！0.65s 内 [X/J] 或撞击可打断！", Color(1.0, 0.86, 0.30))
 	else:
+		_bell_pending_after_windup = false
 		_emit_real_bell()
-		_enter_state(BossState.IDLE_STANCE, 1.0)
+		_enter_state(BossState.BELL_WINDUP, 0.45)
+		boss_feedback.emit("叮铃！Boss 摇响胸铃召唤巨爪斜瞄锁定！", Color(1.0, 0.88, 0.28))
 
 
 func start_fake_bell_ring() -> void:
@@ -858,6 +908,7 @@ func start_jump_slam() -> void:
 func _emit_real_bell() -> void:
 	real_bells_rung += 1
 	_spawn_bell_ring_vfx(false)
+	_spawn_popup("叮铃! 唤爪!", Color(1.0, 0.90, 0.30))
 	if audio_chime != null:
 		audio_chime.play_beetle_bell_ring()
 	bell_rung.emit(global_position.x, false)
@@ -1085,6 +1136,7 @@ func _enter_phase_2() -> void:
 	is_parryable = false
 	_bell_pending_after_windup = false
 	_next_move_idx = 0
+	_bell_retry_pending = false
 	_apply_phase_visuals()
 	_enter_state(BossState.PHASE_TRANSITION, 1.0)
 	_spawn_popup("P2 超载启动!", Color(1.0, 0.34, 0.20))
@@ -1152,6 +1204,7 @@ func force_retry_reset() -> void:
 	_wrench_hit_done = false
 	_skid_remaining = 0.0
 	_bell_pending_after_windup = false
+	_bell_retry_pending = false
 	_bell_ring_progress = 1.0
 	_facing = -1.0
 	global_position = _home_pos
@@ -1285,17 +1338,34 @@ func _update_visuals(delta: float) -> void:
 			_laser_line.scale = Vector3(beam_len, 1.0 + 0.35 * sin(_anim_time * 40.0), 1.0)
 			_laser_line.position = Vector3(beam_len * 0.5 + 0.8, 1.35, 0.55)
 
-	# 胸铃金色扩散环
+	# 胸铃双层金色扩散环 + 胸钟明显摇晃发光
+	var active_ring: bool = _bell_ring_progress < 0.99
 	if _bell_ring_mesh != null:
-		var active_ring: bool = _bell_ring_progress < 0.99
 		_bell_ring_mesh.visible = active_ring
 		if active_ring:
-			var s: float = lerpf(0.6, 8.2, _bell_ring_progress)
+			var s: float = lerpf(0.6, 10.5, _bell_ring_progress)
 			_bell_ring_mesh.scale = Vector3(s, s, 1.0)
-			_bell_ring_mat.albedo_color.a = (1.0 - _bell_ring_progress) * 0.92
+			_bell_ring_mat.albedo_color.a = (1.0 - _bell_ring_progress) * 0.95
+	if _bell_ring_mesh_2 != null:
+		var p2: float = clampf((_bell_ring_progress - 0.14) / 0.86, 0.0, 1.0)
+		_bell_ring_mesh_2.visible = active_ring and _bell_ring_progress > 0.14
+		if _bell_ring_mesh_2.visible:
+			var s2: float = lerpf(0.5, 7.6, p2)
+			_bell_ring_mesh_2.scale = Vector3(s2, s2, 1.0)
+			_bell_ring_mat_2.albedo_color.a = (1.0 - p2) * 0.88
+
+	if _chest_bell != null:
+		if state == BossState.BELL_WINDUP or active_ring:
+			var shake_x: float = sin(_anim_time * 48.0) * 0.10
+			var swell: float = 1.24 if state == BossState.BELL_WINDUP else lerpf(1.30, 1.0, _bell_ring_progress)
+			_chest_bell.position = Vector3(shake_x, 1.74, 0.78)
+			_chest_bell.scale = Vector3.ONE * swell
+		else:
+			_chest_bell.position = Vector3(0.0, 1.74, 0.72)
+			_chest_bell.scale = Vector3.ONE
 
 	if _bell_mat != null:
-		var bell_glow: float = 2.8 if state == BossState.BELL_WINDUP else 0.45
+		var bell_glow: float = 4.6 if state == BossState.BELL_WINDUP else (lerpf(4.2, 0.45, _bell_ring_progress) if active_ring else 0.45)
 		_bell_mat.emission_energy_multiplier = bell_glow
 
 	if _warn_halo != null:

@@ -17,10 +17,13 @@ const RAIL_Y: float = 14.8
 const CLAW_MIN_X: float = -13.0
 const CLAW_MAX_X: float = 13.0
 const CLAW_IDLE_Y: float = 12.2
+const CLAW_REST_LENGTH: float = 2.6
 const CLAW_DROP_Y: float = 2.05
 const CLAW_DRAG_Y: float = 2.05
 const CLAW_DESCEND_SPEED: float = 42.0
-const CLAW_RISE_SPEED: float = 12.5
+const CLAW_RISE_SPEED: float = 17.5
+const CLAW_MAX_AIM_ANGLE_DEG: float = 58.0
+const CLAW_MAX_AIM_ANGLE: float = deg_to_rad(CLAW_MAX_AIM_ANGLE_DEG)
 
 const PIT_LEFT_X: float = -13.0
 const PIT_RIGHT_X: float = 13.0
@@ -30,8 +33,10 @@ const CURB_HEIGHT: float = 0.58
 
 const CLAW_PATROL_SPEED_P1: float = 3.2
 const CLAW_PATROL_SPEED_P2: float = 4.2
-const CLAW_SEEK_SPEED_P1: float = 5.4
-const CLAW_SEEK_SPEED_P2: float = 6.8
+const CLAW_SEEK_SPEED_P1: float = 9.5
+const CLAW_SEEK_SPEED_P2: float = 12.0
+const SEEK_HOLD_DURATION: float = 1.30
+const CLAW_ANGLE_TRACK_SPEED: float = 6.0
 const CLAW_LOCK_TRACK_SPEED: float = 26.0
 const LOCK_HOLD_P1: float = 0.90
 const LOCK_HOLD_P2: float = 0.75
@@ -98,8 +103,13 @@ enum ClawState {
 
 # 唯一中立摇铃巨爪状态（对外可读，供冒烟测试与 HUD 查询）
 var claw_state: ClawState = ClawState.PATROL
-var claw_x: float = 0.0
-var claw_y: float = CLAW_IDLE_Y
+var claw_x: float = 0.0 # 天车导轨滑车 X（锁定时冻结不动！）
+var claw_y: float = CLAW_IDLE_Y # 爪毂实时世界 Y
+var claw_aim_angle: float = 0.0 # 0 = 垂直向下；+右斜，-左斜（限制 ±58°）
+var claw_ext_len: float = CLAW_REST_LENGTH # 伸缩臂当前伸出长度
+var is_angled_lock: bool = false # true = 锁定目标斜瞄；false = 空抓/Y 垂直直落
+var claw_tip_pos: Vector3 = Vector3(0.0, CLAW_IDLE_Y, 0.0) # 爪毂当前世界坐标
+var grab_target_pos: Vector3 = Vector3(0.0, 0.0, 0.0) # 激光/爪尖实际落点坐标
 var claw_patrol_dir: float = 1.0
 var claw_holding: StringName = &"" # &"" / &"boss" / &"crate"
 var claw_cooldown_timer: float = 0.0
@@ -122,6 +132,8 @@ var claw_drop_count: int = 0
 var chime_ignored_busy_count: int = 0
 var laser_lock_count: int = 0
 var laser_break_count: int = 0
+var noise_seek_count: int = 0
+var player_slam_noise_count: int = 0
 var parry_dodge_count: int = 0
 var heavy_deflect_count: int = 0
 var boss_grab_count: int = 0
@@ -132,9 +144,14 @@ var pit_slam_count: int = 0
 var last_pit_slam_damage: int = 0
 
 var _seek_hold_timer: float = 0.0
+var _target_ext_len: float = 12.75
 var _lock_break_grace_timer: float = 0.0
 var _pendulum_swing_timer: float = 0.0
 var _pendulum_swing_dir: float = 1.0
+var _prev_player_on_floor: bool = true
+var _prev_player_vy: float = 0.0
+var _prev_player_heavy: bool = false
+var _player_slam_cooldown: float = 0.0
 var _prev_retry_down: bool = false
 var _player_in_escape_zone: bool = false
 var _escape_hold_timer: float = 0.0
@@ -152,10 +169,14 @@ var _base_light_color: Color = Color(1.0, 0.94, 0.84)
 var _crates: Array[Dictionary] = []
 var _shockwaves: Array[Dictionary] = []
 var _sparks: Array[Dictionary] = []
+var _noise_rings: Array[Dictionary] = []
 var _hp_pips: Array[ColorRect] = []
 var _sys_font: SystemFont
 
-# 场景动态节点引用
+# 场景动态节点引用（天车滑车 → 旋转炮塔 → 伸缩臂/钢索/红激光 + 爪毂，数学上 100% 共线不断裂！）
+var _claw_carriage: Node3D
+var _claw_turret: Node3D
+var _claw_sleeve: MeshInstance3D
 var _claw_root: Node3D
 var _claw_cable: MeshInstance3D
 var _claw_jaw_l: Node3D
@@ -164,6 +185,7 @@ var _claw_beacon_mat: StandardMaterial3D
 var _claw_laser_col: MeshInstance3D
 var _claw_laser_mat: StandardMaterial3D
 var _claw_parry_ring: MeshInstance3D
+var _claw_parry_ring_target: MeshInstance3D
 var _claw_parry_ring_mat: StandardMaterial3D
 var _claw_floor_frame: Node3D
 var _claw_floor_frame_mat: StandardMaterial3D
@@ -229,7 +251,7 @@ func _ready() -> void:
 	_refresh_player_hud()
 	_refresh_boss_hud()
 	_update_claw_visuals(0.016)
-	_show_toast("唯一中立天车爪：[Y] 摇铃直落 · [B+RB/撞箱] 触发红激光锁 · 闪白金 [LB] 滑脱 / [B+LB] 荡偏反抓！", Color(1.0, 0.88, 0.34))
+	_show_toast("单爪天车：[Y] 垂直落 · [B]砸地/震地巨响引爪 · 撞击/摇铃停步斜瞄锁定！", Color(1.0, 0.88, 0.34))
 
 
 func _exit_tree() -> void:
@@ -266,10 +288,12 @@ func _physics_process(delta: float) -> void:
 		return
 
 	_tick_overload_pits(delta)
+	_check_player_heavy_slam(delta)
 	_tick_claw(delta)
 	_tick_crates(delta)
 	_tick_shockwaves(delta)
 	_tick_sparks(delta)
+	_tick_noise_rings(delta)
 	_update_claw_visuals(delta)
 	_update_rail_arrows(delta)
 	_update_hall_lighting(delta)
@@ -487,14 +511,8 @@ func _build_gantry_rail() -> void:
 		_rail_arrows.append(a)
 
 
-## ── 4. 构建全场唯一 1 只中立摇铃天车巨爪 ──
+## ── 4. 构建全场唯一 1 只中立摇铃天车巨爪（滑车 + 可旋转斜瞄炮塔 + 伸缩液压臂/钢索）──
 func _build_single_neutral_claw() -> void:
-	_claw_root = Node3D.new()
-	_claw_root.name = "NeutralBellClaw"
-	_claw_root.add_to_group(&"neutral_claws")
-	_claw_root.position = Vector3(claw_x, claw_y, 0.0)
-	parts_root.add_child(_claw_root)
-
 	var metal_mat := StandardMaterial3D.new()
 	metal_mat.albedo_color = Color(0.24, 0.28, 0.34)
 	metal_mat.metallic = 0.78
@@ -511,7 +529,57 @@ func _build_single_neutral_claw() -> void:
 	_claw_beacon_mat.emission = Color(0.26, 0.94, 1.0)
 	_claw_beacon_mat.emission_energy_multiplier = 2.2
 
-	# 悬挂钢索
+	# 顶部滑车（沿 RAIL_Y 导轨水平移动；锁定目标时停步不动！）
+	_claw_carriage = Node3D.new()
+	_claw_carriage.name = "GantryCarriage"
+	_claw_carriage.position = Vector3(claw_x, RAIL_Y, 0.0)
+	parts_root.add_child(_claw_carriage)
+
+	var carriage_body := MeshInstance3D.new()
+	var cbm := BoxMesh.new()
+	cbm.size = Vector3(2.45, 0.62, 1.72)
+	carriage_body.mesh = cbm
+	carriage_body.position = Vector3(0.0, 0.12, 0.0)
+	carriage_body.set_surface_override_material(0, metal_mat)
+	_claw_carriage.add_child(carriage_body)
+
+	var pivot_drum := MeshInstance3D.new()
+	var pdm := CylinderMesh.new()
+	pdm.top_radius = 0.56
+	pdm.bottom_radius = 0.56
+	pdm.height = 1.48
+	pivot_drum.mesh = pdm
+	pivot_drum.rotation = Vector3(PI * 0.5, 0.0, 0.0)
+	pivot_drum.position = Vector3(0.0, -0.04, 0.0)
+	pivot_drum.set_surface_override_material(0, yellow_mat)
+	_claw_carriage.add_child(pivot_drum)
+
+	var carriage_beacon := MeshInstance3D.new()
+	var c_bm := SphereMesh.new()
+	c_bm.radius = 0.28
+	c_bm.height = 0.56
+	carriage_beacon.mesh = c_bm
+	carriage_beacon.position = Vector3(0.0, 0.26, 0.88)
+	carriage_beacon.set_surface_override_material(0, _claw_beacon_mat)
+	_claw_carriage.add_child(carriage_beacon)
+
+	# 旋转炮塔枢纽：rotation.z = claw_aim_angle，确保伸缩臂/激光/爪头 100% 共线！
+	_claw_turret = Node3D.new()
+	_claw_turret.name = "ClawTurretPivot"
+	_claw_carriage.add_child(_claw_turret)
+
+	# 外层液压套筒（强化“斜向伸缩机械臂”视觉）
+	_claw_sleeve = MeshInstance3D.new()
+	var slm := CylinderMesh.new()
+	slm.top_radius = 0.30
+	slm.bottom_radius = 0.26
+	slm.height = 1.85
+	_claw_sleeve.mesh = slm
+	_claw_sleeve.position = Vector3(0.0, -0.92, 0.0)
+	_claw_sleeve.set_surface_override_material(0, yellow_mat)
+	_claw_turret.add_child(_claw_sleeve)
+
+	# 伸缩钢索/主臂杆（局部从 pivot(0,0) 精准连到爪毂(0, -claw_ext_len)）
 	_claw_cable = MeshInstance3D.new()
 	var cb := CylinderMesh.new()
 	cb.top_radius = 0.16
@@ -519,9 +587,31 @@ func _build_single_neutral_claw() -> void:
 	cb.height = 1.0
 	_claw_cable.mesh = cb
 	_claw_cable.set_surface_override_material(0, metal_mat)
-	parts_root.add_child(_claw_cable)
+	_claw_turret.add_child(_claw_cable)
 
-	# 工业抓毂箱 + 中央状态指示灯（就绪=青亮，忙碌/冷却=暗灰琥珀，锁定=炽红！）
+	# 沿炮塔瞄准线直出的斜向红激光束（平时隐藏，锁定/蓄力亮红，闪窗转白金！）
+	_claw_laser_mat = StandardMaterial3D.new()
+	_claw_laser_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	_claw_laser_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	_claw_laser_mat.albedo_color = Color(1.0, 0.14, 0.12, 0.44)
+	_claw_laser_col = MeshInstance3D.new()
+	var lcm := CylinderMesh.new()
+	lcm.top_radius = 0.22
+	lcm.bottom_radius = 0.38
+	lcm.height = 1.0
+	_claw_laser_col.mesh = lcm
+	_claw_laser_col.set_surface_override_material(0, _claw_laser_mat)
+	_claw_laser_col.visible = false
+	_claw_turret.add_child(_claw_laser_col)
+
+	# 爪毂本体（挂在 _claw_turret 局部 (0, -claw_ext_len, 0)）
+	_claw_root = Node3D.new()
+	_claw_root.name = "NeutralBellClaw"
+	_claw_root.add_to_group(&"neutral_claws")
+	_claw_root.position = Vector3(0.0, -claw_ext_len, 0.0)
+	_claw_turret.add_child(_claw_root)
+
+	# 工业抓毂箱 + 中央状态指示灯（就绪=青亮，忙碌/冷却=暗灰琥珀，锁定=炽红，白金窗=爆白金！）
 	var hub := MeshInstance3D.new()
 	var hm := BoxMesh.new()
 	hm.size = Vector3(2.15, 0.82, 1.18)
@@ -543,22 +633,7 @@ func _build_single_neutral_claw() -> void:
 	_claw_root.add_child(_claw_jaw_l)
 	_claw_root.add_child(_claw_jaw_r)
 
-	# 垂直落点红激光柱（平时隐藏，LASER_LOCK_PLAYER / DROP_WINDUP 亮红！）
-	_claw_laser_mat = StandardMaterial3D.new()
-	_claw_laser_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	_claw_laser_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	_claw_laser_mat.albedo_color = Color(1.0, 0.14, 0.12, 0.42)
-	_claw_laser_col = MeshInstance3D.new()
-	var lcm := CylinderMesh.new()
-	lcm.top_radius = 0.24
-	lcm.bottom_radius = 0.42
-	lcm.height = 1.0
-	_claw_laser_col.mesh = lcm
-	_claw_laser_col.set_surface_override_material(0, _claw_laser_mat)
-	_claw_laser_col.visible = false
-	parts_root.add_child(_claw_laser_col)
-
-	# 末段 0.38s/0.34s 白金弹反闪环！
+	# 末段 0.38s/0.34s 白金弹反闪环（双环：1 个紧贴爪头，1 个紧贴斜线落点！）
 	_claw_parry_ring_mat = StandardMaterial3D.new()
 	_claw_parry_ring_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	_claw_parry_ring_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
@@ -573,9 +648,16 @@ func _build_single_neutral_claw() -> void:
 	_claw_parry_ring.rotation = Vector3(PI * 0.5, 0.0, 0.0)
 	_claw_parry_ring.set_surface_override_material(0, _claw_parry_ring_mat)
 	_claw_parry_ring.visible = false
-	parts_root.add_child(_claw_parry_ring)
+	_claw_root.add_child(_claw_parry_ring)
 
-	# 地面微弱黄铜目标框（~4.2m 宽，严格对齐抓取判定宽度！）
+	_claw_parry_ring_target = MeshInstance3D.new()
+	_claw_parry_ring_target.mesh = prm
+	_claw_parry_ring_target.rotation = Vector3(PI * 0.5, 0.0, 0.0)
+	_claw_parry_ring_target.set_surface_override_material(0, _claw_parry_ring_mat)
+	_claw_parry_ring_target.visible = false
+	parts_root.add_child(_claw_parry_ring_target)
+
+	# 地面微弱黄铜目标框（~4.2m 宽，严格对齐 grab_target_pos 落点！）
 	_claw_floor_frame = Node3D.new()
 	_claw_floor_frame.name = "ClawFloorTargetFrame"
 	parts_root.add_child(_claw_floor_frame)
@@ -600,7 +682,7 @@ func _build_single_neutral_claw() -> void:
 		s.set_surface_override_material(0, _claw_floor_frame_mat)
 		_claw_floor_frame.add_child(s)
 
-	# B+LB 荡偏弧影提示（Boss 在 4.5m 可荡偏反抓范围内时淡显！）
+	# B+LB 荡偏弧影提示（Boss 在可荡偏反抓范围内时淡显！）
 	_claw_brass_arc_mat = StandardMaterial3D.new()
 	_claw_brass_arc_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	_claw_brass_arc_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
@@ -767,10 +849,13 @@ func _on_player_chime_started() -> void:
 func _on_boss_bell_rung(_world_x: float, is_fake: bool) -> void:
 	if is_fake:
 		return
-	request_bell_drop(&"boss_bell")
+	if not _is_claw_ready():
+		return
+	# Boss 真摇铃：立刻停步并斜瞄锁定玩家（红激光追踪 → 落爪）
+	_begin_laser_lock(&"boss_bell")
 
 
-## 供玩家 [Y]、Boss 胸铃与冒烟测试统一调用的摇铃落爪请求
+## 供玩家 [Y]、与冒烟测试统一调用的摇铃落爪请求（未锁定状态下为垂直空抓直落！）
 func request_bell_drop(source: StringName = &"player_y") -> bool:
 	if not _is_claw_ready():
 		if source == &"player_y":
@@ -779,35 +864,58 @@ func request_bell_drop(source: StringName = &"player_y") -> bool:
 				audio_chime.play_wobble_creak()
 			_show_toast("巨爪忙碌/冷却中（暗灯忽略 [Y]！）", Color(0.68, 0.72, 0.78))
 		return false
+	if source == &"boss_bell":
+		return _begin_laser_lock(&"boss_bell")
+	# 玩家 [Y] 在 PATROL / SEEK_NOISE 期间触发：严格 0° 垂直空抓直落！
+	is_angled_lock = false
+	claw_aim_angle = 0.0
+	_recompute_aim_endpoints()
 	_start_drop_windup(false)
 	return true
 
 
-## 巨响吸引空闲巨爪滑向指定 X（绝不自动落爪！）
+## 巨响吸引空闲巨爪加速滑向指定 X（发出地面声波脉冲环，绝不自动落爪！）
 func notify_noise(world_x: float) -> void:
+	var clamped_x: float = clampf(world_x, CLAW_MIN_X, CLAW_MAX_X)
+	_spawn_noise_ring(clamped_x, Color(0.32, 0.96, 1.0))
 	if not _is_claw_ready():
 		return
-	claw_noise_target_x = clampf(world_x, CLAW_MIN_X, CLAW_MAX_X)
+	noise_seek_count += 1
+	claw_noise_target_x = clamped_x
 	claw_state = ClawState.SEEK_NOISE
-	_seek_hold_timer = 0.65
+	_seek_hold_timer = SEEK_HOLD_DURATION
+	if audio_chime != null:
+		audio_chime.play_flipper_snap()
+	_show_toast("巨响引爪！", Color(0.46, 0.98, 1.0))
 
 
-## D-84：撞击 Boss 且爪子就绪时，立刻红激光锁玩家！
+## D-84：撞击 Boss 且爪子就绪时，停步旋转斜瞄红激光锁玩家！
 func _on_boss_impact_hit(_source: StringName) -> void:
 	trigger_laser_lock_player()
 
 
 func trigger_laser_lock_player() -> bool:
+	return _begin_laser_lock(&"impact")
+
+
+func _begin_laser_lock(source: StringName) -> bool:
 	if not _is_claw_ready() or player == null or (boss != null and boss.is_defeated):
 		return false
 	claw_state = ClawState.LASER_LOCK_PLAYER
+	is_angled_lock = true
 	claw_laser_pinned = false
 	claw_lock_timer = LOCK_HOLD_P1 if (boss == null or boss.phase == 1) else LOCK_HOLD_P2
 	_lock_break_grace_timer = 0.18
 	laser_lock_count += 1
+	# 停步后立即朝向玩家计算初始旋转角
+	var desired_ang: float = _compute_angle_to_point(player.global_position.x, player.global_position.y + 0.85)
+	claw_aim_angle = move_toward(claw_aim_angle, desired_ang, 0.65)
+	_recompute_aim_endpoints()
+	if source != &"boss_bell" and boss != null:
+		boss.trigger_forced_bell_ring()
 	if audio_chime != null:
 		audio_chime.play_iron_clang()
-	_show_toast("红激光锁定！慢走甩不掉 → 高速爆发闪避 / 闪白金 [B+LB] 荡偏反抓！", Color(1.0, 0.28, 0.22))
+	_show_toast("停步斜瞄锁定！高速爆发定住角度 → 闪白金 [LB]/[B+LB]！", Color(1.0, 0.28, 0.22))
 	return true
 
 
@@ -816,10 +924,84 @@ func _start_drop_windup(pinned_from_laser: bool) -> void:
 	claw_drop_windup_left = _get_current_windup_duration()
 	claw_descending = false
 	claw_drop_count += 1
+	_recompute_aim_endpoints()
 	if pinned_from_laser and boss != null:
-		boss.trigger_forced_bell_ring()
+		boss.play_bell_ring_pulse()
 	if audio_chime != null:
 		audio_chime.play_iron_clang()
+
+
+## 计算天车挂点 (claw_x, RAIL_Y) 指向目标点 (tx, ty) 的倾角（0=垂直向下，+右/-左，限 ±58°）
+func _compute_angle_to_point(tx: float, ty: float) -> float:
+	var dx: float = tx - claw_x
+	var dy: float = maxf(RAIL_Y - ty, 1.0)
+	return clampf(atan2(dx, dy), -CLAW_MAX_AIM_ANGLE, CLAW_MAX_AIM_ANGLE)
+
+
+## 根据当前 claw_x 与 claw_aim_angle 同步计算激光落点 grab_target_pos 与伸缩臂最大长度 _target_ext_len
+func _recompute_aim_endpoints() -> void:
+	var s: float = sin(claw_aim_angle)
+	var c: float = maxf(0.15, cos(claw_aim_angle))
+	var t_floor_zero: float = RAIL_Y / c
+	var t_floor_hub: float = maxf(CLAW_REST_LENGTH, (RAIL_Y - CLAW_DROP_Y) / c)
+	var t_wall: float = 999.0
+	if s > 0.001:
+		t_wall = maxf(CLAW_REST_LENGTH, (HALL_MAX_X - 0.8 - claw_x) / s)
+	elif s < -0.001:
+		t_wall = maxf(CLAW_REST_LENGTH, (HALL_MIN_X + 0.8 - claw_x) / s)
+	var t_laser: float = clampf(minf(t_floor_zero, t_wall), CLAW_REST_LENGTH, 28.0)
+	grab_target_pos = Vector3(
+		clampf(claw_x + s * t_laser, HALL_MIN_X + 0.8, HALL_MAX_X - 0.8),
+		maxf(0.0, RAIL_Y - c * t_laser),
+		0.0
+	)
+	_target_ext_len = clampf(minf(t_floor_hub, maxf(CLAW_REST_LENGTH, t_wall - 0.6)), CLAW_REST_LENGTH, 26.0)
+	claw_tip_pos = Vector3(claw_x + s * claw_ext_len, RAIL_Y - c * claw_ext_len, 0.0)
+	claw_y = claw_tip_pos.y
+
+
+## 玩家变重砸地巨响探测（零修改 eevo_player.gd！）
+func _check_player_heavy_slam(delta: float) -> void:
+	_player_slam_cooldown = maxf(0.0, _player_slam_cooldown - delta)
+	if player == null or player.current_state == EevoPlayer.MoveState.RESPAWN:
+		_prev_player_on_floor = true
+		_prev_player_vy = 0.0
+		_prev_player_heavy = false
+		return
+	var on_floor_now: bool = player.is_on_floor()
+	var holding_b: bool = player.is_holding_iron_ball()
+	var heavy_now: bool = (
+		holding_b
+		or player.current_state == EevoPlayer.MoveState.IRON_BALL
+		or player.current_state == EevoPlayer.MoveState.IRON_JET
+	)
+	var landed_edge: bool = not _prev_player_on_floor and on_floor_now
+	# eevo 高速黑铁球下落走多子步 move_and_collide 时，落地前 is_on_floor() 可能保持旧值 true；
+	# 因此同时探测“贴地瞬间垂直速度从 ≤ -5.5 急刹到 ≥ -1.2”，确保 B 砸地 100% 可靠引爪！
+	var abrupt_floor_stop: bool = (
+		on_floor_now
+		and _prev_player_vy <= -5.5
+		and player.velocity.y >= -1.2
+		and player.global_position.y <= 1.25
+	)
+	var landed_heavy: bool = (
+		_player_slam_cooldown <= 0.0
+		and (landed_edge or abrupt_floor_stop)
+		and (
+			((heavy_now or _prev_player_heavy) and _prev_player_vy <= -5.5)
+			or (holding_b and _prev_player_vy <= -9.5)
+		)
+	)
+	if landed_heavy:
+		_player_slam_cooldown = 0.45
+		player_slam_noise_count += 1
+		_on_camera_shake(0.18, 0.12)
+		if audio_chime != null:
+			audio_chime.play_heavy_clash_boom()
+		notify_noise(player.global_position.x)
+	_prev_player_on_floor = on_floor_now
+	_prev_player_vy = player.velocity.y
+	_prev_player_heavy = heavy_now
 
 
 func _is_player_high_speed_burst() -> bool:
@@ -836,11 +1018,14 @@ func _is_player_high_speed_burst() -> bool:
 	return absf(player.velocity.x) >= BREAK_LOCK_SPEED_THRESHOLD or player.velocity.length() >= BREAK_LOCK_SPEED_THRESHOLD
 
 
-## ── 7. 闪白金窗内玩家 LB 滑脱 / B+LB 荡偏反抓 Boss（公开可测！）──
+## ── 7. 闪白金窗内玩家 LB 滑脱 / B+LB 荡偏反抓 Boss（公开可测，支持斜刺落点！）──
 func try_parry_claw(tier: StringName, player_pos: Vector3) -> bool:
 	if not is_in_claw_parry_flash():
 		return false
-	if absf(player_pos.x - claw_x) > CLAW_GRAB_HALF_WIDTH + 0.65 or player_pos.y > 5.5:
+	_recompute_aim_endpoints()
+	var near_target: bool = absf(player_pos.x - grab_target_pos.x) <= CLAW_GRAB_HALF_WIDTH + 0.65 and player_pos.y <= 5.5
+	var near_tip: bool = Vector2(player_pos.x - claw_tip_pos.x, player_pos.y - claw_tip_pos.y).length() <= CLAW_GRAB_HALF_WIDTH + 0.95
+	if not near_target and not near_tip:
 		return false
 
 	if player != null:
@@ -853,23 +1038,32 @@ func try_parry_claw(tier: StringName, player_pos: Vector3) -> bool:
 
 	if tier == &"heavy":
 		heavy_deflect_count += 1
+		var origin_x: float = grab_target_pos.x
 		var swing_dir: float = 1.0
 		if boss != null and not boss.is_defeated:
-			swing_dir = 1.0 if boss.global_position.x >= claw_x else -1.0
-		var target_x: float = clampf(claw_x + swing_dir * CLAW_PARRY_DEFLECT_DIST, CLAW_MIN_X, CLAW_MAX_X)
+			swing_dir = 1.0 if boss.global_position.x >= origin_x else -1.0
+		var deflected_x: float = clampf(origin_x + swing_dir * CLAW_PARRY_DEFLECT_DIST, CLAW_MIN_X, CLAW_MAX_X)
 		_pendulum_swing_dir = swing_dir
 		_pendulum_swing_timer = 0.36
-		claw_x = target_x
 		if audio_chime != null:
 			audio_chime.play_heavy_clash_boom()
 			audio_chime.play_bounce_boing()
 		_on_camera_shake(0.36, 0.22)
 		_on_hitstop(0.06)
 
-		if boss != null and boss.is_grabbable_by_claw() and absf(claw_x - boss.global_position.x) <= CLAW_GRAB_HALF_WIDTH + 0.9:
-			_begin_drag_boss()
+		var boss_hit_by_deflect: bool = false
+		if boss != null and boss.is_grabbable_by_claw():
+			var bx: float = boss.global_position.x
+			var dist_end: float = absf(deflected_x - bx)
+			var dist_origin: float = absf(origin_x - bx)
+			var min_arc: float = minf(origin_x, deflected_x) - 0.9
+			var max_arc: float = maxf(origin_x, deflected_x) + 0.9
+			boss_hit_by_deflect = dist_end <= CLAW_GRAB_HALF_WIDTH + 0.9 or (dist_origin <= 5.5 and bx >= min_arc and bx <= max_arc)
+		if boss_hit_by_deflect:
+			_begin_drag_boss(boss.global_position.x)
 			_show_toast("当——！B+LB 重钟荡偏巨爪，反抓修船机甲拖入槽位！", Color(1.0, 0.88, 0.26))
 		else:
+			claw_x = clampf(deflected_x, CLAW_MIN_X, CLAW_MAX_X)
 			_enter_cooldown(COOLDOWN_PLAYER_OR_PARRIED)
 			_show_toast("当——！B+LB 荡偏巨爪！（Boss 稍远未夹中，冷却 4.0s）", Color(1.0, 0.84, 0.34))
 		return true
@@ -884,13 +1078,14 @@ func try_parry_claw(tier: StringName, player_pos: Vector3) -> bool:
 	return true
 
 
-## ── 8. 唯一中立巨爪 7 状态机 ──
+## ── 8. 唯一中立巨爪 7 状态机（巡逻/听声直垂走动 ↔ 锁定停步旋转斜瞄伸爪！）──
 func _tick_claw(delta: float) -> void:
 	var p2: bool = boss != null and boss.phase == 2
 	_pendulum_swing_timer = maxf(0.0, _pendulum_swing_timer - delta)
 
 	match claw_state:
 		ClawState.PATROL:
+			is_angled_lock = false
 			var spd: float = CLAW_PATROL_SPEED_P2 if p2 else CLAW_PATROL_SPEED_P1
 			claw_x += claw_patrol_dir * spd * delta
 			if claw_x >= DECK_SAFE_MAX_X:
@@ -899,38 +1094,48 @@ func _tick_claw(delta: float) -> void:
 			elif claw_x <= DECK_SAFE_MIN_X:
 				claw_x = DECK_SAFE_MIN_X
 				claw_patrol_dir = 1.0
-			claw_y = move_toward(claw_y, CLAW_IDLE_Y, CLAW_RISE_SPEED * delta)
+			claw_aim_angle = move_toward(claw_aim_angle, 0.0, 3.8 * delta)
+			claw_ext_len = move_toward(claw_ext_len, CLAW_REST_LENGTH, CLAW_RISE_SPEED * delta)
+			_recompute_aim_endpoints()
 
 		ClawState.SEEK_NOISE:
+			is_angled_lock = false
 			var s_spd: float = CLAW_SEEK_SPEED_P2 if p2 else CLAW_SEEK_SPEED_P1
 			claw_patrol_dir = 1.0 if claw_noise_target_x >= claw_x else -1.0
 			claw_x = move_toward(claw_x, claw_noise_target_x, s_spd * delta)
-			claw_y = move_toward(claw_y, CLAW_IDLE_Y, CLAW_RISE_SPEED * delta)
-			if absf(claw_x - claw_noise_target_x) <= 0.12:
+			claw_aim_angle = move_toward(claw_aim_angle, 0.0, 4.5 * delta)
+			claw_ext_len = move_toward(claw_ext_len, CLAW_REST_LENGTH, CLAW_RISE_SPEED * delta)
+			_recompute_aim_endpoints()
+			if absf(claw_x - claw_noise_target_x) <= 0.14:
 				_seek_hold_timer -= delta
 				if _seek_hold_timer <= 0.0:
 					claw_state = ClawState.PATROL
 
 		ClawState.LASER_LOCK_PLAYER:
+			# 锁定瞬间天车滑车停止水平移动！改由旋转爪头与红激光斜瞄跟踪目标
 			_lock_break_grace_timer = maxf(0.0, _lock_break_grace_timer - delta)
 			if player != null and not claw_laser_pinned:
 				if _lock_break_grace_timer <= 0.0 and _is_player_high_speed_burst():
-					# D-83 / D-84：高速爆发摆脱锁定，激光钉死在最后位置并立刻摇铃落爪！
+					# D-83 / D-84：高速爆发摆脱锁定，冻结旋转角与斜向激光并摇铃伸爪！
 					claw_laser_pinned = true
 					laser_break_count += 1
-					_show_toast("高速甩脱！红激光钉死原地，诱导砸 Boss！", Color(0.46, 0.98, 1.0))
+					_recompute_aim_endpoints()
+					_show_toast("高速甩脱！斜向激光钉死，诱导砸 Boss！", Color(0.46, 0.98, 1.0))
 					_start_drop_windup(true)
 					return
-				var target_px: float = clampf(player.global_position.x, CLAW_MIN_X, CLAW_MAX_X)
-				claw_patrol_dir = 1.0 if target_px >= claw_x else -1.0
-				claw_x = move_toward(claw_x, target_px, CLAW_LOCK_TRACK_SPEED * delta)
+				var target_ang: float = _compute_angle_to_point(player.global_position.x, player.global_position.y + 0.85)
+				claw_aim_angle = move_toward(claw_aim_angle, target_ang, CLAW_ANGLE_TRACK_SPEED * delta)
+				claw_patrol_dir = 1.0 if player.global_position.x >= claw_x else -1.0
+			claw_ext_len = move_toward(claw_ext_len, CLAW_REST_LENGTH, CLAW_RISE_SPEED * delta)
+			_recompute_aim_endpoints()
 			claw_lock_timer -= delta
 			if claw_lock_timer <= 0.0:
 				claw_laser_pinned = true
 				_start_drop_windup(true)
 
 		ClawState.DROP_WINDUP:
-			# 末段闪白金窗实时监听玩家 LB / B+LB！
+			# 滑车与角度均冻结不动；末段闪白金窗监听 LB / B+LB！
+			_recompute_aim_endpoints()
 			if player != null and is_in_claw_parry_flash():
 				var p_tier: StringName = player.get_active_parry_tier()
 				if p_tier != &"":
@@ -941,9 +1146,11 @@ func _tick_claw(delta: float) -> void:
 				if claw_drop_windup_left <= 0.0:
 					claw_descending = true
 			else:
-				claw_y = move_toward(claw_y, CLAW_DROP_Y, CLAW_DESCEND_SPEED * delta)
-				if claw_y <= CLAW_DROP_Y + 0.04:
-					claw_y = CLAW_DROP_Y
+				claw_ext_len = move_toward(claw_ext_len, _target_ext_len, CLAW_DESCEND_SPEED * delta)
+				_recompute_aim_endpoints()
+				if claw_ext_len >= _target_ext_len - 0.05:
+					claw_ext_len = _target_ext_len
+					_recompute_aim_endpoints()
 					claw_state = ClawState.GRAB_CHECK
 
 		ClawState.GRAB_CHECK:
@@ -952,20 +1159,27 @@ func _tick_claw(delta: float) -> void:
 		ClawState.DRAG_TO_PIT:
 			claw_drag_elapsed += delta
 			var t: float = clampf(claw_drag_elapsed / DRAG_DURATION, 0.0, 1.0)
-			claw_x = lerpf(claw_drag_start_x, claw_drag_target_pit_x, t)
+			var obj_x: float = lerpf(claw_drag_start_x, claw_drag_target_pit_x, t)
+			# 滑车高速跟上并保持钢索绷直连在被抓对象上（零瞬移断裂！）
+			claw_x = move_toward(claw_x, obj_x, 28.0 * delta)
+			var vec := Vector2(obj_x - claw_x, CLAW_DRAG_Y - RAIL_Y)
+			claw_aim_angle = atan2(vec.x, -vec.y)
+			claw_ext_len = maxf(CLAW_REST_LENGTH, vec.length())
+			claw_tip_pos = Vector3(obj_x, CLAW_DRAG_Y, 0.0)
 			claw_y = CLAW_DRAG_Y
+			grab_target_pos = Vector3(obj_x, 0.0, 0.0)
 			claw_patrol_dir = 1.0 if claw_drag_target_pit_x >= claw_drag_start_x else -1.0
 
 			_spark_timer -= delta
 			if _spark_timer <= 0.0:
 				_spark_timer = 0.07
-				_spawn_spark_burst(Vector3(claw_x, 0.25, 0.35), 3, Color(1.0, 0.72, 0.22))
+				_spawn_spark_burst(Vector3(obj_x, 0.25, 0.35), 3, Color(1.0, 0.72, 0.22))
 
 			if claw_holding == &"boss" and boss != null:
-				boss.global_position = Vector3(claw_x, 0.0, 0.0)
+				boss.global_position = Vector3(obj_x, 0.0, 0.0)
 			elif claw_holding == &"crate" and claw_held_crate_idx >= 0 and claw_held_crate_idx < _crates.size():
 				var cr: Dictionary = _crates[claw_held_crate_idx]
-				cr["x"] = claw_x
+				cr["x"] = obj_x
 				cr["y"] = 0.45
 				_crates[claw_held_crate_idx] = cr
 
@@ -973,23 +1187,28 @@ func _tick_claw(delta: float) -> void:
 				_finish_pit_drag()
 
 		ClawState.COOLDOWN:
+			is_angled_lock = false
 			claw_cooldown_timer = maxf(0.0, claw_cooldown_timer - delta)
-			claw_y = move_toward(claw_y, CLAW_IDLE_Y, CLAW_RISE_SPEED * delta)
+			claw_ext_len = move_toward(claw_ext_len, CLAW_REST_LENGTH, CLAW_RISE_SPEED * delta)
+			claw_aim_angle = move_toward(claw_aim_angle, 0.0, 4.2 * delta)
+			_recompute_aim_endpoints()
 			if claw_cooldown_timer <= 0.0:
 				claw_state = ClawState.PATROL
 
 
-## 抓取优先级：1. Boss（橙肩环优先！）→ 2. 玩家（轻擦 1 HP 弹回中央）→ 3. 废料箱 → 4. 空抓
+## 抓取优先级（严格对齐 grab_target_pos 落点！）：1. Boss（橙肩环优先！）→ 2. 玩家 → 3. 废料箱 → 4. 空抓
 func _resolve_grab_check() -> void:
-	var boss_in: bool = boss != null and boss.is_grabbable_by_claw() and absf(boss.global_position.x - claw_x) <= CLAW_GRAB_HALF_WIDTH
+	_recompute_aim_endpoints()
+	var target_x: float = grab_target_pos.x
+	var boss_in: bool = boss != null and boss.is_grabbable_by_claw() and absf(boss.global_position.x - target_x) <= CLAW_GRAB_HALF_WIDTH and boss.global_position.y <= 4.5
 	if boss_in:
-		_begin_drag_boss()
+		_begin_drag_boss(boss.global_position.x)
 		return
 
 	var player_in: bool = (
 		player != null
 		and player.current_state != EevoPlayer.MoveState.RESPAWN
-		and absf(player.global_position.x - claw_x) <= CLAW_GRAB_HALF_WIDTH
+		and absf(player.global_position.x - target_x) <= CLAW_GRAB_HALF_WIDTH
 		and player.global_position.y <= 4.2
 	)
 	if player_in:
@@ -1002,22 +1221,23 @@ func _resolve_grab_check() -> void:
 
 	for i in range(_crates.size()):
 		var cr: Dictionary = _crates[i]
-		if bool(cr["active"]) and not bool(cr["held"]) and absf(float(cr["x"]) - claw_x) <= CLAW_GRAB_HALF_WIDTH:
-			_begin_drag_crate(i)
+		if bool(cr["active"]) and not bool(cr["held"]) and absf(float(cr["x"]) - target_x) <= CLAW_GRAB_HALF_WIDTH:
+			_begin_drag_crate(i, float(cr["x"]))
 			return
 
 	var miss_cd: float = COOLDOWN_MISS_P2 if (boss != null and boss.phase == 2) else COOLDOWN_MISS_P1
 	_enter_cooldown(miss_cd)
 	if audio_chime != null:
 		audio_chime.play_iron_clang()
-	_show_toast("空抓！爪子升起冷却 %.1fs" % miss_cd, Color(0.76, 0.80, 0.86))
+	_show_toast("空抓！爪子收回冷却 %.1fs" % miss_cd, Color(0.76, 0.80, 0.86))
 
 
-func _begin_drag_boss() -> void:
+func _begin_drag_boss(grab_x: float = NAN) -> void:
+	var start_x: float = grab_target_pos.x if is_nan(grab_x) else grab_x
 	boss_grab_count += 1
 	claw_holding = &"boss"
-	claw_drag_start_x = claw_x
-	claw_drag_target_pit_x = PIT_LEFT_X if claw_x < 0.0 else PIT_RIGHT_X
+	claw_drag_start_x = clampf(start_x, CLAW_MIN_X, CLAW_MAX_X)
+	claw_drag_target_pit_x = PIT_LEFT_X if claw_drag_start_x < 0.0 else PIT_RIGHT_X
 	claw_drag_elapsed = 0.0
 	claw_state = ClawState.DRAG_TO_PIT
 	if boss != null:
@@ -1028,12 +1248,13 @@ func _begin_drag_boss() -> void:
 	_show_toast("咔嚓！抓中修船机甲！低空拖向槽位（快跳砍 +2 HP！）", Color(1.0, 0.86, 0.24))
 
 
-func _begin_drag_crate(idx: int) -> void:
+func _begin_drag_crate(idx: int, grab_x: float = NAN) -> void:
+	var start_x: float = grab_target_pos.x if is_nan(grab_x) else grab_x
 	crate_grab_count += 1
 	claw_holding = &"crate"
 	claw_held_crate_idx = idx
-	claw_drag_start_x = claw_x
-	claw_drag_target_pit_x = PIT_LEFT_X if claw_x < 0.0 else PIT_RIGHT_X
+	claw_drag_start_x = clampf(start_x, CLAW_MIN_X, CLAW_MAX_X)
+	claw_drag_target_pit_x = PIT_LEFT_X if claw_drag_start_x < 0.0 else PIT_RIGHT_X
 	claw_drag_elapsed = 0.0
 	claw_state = ClawState.DRAG_TO_PIT
 	var cr: Dictionary = _crates[idx]
@@ -1057,7 +1278,7 @@ func _handle_player_grabbed() -> void:
 		player.stats_changed.emit()
 	if audio_chime != null:
 		audio_chime.play_hit()
-	_spawn_spark_burst(Vector3(claw_x, 1.4, 0.4), 8, Color(1.0, 0.86, 0.20))
+	_spawn_spark_burst(Vector3(grab_target_pos.x, 1.4, 0.4), 8, Color(1.0, 0.86, 0.20))
 	_on_camera_shake(0.24, 0.16)
 	_enter_cooldown(COOLDOWN_PLAYER_OR_PARRIED)
 	_show_toast("误抓黄灯！轻擦 1 HP 并弹回中央（0.6s 无敌，绝不扔坑！）", Color(1.0, 0.82, 0.22))
@@ -1218,6 +1439,10 @@ func _destroy_crate(idx: int, origin: Vector3, blast_boss: bool) -> void:
 	if blast_boss and boss != null and not boss.is_defeated and absf(boss.global_position.x - origin.x) <= 3.6:
 		crate_boss_hit_count += 1
 		boss.take_damage(BossClaw.CRATE_BLAST_DAMAGE, Vector3.ZERO, true, true, &"crate_blast")
+	if _is_claw_ready():
+		notify_noise(origin.x)
+	else:
+		_spawn_noise_ring(origin.x, Color(1.0, 0.78, 0.24))
 
 
 ## 公开辅助：允许测试直接对指定箱子施力推向 Boss
@@ -1313,26 +1538,109 @@ func _tick_sparks(delta: float) -> void:
 		i -= 1
 
 
-## ── 12. 视觉更新（单爪、灯色、红激光柱、白金闪环、地面框、荡偏弧影、导轨箭头）──
+func _spawn_noise_ring(world_x: float, col: Color) -> void:
+	# 双层地面扩散声波环 + 直指顶部导轨的声响光柱（零文字一眼看懂巨响引爪！）
+	var tm := TorusMesh.new()
+	tm.inner_radius = 0.78
+	tm.outer_radius = 1.02
+	tm.rings = 40
+	tm.ring_segments = 10
+	for k in range(2):
+		var ring := MeshInstance3D.new()
+		ring.mesh = tm
+		var mat := StandardMaterial3D.new()
+		mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		mat.albedo_color = Color(col.r, col.g, col.b, 0.92 if k == 0 else 0.75)
+		ring.set_surface_override_material(0, mat)
+		add_child(ring)
+		ring.global_position = Vector3(world_x, 0.16 + float(k) * 0.08, 0.0)
+		ring.scale = Vector3(0.5, 0.5, 0.5)
+		_noise_rings.append({
+			"node": ring,
+			"mat": mat,
+			"elapsed": -float(k) * 0.12,
+			"duration": 0.68,
+			"is_beam": false,
+		})
+	var beam := MeshInstance3D.new()
+	var bm := CylinderMesh.new()
+	bm.top_radius = 0.14
+	bm.bottom_radius = 0.36
+	bm.height = RAIL_Y
+	beam.mesh = bm
+	var bmat := StandardMaterial3D.new()
+	bmat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	bmat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	bmat.albedo_color = Color(col.r, col.g, col.b, 0.34)
+	beam.set_surface_override_material(0, bmat)
+	add_child(beam)
+	beam.global_position = Vector3(world_x, RAIL_Y * 0.5, -0.1)
+	_noise_rings.append({
+		"node": beam,
+		"mat": bmat,
+		"elapsed": 0.0,
+		"duration": 0.42,
+		"is_beam": true,
+	})
+
+
+func _tick_noise_rings(delta: float) -> void:
+	var i: int = _noise_rings.size() - 1
+	while i >= 0:
+		var nr: Dictionary = _noise_rings[i]
+		var n: MeshInstance3D = nr["node"]
+		var mat: StandardMaterial3D = nr["mat"]
+		var elapsed: float = float(nr["elapsed"]) + delta
+		var dur: float = float(nr["duration"])
+		nr["elapsed"] = elapsed
+		if not is_instance_valid(n) or elapsed >= dur:
+			if is_instance_valid(n):
+				n.queue_free()
+			_noise_rings.remove_at(i)
+			i -= 1
+			continue
+		if elapsed < 0.0:
+			n.visible = false
+		else:
+			n.visible = true
+			var t: float = clampf(elapsed / dur, 0.0, 1.0)
+			if bool(nr["is_beam"]):
+				var bw: float = lerpf(1.2, 0.18, t)
+				n.scale = Vector3(bw, 1.0, bw)
+				mat.albedo_color.a = (1.0 - t) * 0.34
+			else:
+				var s: float = lerpf(0.55, 7.2, 1.0 - pow(1.0 - t, 2.0))
+				n.scale = Vector3(s, 0.45, s)
+				mat.albedo_color.a = (1.0 - t) * 0.90
+		_noise_rings[i] = nr
+		i -= 1
+
+
+## ── 12. 视觉更新（滑车、旋转炮塔、伸缩斜臂、红激光、白金双闪环、地面框、荡偏弧影、导轨箭头）──
 func _update_claw_visuals(delta: float) -> void:
-	if _claw_root == null:
+	if _claw_carriage == null or _claw_turret == null or _claw_root == null:
 		return
-	_claw_root.position = Vector3(claw_x, claw_y, 0.0)
+	if claw_state != ClawState.DRAG_TO_PIT:
+		_recompute_aim_endpoints()
+	_claw_carriage.position = Vector3(claw_x, RAIL_Y, 0.0)
 	var swing_rot: float = 0.0
 	if _pendulum_swing_timer > 0.0:
-		swing_rot = sin(_pendulum_swing_timer * 20.0) * 0.35 * _pendulum_swing_dir
-	_claw_root.rotation.z = lerp_angle(_claw_root.rotation.z, swing_rot, minf(1.0, delta * 18.0))
+		swing_rot = sin(_pendulum_swing_timer * 20.0) * 0.32 * _pendulum_swing_dir
+	_claw_turret.rotation.z = claw_aim_angle + swing_rot
 
-	var cable_h: float = maxf(0.5, RAIL_Y - claw_y)
-	_claw_cable.scale = Vector3(1.0, cable_h, 1.0)
-	_claw_cable.position = Vector3(claw_x, claw_y + cable_h * 0.5, 0.0)
+	# 伸缩钢索/主臂杆在炮塔局部精确从 (0, 0) 连到 (0, -claw_ext_len)
+	_claw_cable.scale = Vector3(1.0, maxf(0.4, claw_ext_len), 1.0)
+	_claw_cable.position = Vector3(0.0, -claw_ext_len * 0.5, 0.0)
+	_claw_root.position = Vector3(0.0, -claw_ext_len, 0.0)
+	_claw_root.rotation.z = 0.0
 
 	var closed: bool = claw_state == ClawState.GRAB_CHECK or claw_state == ClawState.DRAG_TO_PIT
 	var target_jaw: float = 0.18 if closed else -0.44
 	_claw_jaw_l.rotation.z = lerp_angle(_claw_jaw_l.rotation.z, target_jaw, minf(1.0, delta * 20.0))
 	_claw_jaw_r.rotation.z = lerp_angle(_claw_jaw_r.rotation.z, -target_jaw, minf(1.0, delta * 20.0))
 
-	# 顶部指示灯色：就绪=青亮；锁定/落爪=炽红；白金窗=爆白金；忙碌/冷却=暗灰琥珀！
+	# 指示灯色：就绪=青亮（寻声脉冲更快）；锁定/落爪=炽红；白金窗=爆白金；忙碌/冷却=暗灰琥珀！
 	var in_flash: bool = is_in_claw_parry_flash()
 	if in_flash:
 		_claw_beacon_mat.albedo_color = Color(1.0, 0.96, 0.78)
@@ -1342,6 +1650,11 @@ func _update_claw_visuals(delta: float) -> void:
 		_claw_beacon_mat.albedo_color = Color(1.0, 0.18, 0.14)
 		_claw_beacon_mat.emission = Color(1.0, 0.14, 0.12)
 		_claw_beacon_mat.emission_energy_multiplier = 3.2
+	elif claw_state == ClawState.SEEK_NOISE:
+		var sp: float = 2.6 + 1.4 * sin(_anim_time * 18.0)
+		_claw_beacon_mat.albedo_color = Color(0.26, 0.98, 1.0)
+		_claw_beacon_mat.emission = Color(0.20, 0.96, 1.0)
+		_claw_beacon_mat.emission_energy_multiplier = sp
 	elif claw_state == ClawState.COOLDOWN or claw_state == ClawState.DRAG_TO_PIT:
 		_claw_beacon_mat.albedo_color = Color(0.36, 0.34, 0.30)
 		_claw_beacon_mat.emission = Color(0.68, 0.46, 0.16)
@@ -1351,42 +1664,46 @@ func _update_claw_visuals(delta: float) -> void:
 		_claw_beacon_mat.emission = Color(0.26, 0.94, 1.0)
 		_claw_beacon_mat.emission_energy_multiplier = 2.2
 
-	# 垂直红激光柱
+	# 沿炮塔轴线直出的斜向/垂直红激光束（严格对齐 claw_aim_angle 直达 grab_target_pos！）
 	var show_laser: bool = claw_state == ClawState.LASER_LOCK_PLAYER or claw_state == ClawState.DROP_WINDUP
 	_claw_laser_col.visible = show_laser
 	if show_laser:
-		var lh: float = maxf(0.6, claw_y)
-		_claw_laser_col.scale = Vector3(1.0, lh, 1.0)
-		_claw_laser_col.position = Vector3(claw_x, lh * 0.5, 0.0)
-		_claw_laser_mat.albedo_color = Color(1.0, 0.95, 0.72, 0.58) if in_flash else Color(1.0, 0.14, 0.12, 0.40 + 0.12 * sin(_anim_time * 32.0))
+		var laser_len: float = maxf(0.8, Vector2(grab_target_pos.x - claw_x, grab_target_pos.y - RAIL_Y).length())
+		var beam_thick: float = 1.45 if in_flash else 1.0
+		_claw_laser_col.scale = Vector3(beam_thick, laser_len, beam_thick)
+		_claw_laser_col.position = Vector3(0.0, -laser_len * 0.5, 0.0)
+		_claw_laser_mat.albedo_color = Color(1.0, 0.95, 0.72, 0.62) if in_flash else Color(1.0, 0.14, 0.12, 0.44 + 0.12 * sin(_anim_time * 32.0))
 
-	# 末段白金弹反闪环
+	# 末段白金弹反双闪环：1 个围绕爪头，1 个围绕地面落点！
 	_claw_parry_ring.visible = in_flash
+	_claw_parry_ring_target.visible = in_flash
 	if in_flash:
-		var ps: float = 1.0 + 0.16 * sin(_anim_time * 42.0)
-		_claw_parry_ring.position = Vector3(claw_x, 0.22, 0.0)
+		var ps: float = 1.0 + 0.18 * sin(_anim_time * 42.0)
 		_claw_parry_ring.scale = Vector3(ps, ps, 1.0)
+		_claw_parry_ring_target.position = Vector3(grab_target_pos.x, maxf(0.22, grab_target_pos.y + 0.22), 0.0)
+		_claw_parry_ring_target.scale = Vector3(ps, ps, 1.0)
 
-	# 地面微弱黄铜目标框（4.2m 宽）
-	_claw_floor_frame.position = Vector3(claw_x, 0.0, 0.0)
+	# 地面微弱黄铜目标框（4.2m 宽，严格跟随 grab_target_pos！）
+	_claw_floor_frame.position = Vector3(grab_target_pos.x, 0.0, 0.0)
 	if show_laser:
-		_claw_floor_frame_mat.albedo_color = Color(1.0, 0.94, 0.68, 0.92) if in_flash else Color(1.0, 0.22, 0.18, 0.80)
+		_claw_floor_frame_mat.albedo_color = Color(1.0, 0.94, 0.68, 0.92) if in_flash else Color(1.0, 0.22, 0.18, 0.84)
 	else:
 		_claw_floor_frame_mat.albedo_color = Color(0.92, 0.72, 0.28, 0.34 if _is_claw_ready() else 0.14)
 
-	# B+LB 荡偏弧影阴影提示（闪白金或就绪且 Boss 在荡偏范围内显示淡黄铜轨迹）
+	# B+LB 荡偏弧影阴影提示（闪白金且 Boss 在荡偏范围内时显示淡黄铜轨迹）
 	var show_arc: bool = (
 		boss != null
 		and not boss.is_defeated
 		and in_flash
-		and absf(boss.global_position.x - claw_x) <= CLAW_PARRY_DEFLECT_DIST + CLAW_GRAB_HALF_WIDTH
+		and absf(boss.global_position.x - grab_target_pos.x) <= CLAW_PARRY_DEFLECT_DIST + CLAW_GRAB_HALF_WIDTH
 	)
 	_claw_brass_arc.visible = show_arc
 	if show_arc:
-		var dir_x: float = 1.0 if boss.global_position.x >= claw_x else -1.0
-		var end_x: float = clampf(claw_x + dir_x * CLAW_PARRY_DEFLECT_DIST, CLAW_MIN_X, CLAW_MAX_X)
-		_claw_brass_arc.position = Vector3((claw_x + end_x) * 0.5, 0.10, 0.18)
-		_claw_brass_arc.scale = Vector3(maxf(0.4, absf(end_x - claw_x)), 1.0, 1.0)
+		var origin_x: float = grab_target_pos.x
+		var dir_x: float = 1.0 if boss.global_position.x >= origin_x else -1.0
+		var end_x: float = clampf(origin_x + dir_x * CLAW_PARRY_DEFLECT_DIST, CLAW_MIN_X, CLAW_MAX_X)
+		_claw_brass_arc.position = Vector3((origin_x + end_x) * 0.5, 0.10, 0.18)
+		_claw_brass_arc.scale = Vector3(maxf(0.4, absf(end_x - origin_x)), 1.0, 1.0)
 
 	# [Y] 无文字脉动提示（空闲正对 Boss 或开场 3.5s 扫过中央废料箱时）
 	var over_boss: bool = boss != null and not boss.is_defeated and absf(boss.global_position.x - claw_x) <= CLAW_GRAB_HALF_WIDTH
@@ -1401,6 +1718,13 @@ func _update_rail_arrows(_delta: float) -> void:
 	if _rail_arrows.is_empty():
 		return
 	var pointing_down: bool = claw_state == ClawState.DROP_WINDUP or claw_state == ClawState.LASER_LOCK_PLAYER
+	if _rail_arrow_mat != null:
+		if pointing_down:
+			_rail_arrow_mat.albedo_color = Color(1.0, 0.28, 0.22, 0.96)
+		elif claw_state == ClawState.SEEK_NOISE:
+			_rail_arrow_mat.albedo_color = Color(0.32, 0.98, 1.0, 0.96)
+		else:
+			_rail_arrow_mat.albedo_color = Color(1.0, 0.94, 0.58, 0.95)
 	for i in range(_rail_arrows.size()):
 		var a := _rail_arrows[i]
 		if pointing_down:
@@ -1446,6 +1770,11 @@ func reset_fight() -> void:
 		if is_instance_valid(pn):
 			pn.queue_free()
 	_sparks.clear()
+	for nr in _noise_rings:
+		var nn: Node = nr.get("node")
+		if is_instance_valid(nn):
+			nn.queue_free()
+	_noise_rings.clear()
 	for p in get_tree().get_nodes_in_group(&"enemy_projectiles"):
 		if is_instance_valid(p):
 			p.queue_free()
@@ -1453,6 +1782,11 @@ func reset_fight() -> void:
 	claw_state = ClawState.PATROL
 	claw_x = 0.0
 	claw_y = CLAW_IDLE_Y
+	claw_aim_angle = 0.0
+	claw_ext_len = CLAW_REST_LENGTH
+	is_angled_lock = false
+	claw_tip_pos = Vector3(0.0, CLAW_IDLE_Y, 0.0)
+	grab_target_pos = Vector3(0.0, 0.0, 0.0)
 	claw_patrol_dir = 1.0
 	claw_holding = &""
 	claw_cooldown_timer = 0.0
@@ -1467,8 +1801,13 @@ func reset_fight() -> void:
 	overloaded_pit_idx = -1
 	overload_switch_timer = OVERLOAD_SWITCH_INTERVAL
 	_seek_hold_timer = 0.0
+	_target_ext_len = 12.75
 	_lock_break_grace_timer = 0.0
 	_pendulum_swing_timer = 0.0
+	_prev_player_on_floor = true
+	_prev_player_vy = 0.0
+	_prev_player_heavy = false
+	_player_slam_cooldown = 0.0
 	_escape_hold_timer = 0.0
 	_intro_timer = 3.5
 
@@ -1476,6 +1815,8 @@ func reset_fight() -> void:
 	chime_ignored_busy_count = 0
 	laser_lock_count = 0
 	laser_break_count = 0
+	noise_seek_count = 0
+	player_slam_noise_count = 0
 	parry_dodge_count = 0
 	heavy_deflect_count = 0
 	boss_grab_count = 0
@@ -1627,16 +1968,17 @@ func _refresh_boss_hud() -> void:
 	if claw_status_label != null:
 		match claw_state:
 			ClawState.PATROL:
-				claw_status_label.text = "天车爪：就绪 ([Y] 落)"
+				claw_status_label.text = "天车爪：巡逻就绪 ([Y] 垂直落)"
 				claw_status_label.add_theme_color_override("font_color", Color(0.42, 0.96, 1.0))
 			ClawState.SEEK_NOISE:
-				claw_status_label.text = "天车爪：寻声滑行中"
-				claw_status_label.add_theme_color_override("font_color", Color(1.0, 0.88, 0.32))
+				claw_status_label.text = "天车爪：听声赶路中！"
+				claw_status_label.add_theme_color_override("font_color", Color(0.32, 0.98, 1.0))
 			ClawState.LASER_LOCK_PLAYER:
-				claw_status_label.text = "天车爪：红激光锁玩家!"
+				claw_status_label.text = "天车爪：停步斜瞄锁定!"
 				claw_status_label.add_theme_color_override("font_color", Color(1.0, 0.26, 0.22))
 			ClawState.DROP_WINDUP:
-				claw_status_label.text = "天车爪：闪白金! LB/B+LB!" if is_in_claw_parry_flash() else "天车爪：红光落爪!"
+				var drop_tag: String = "斜刺抓!" if is_angled_lock else "垂直落!"
+				claw_status_label.text = "天车爪：闪白金! LB/B+LB!" if is_in_claw_parry_flash() else ("天车爪：" + drop_tag)
 				claw_status_label.add_theme_color_override("font_color", Color(1.0, 0.94, 0.62) if is_in_claw_parry_flash() else Color(1.0, 0.32, 0.22))
 			ClawState.DRAG_TO_PIT:
 				claw_status_label.text = "天车爪：火花低空拖行!"
