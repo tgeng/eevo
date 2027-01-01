@@ -20,6 +20,12 @@ const SCENE_MAP: Dictionary = {
 }
 
 
+func _ready() -> void:
+	if DisplayServer.get_name() == "headless":
+		return
+	apply_half_screen_window()
+
+
 func _unhandled_input(event: InputEvent) -> void:
 	if not (event is InputEventKey):
 		return
@@ -36,11 +42,25 @@ func _unhandled_input(event: InputEvent) -> void:
 		get_viewport().set_input_as_handled()
 
 
-## Alt+Enter 一键切换全屏 / 最大化窗口（不与 F1~F12 原型键冲突）
+## 将窗口设为当前显示器逻辑分辨率的一半并居中（避免 6K Retina 满屏渲染卡顿）
+func apply_half_screen_window() -> void:
+	var screen_idx := DisplayServer.window_get_current_screen()
+	var screen_size := DisplayServer.screen_get_size(screen_idx)
+	var usable_rect := DisplayServer.screen_get_usable_rect(screen_idx)
+	if screen_size.x <= 0 or screen_size.y <= 0:
+		return
+	var target_size := Vector2i(maxi(960, screen_size.x / 2), maxi(540, screen_size.y / 2))
+	DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_WINDOWED)
+	DisplayServer.window_set_size(target_size)
+	var target_pos := usable_rect.position + (usable_rect.size - target_size) / 2
+	DisplayServer.window_set_position(target_pos)
+
+
+## Alt+Enter 一键切换全屏 / 半屏窗口（不与 F1~F12 原型键冲突）
 func toggle_fullscreen() -> void:
 	var cur := DisplayServer.window_get_mode()
 	if cur == DisplayServer.WINDOW_MODE_FULLSCREEN or cur == DisplayServer.WINDOW_MODE_EXCLUSIVE_FULLSCREEN:
-		DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_MAXIMIZED)
+		apply_half_screen_window()
 	else:
 		DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_FULLSCREEN)
 
