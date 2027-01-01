@@ -135,7 +135,8 @@
 - [x] **C · 「翡翠温室」2 分钟 `G+E` 风格垂直切片小关卡**（`F4` · `proto_greenhouse_slice.tscn`，含 `D-40` 挡边）
 - [x] **E · #1 Boss「铆钉滚筒兽」（赤铜试航弹射厅）可玩原型**（`F5` · `proto_boss_beetle.tscn`，`exp-22` v2 + Critic 2 轮 `8.7/10 GO`，`smoke_test_boss_beetle.gd` 及全部 4 套回归全绿）
 - [x] **F · #1 Boss 双向弹球狂欢白盒 × 双层弹反原型**（`F6` · `proto_boss_pinball_whitebox.tscn`，`D-65`~`D-73` 40 机关 + 3 长轨炮 + 100 HP 8 招 + 对称规则，全绿）
-- [x] **G · 跨界实时 Boss 原型试玩包（Top 4 · 5 路 `worktree` 并行落地）**：`F7` 失重台球 / `F9` 旋转四子棋 / `F10` 实时扫雷合体 / `F11` 96 块多米诺 / `F12` 双爪夹宝机（`D-74`，全绿）
+- [x] **G · 跨界实时 Boss 原型试玩包（Top 4 · 5 路 `worktree` 并行落地）**：`F7` 失重台球 / `F9` 旋转四子棋 / `F10` 实时扫雷合体 / `F11` 96 块多米诺 / ~~`F12` 双爪夹宝机~~（`D-74`，全绿）
+- [x] **H · `F12` 爪子 Boss（单爪中立摇铃 + 撞击红激光死锁版，`D-83/D-84`）原型重构落地**（`proto_boss_claw.tscn` + `boss_claw.gd` + `proto_boss_claw.gd` + `smoke_test_boss_claw.gd` 全绿；总菜单已同步显示俗称 `F6 弹珠机 Boss` / `F12 爪子 Boss（单爪摇铃版）`）
 - [x] **巨型街机弹球大厅总设计蓝图**（`exp-24-grand-pinball-hall-blueprint.md`：`54×30m`、5 大区、18 大类 **`113` 个可互动机关**、`M1(32)→M2(74)→M3(113)` 模块化施工图，已按 `D-68` 加修正条，待后续排期开建）
 - [x] **一键原型试玩总菜单 & 全局秒切热键**（`proto_hub.tscn` 双列 11 原型 + `SceneSwitcher` Autoload，`F8` 回菜单）
 - [ ] **用户实机集中验收反馈与手感微调**

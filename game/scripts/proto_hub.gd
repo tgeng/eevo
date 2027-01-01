@@ -41,7 +41,7 @@ const ENTRIES: Array[Dictionary] = [
 	},
 	{
 		"key": "F6",
-		"title": "F6 · Boss #1 弹球大厅(40机关+3长轨炮)",
+		"title": "F6 弹珠机 Boss",
 		"desc": "按B+初速才弹 · B+LB 唯一打Boss弹射(18HP封顶) · 3条发光长轨时停人肉重炮 · 100HP 8招",
 		"path": "res://scenes/proto_boss_pinball_whitebox.tscn",
 		"accent": Color(0.35, 0.95, 1.0),
@@ -76,8 +76,8 @@ const ENTRIES: Array[Dictionary] = [
 	},
 	{
 		"key": "F12",
-		"title": "F12 · W-2 双爪夹宝机（港机抓娃娃）",
-		"desc": "砸红钮友军巨爪拎 Boss 上 12m 狂踹丢熔槽 14 HP · B+LB 弹飞赤红敌爪",
+		"title": "F12 爪子 Boss（单爪摇铃版）",
+		"desc": "单只中立摇铃巨爪 · 撞击激光锁(D-83/84) · LB 滑脱 / B+LB 荡偏反抓 18/22 HP",
 		"path": "res://scenes/proto_boss_claw.tscn",
 		"accent": Color(0.42, 0.80, 0.98),
 	},

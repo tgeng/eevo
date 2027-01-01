@@ -1,78 +1,101 @@
 class_name BossClaw
 extends CharacterBody3D
 
-## W-2 Boss「扭蛋顽童 · 娃娃箱长」（天穹双爪夹宝机原型）
-## 独立老物件人设（严禁继承 TestEnemy）：
-## - 圆滚滚薄荷绿瓷壳 × 黄铜宽腹机身（透明玻璃肚子里装着 7 颗会晃荡的彩球！）
-## - 头顶「金皇冠钩环」（友军青蓝巨爪光柱锁定时亮金闪烁，一眼懂“抓这里！”）
-## - 歪戴的港务小鸭舌帽 + 发光投币宽嘴笑 + 两只短黄铜钳手 + 底部两只橡胶万向滚轮
+## F12 Boss「失控修船机甲」（D-83 / D-84 单只中立摇铃巨爪版）
+## 独立工业人设（严禁继承 TestEnemy）：
+## - 瓷白装甲 × 深钛金属骨架双足修船机甲（高约 2.9m、宽约 2.2m）
+## - 胸腔嵌黄铜警钟（真摇铃扩出金环，P2 假摇铃只喷灰烟闷响不落爪！）
+## - 琥珀色单眸（胜利后温和跪地并转为宁静翡翠绿）
+## - 双肩前后 4 个亮橙色标准吊环（与带轮废料箱同色，零文字一眼懂“爪子抓这里！”）
+## - 右臂重型管钳 / 左臂焊枪喷口
 ##
-## 血量与双阶段：80 HP = 40 (P1 碧港试抓) + 40 (P2 绯红双爪狂欢)
-## 招式与反制：
-## 1) 指挥赤红敌爪抓你（通知舞台控制器开启红爪预警，B+LB 可弹飞卡壳 2.2s 并震晕本体！）
-## 2) 抛射彩球铁弹（EnemyProjectile，can_swallow = true，LB 0 耗吞弹真时停反吐轰出 4 HP！）
-## 3) 滚筒突进（轻型攻击 attack_weight = &"light"，LB 0 耗轻弹反当场震晕 2.6s 更好抓！）
-## 4) 平时巡逻晃悠（X/J 正常打本体 2 HP；被青爪拎上 12m 高空期间，空中 X/J 狂踹每刀 3 HP！）
+## 血量与双阶段：96 HP = 48 (P1) + 48 (P2)，P1 跨半血硬锁 48 HP 转阶段！
+## 五招互斥（绝不出现激光抓人 + 推土机冲撞同帧叠加）：
+## 1) WRENCH_SWIPE：近身管钳轻扫（无激光，LB 轻弹反 → 1.1s 眩晕）
+## 2) WELDER_SHOT：2 发慢速熔渣球（y≈1.15m，can_swallow=true，D-60 反吐 4 HP 或炸废料箱）
+## 3) BULLDOZER_CHARGE：红激光蓄力 0.75s（P2 0.65s）→ 高速冲撞；B+LB 借力滑退 4.5m + 1.2s 眩晕（绝不许用 X/J 踹飞！）
+## 4) BELL_CALL_CLAW：胸铃摇响呼叫中立巨爪（P2 新增 0.65s 可打断前摇 + FAKE_BELL_RING 假摇铃）
+## 5) JUMP_SLAM：跃起砸地制造低矮冲击波，巨响吸引空闲巨爪滑向 Boss 头顶（不自动落爪！）
 
 signal hp_changed(hp_left: int, max_hp_val: int, phase_val: int)
 signal phase_changed(new_phase: int)
-signal red_claw_commanded(phase_val: int)
+signal noise_emitted(world_x: float)
+signal bell_rung(world_x: float, is_fake: bool)
+signal impact_hit_received(source: StringName)
 signal projectile_spawned(proj: EnemyProjectile)
 signal boss_feedback(message: String, accent_color: Color)
 signal camera_shake_requested(strength: float, duration: float)
 signal hitstop_requested(duration: float)
+signal shockwave_requested(origin: Vector3)
 signal defeated_signal
 
 enum BossState {
 	DORMANT,
-	PATROL,
-	SUMMON_RED_CLAW,
-	TOSS_TELEGRAPH,
-	TOSS_FIRE,
-	ROLLER_TELEGRAPH,
-	ROLLER_CHARGE,
+	IDLE_STANCE,
+	WRENCH_WINDUP,
+	WRENCH_SWING,
+	WELDER_WINDUP,
+	WELDER_FIRE,
+	CHARGE_LASER,
+	CHARGE_RUSH,
+	BELL_WINDUP,
+	FAKE_BELL,
+	JUMP_RISE,
+	JUMP_SLAM_DROP,
 	STUNNED,
+	KNEEL_STAGGER,
 	CLAW_CARRIED,
-	CHUTE_FALLING,
-	CHUTE_POPOUT,
 	PHASE_TRANSITION,
 	DEFEATED,
 }
 
-const MAX_HP: int = 80
-const PHASE_2_THRESHOLD: int = 40
-const ARENA_PATROL_MIN_X: float = -9.6
-const ARENA_PATROL_MAX_X: float = 9.6
-const HALL_MIN_X: float = -13.6
-const HALL_MAX_X: float = 13.6
-const HIT_CENTER_OFFSET_Y: float = 1.25
-const HIT_HALF_EXTENTS := Vector2(1.22, 1.32)
-const CROWN_HOOK_OFFSET_Y: float = 2.75
+const MAX_HP: int = 96
+const PHASE_2_THRESHOLD: int = 48
+const DECK_MIN_X: float = -9.4
+const DECK_MAX_X: float = 9.4
+const HIT_CENTER_OFFSET_Y: float = 1.45
+const HIT_HALF_EXTENTS := Vector2(1.18, 1.48)
 
-const NORMAL_WHIP_DAMAGE: int = 2
-const CARRIED_WHIP_DAMAGE: int = 3
+const WHIP_DAMAGE: int = 2
 const SWALLOW_SHOT_DAMAGE: int = 4
-const CHUTE_SLAM_DAMAGE: int = 14
+const CRATE_BLAST_DAMAGE: int = 6
+const PIT_SLAM_DAMAGE: int = 18
+const PIT_SLAM_DAMAGE_OVERLOADED: int = 22
 
-const PATROL_SPEED_P1: float = 4.6
-const PATROL_SPEED_P2: float = 6.2
-const ROLLER_TELEGRAPH_P1: float = 0.65
-const ROLLER_TELEGRAPH_P2: float = 0.52
-const ROLLER_SPEED_P1: float = 15.5
-const ROLLER_SPEED_P2: float = 18.5
-const TOSS_TELEGRAPH_DUR: float = 0.48
-const TOSS_INTERVAL: float = 0.28
+const WALK_SPEED_P1: float = 3.8
+const WALK_SPEED_P2: float = 4.9
+const WRENCH_WINDUP_P1: float = 0.50
+const WRENCH_WINDUP_P2: float = 0.42
+const WELDER_WINDUP_DUR: float = 0.45
+const WELDER_INTERVAL: float = 0.38
+const CHARGE_LASER_P1: float = 0.75
+const CHARGE_LASER_P2: float = 0.65
+const CHARGE_SPEED_P1: float = 17.5
+const CHARGE_SPEED_P2: float = 21.0
+const CHARGE_SKID_DISTANCE: float = 4.5
+const BELL_INTERRUPT_WINDUP_P2: float = 0.65
+const JUMP_RISE_SPEED: float = 15.8
+const JUMP_DROP_SPEED: float = 27.0
+const PIT_STAGGER_P1: float = 1.8
+const PIT_STAGGER_P2: float = 1.6
 
-const MOVE_CYCLE: Array[StringName] = [
-	&"TOSS_GACHAPON",
-	&"SUMMON_RED_CLAW",
-	&"ROLLER_CHARGE",
-	&"TOSS_GACHAPON",
-	&"SUMMON_RED_CLAW",
-	&"ROLLER_CHARGE",
+const MOVE_CYCLE_P1: Array[StringName] = [
+	&"WELDER_SHOT",
+	&"WRENCH_SWIPE",
+	&"JUMP_SLAM",
+	&"BULLDOZER_CHARGE",
+	&"BELL_CALL_CLAW",
+]
+const MOVE_CYCLE_P2: Array[StringName] = [
+	&"FAKE_BELL_RING",
+	&"BULLDOZER_CHARGE",
+	&"WELDER_SHOT",
+	&"BELL_CALL_CLAW",
+	&"JUMP_SLAM",
+	&"WRENCH_SWIPE",
 ]
 
-@export var arena_gravity: float = 32.0
+@export var arena_gravity: float = 34.0
 
 var audio_chime: AudioChime = null
 
@@ -89,44 +112,57 @@ var is_telegraphing: bool = false
 var is_parryable: bool = false
 var attack_weight: StringName = &"light"
 
-# 爪机专属状态与统计（方便 HUD 与冒烟测试校验）
+# 爪子 Boss 专属状态（供舞台控制器与冒烟测试校验）
 var state: BossState = BossState.DORMANT
 var is_claw_carried: bool = false
-var is_crown_locked: bool = false
+var is_kneeling: bool = false
 var last_damage_dealt: int = 0
-var carried_kicks_taken: int = 0
-var chute_slams_taken: int = 0
-var red_claw_commands_sent: int = 0
-var gachapon_shots_fired: int = 0
-var roller_charges_started: int = 0
+var pit_slams_taken: int = 0
+var drag_slashes_taken: int = 0
+var real_bells_rung: int = 0
+var fake_bells_rung: int = 0
+var jump_slams_done: int = 0
+var bulldozer_charges_done: int = 0
+var wrench_swipes_done: int = 0
+var welder_shots_fired: int = 0
+var skids_taken: int = 0
 
 var _player_ref: Node3D = null
-var _home_pos := Vector3(5.8, 0.0, 0.0)
+var _claw_mutex_cb: Callable = Callable()
+var _home_pos := Vector3(5.6, 0.0, 0.0)
 var _facing: float = -1.0
 var _state_timer: float = 0.0
 var _next_move_idx: int = 0
 var _hurt_cooldown: float = 0.0
 var _hurt_flash_timer: float = 0.0
-var _toss_left: int = 0
-var _toss_cd: float = 0.0
-var _popout_vel := Vector3.ZERO
+var _welder_left: int = 0
+var _welder_cd: float = 0.0
+var _wrench_hit_done: bool = false
+var _skid_remaining: float = 0.0
+var _skid_dir: float = 1.0
+var _bell_pending_after_windup: bool = false
 var _anim_time: float = 0.0
-var _defeat_escort_active: bool = false
+var _jump_target_x: float = 0.0
 
-# 纯几何视觉部件引用
+# 几何视觉部件
 var _visual_root: Node3D
 var _body_pivot: Node3D
-var _crown_ring_mat: StandardMaterial3D
-var _shell_mat: StandardMaterial3D
-var _cap_mat: StandardMaterial3D
-var _arm_l: Node3D
-var _arm_r: Node3D
-var _wheel_l: Node3D
-var _wheel_r: Node3D
-var _belly_balls: Array[Node3D] = []
-var _belly_base_pos: Array[Vector3] = []
+var _torso_mat: StandardMaterial3D
+var _titanium_mat: StandardMaterial3D
+var _orange_handle_mat: StandardMaterial3D
+var _eye_mat: StandardMaterial3D
+var _bell_mat: StandardMaterial3D
+var _arm_wrench: Node3D
+var _arm_welder: Node3D
+var _leg_l: Node3D
+var _leg_r: Node3D
+var _laser_line: MeshInstance3D
+var _laser_mat: StandardMaterial3D
+var _bell_ring_mesh: MeshInstance3D
+var _bell_ring_mat: StandardMaterial3D
+var _bell_ring_progress: float = 1.0
 var _stun_stars: Node3D
-var _warn_ring: MeshInstance3D
+var _warn_halo: MeshInstance3D
 var _status_label: Label3D
 var _sys_font: SystemFont
 
@@ -155,20 +191,18 @@ func _init_font() -> void:
 	])
 
 
-## 构建 Boss 实体碰撞胶囊（被夹起/抛落熔槽时临时切无阻挡防穿墙）
 func _build_collider() -> void:
 	var col := CollisionShape3D.new()
 	col.name = "BodyCollider"
 	var box := BoxShape3D.new()
-	box.size = Vector3(2.15, 2.35, 1.8)
+	box.size = Vector3(2.05, 2.85, 1.8)
 	col.shape = box
-	col.position = Vector3(0.0, 1.18, 0.0)
+	col.position = Vector3(0.0, 1.43, 0.0)
 	add_child(col)
-	# 只碰撞第 1 层实体墙/地面，不被玩家专用的半空钢制跳台挡路
 	collision_mask = 1
 
 
-## 搭建圆滚滚薄荷绿毛绒铁壳娃娃箱长 + 玻璃肚彩球 + 头顶金皇冠钩环
+## 搭建瓷白装甲 × 深钛骨架双足「失控修船机甲」（4 个亮橙色标准吊环 + 胸钟 + 管钳 + 焊枪）
 func _build_visuals() -> void:
 	_visual_root = Node3D.new()
 	_visual_root.name = "VisualRoot"
@@ -178,297 +212,304 @@ func _build_visuals() -> void:
 	_body_pivot.name = "BodyPivot"
 	_visual_root.add_child(_body_pivot)
 
-	# 薄荷绿瓷壳材质（带温和光泽，一眼和灰暗背景拉开反差）
-	_shell_mat = StandardMaterial3D.new()
-	_shell_mat.albedo_color = Color(0.28, 0.78, 0.68)
-	_shell_mat.roughness = 0.34
-	_shell_mat.metallic = 0.22
+	# 瓷白装甲壳（和深青工业修理舱拉开清晰轮廓对比）
+	_torso_mat = StandardMaterial3D.new()
+	_torso_mat.albedo_color = Color(0.90, 0.92, 0.94)
+	_torso_mat.roughness = 0.34
+	_torso_mat.metallic = 0.16
 
-	var brass_mat := StandardMaterial3D.new()
-	brass_mat.albedo_color = Color(0.90, 0.70, 0.30)
-	brass_mat.metallic = 0.80
-	brass_mat.roughness = 0.28
+	# 深钛机械骨架
+	_titanium_mat = StandardMaterial3D.new()
+	_titanium_mat.albedo_color = Color(0.18, 0.21, 0.26)
+	_titanium_mat.metallic = 0.78
+	_titanium_mat.roughness = 0.34
 
-	var glass_mat := StandardMaterial3D.new()
-	glass_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	glass_mat.albedo_color = Color(0.84, 0.96, 1.0, 0.30)
-	glass_mat.roughness = 0.10
-	glass_mat.metallic = 0.12
+	# 亮橙色标准天车吊环（与地面带轮废料箱把手完全同色，零文字即懂可抓取！）
+	_orange_handle_mat = StandardMaterial3D.new()
+	_orange_handle_mat.albedo_color = Color(1.0, 0.44, 0.08)
+	_orange_handle_mat.roughness = 0.28
+	_orange_handle_mat.metallic = 0.22
+	_orange_handle_mat.emission_enabled = true
+	_orange_handle_mat.emission = Color(1.0, 0.38, 0.06)
+	_orange_handle_mat.emission_energy_multiplier = 0.75
 
-	var rubber_mat := StandardMaterial3D.new()
-	rubber_mat.albedo_color = Color(0.14, 0.16, 0.20)
-	rubber_mat.roughness = 0.86
+	_bell_mat = StandardMaterial3D.new()
+	_bell_mat.albedo_color = Color(0.92, 0.72, 0.28)
+	_bell_mat.metallic = 0.86
+	_bell_mat.roughness = 0.22
+	_bell_mat.emission_enabled = true
+	_bell_mat.emission = Color(0.96, 0.74, 0.22)
+	_bell_mat.emission_energy_multiplier = 0.45
 
-	_cap_mat = StandardMaterial3D.new()
-	_cap_mat.albedo_color = Color(0.18, 0.44, 0.68)
-	_cap_mat.roughness = 0.45
+	# 琥珀单眸（通关转翡翠绿）
+	_eye_mat = StandardMaterial3D.new()
+	_eye_mat.albedo_color = Color(1.0, 0.66, 0.14)
+	_eye_mat.emission_enabled = true
+	_eye_mat.emission = Color(1.0, 0.60, 0.10)
+	_eye_mat.emission_energy_multiplier = 2.6
 
-	# 主体圆鼓鼓机身（上半瓷壳 + 上下黄铜腰箍）
-	var torso := MeshInstance3D.new()
-	var t_mesh := SphereMesh.new()
-	t_mesh.radius = 1.18
-	t_mesh.height = 2.20
-	t_mesh.radial_segments = 24
-	t_mesh.rings = 14
-	torso.mesh = t_mesh
-	torso.position = Vector3(0.0, 1.24, -0.08)
-	torso.scale = Vector3(1.06, 0.96, 0.90)
-	torso.set_surface_override_material(0, _shell_mat)
-	_body_pivot.add_child(torso)
+	# 骨盆与深钛胸芯
+	var pelvis := MeshInstance3D.new()
+	var pm := BoxMesh.new()
+	pm.size = Vector3(1.18, 0.42, 0.96)
+	pelvis.mesh = pm
+	pelvis.position = Vector3(0.0, 0.98, 0.0)
+	pelvis.set_surface_override_material(0, _titanium_mat)
+	_body_pivot.add_child(pelvis)
 
-	# 透明玻璃圆肚窗（能看见 7 颗晃荡的彩球！）
-	var belly_glass := MeshInstance3D.new()
-	var g_mesh := SphereMesh.new()
-	g_mesh.radius = 0.84
-	g_mesh.height = 1.62
-	belly_glass.mesh = g_mesh
-	belly_glass.position = Vector3(0.0, 1.12, 0.36)
-	belly_glass.scale = Vector3(1.05, 0.88, 0.72)
-	belly_glass.set_surface_override_material(0, glass_mat)
-	_body_pivot.add_child(belly_glass)
+	var core := MeshInstance3D.new()
+	var cm := BoxMesh.new()
+	cm.size = Vector3(1.48, 1.24, 1.12)
+	core.mesh = cm
+	core.position = Vector3(0.0, 1.76, 0.0)
+	core.set_surface_override_material(0, _titanium_mat)
+	_body_pivot.add_child(core)
 
-	# 黄铜肚窗边框环
-	var belly_rim := MeshInstance3D.new()
-	var br_mesh := TorusMesh.new()
-	br_mesh.inner_radius = 0.78
-	br_mesh.outer_radius = 0.90
-	belly_rim.mesh = br_mesh
-	belly_rim.rotation = Vector3(PI * 0.5, 0.0, 0.0)
-	belly_rim.position = Vector3(0.0, 1.12, 0.54)
-	belly_rim.scale = Vector3(1.06, 1.0, 0.88)
-	belly_rim.set_surface_override_material(0, brass_mat)
-	_body_pivot.add_child(belly_rim)
+	# 瓷白前/后胸甲护壳
+	var chest := MeshInstance3D.new()
+	var chm := BoxMesh.new()
+	chm.size = Vector3(1.72, 1.06, 1.28)
+	chest.mesh = chm
+	chest.position = Vector3(0.0, 1.88, 0.02)
+	chest.set_surface_override_material(0, _torso_mat)
+	_body_pivot.add_child(chest)
 
-	# 肚皮里 7 颗彩色小扭蛋球
-	var ball_colors: Array[Color] = [
-		Color(1.0, 0.38, 0.34),
-		Color(1.0, 0.84, 0.24),
-		Color(0.36, 0.88, 1.0),
-		Color(1.0, 0.54, 0.80),
-		Color(0.46, 0.96, 0.56),
-		Color(1.0, 0.62, 0.22),
-		Color(0.76, 0.56, 1.0),
-	]
-	var ball_offsets: Array[Vector3] = [
-		Vector3(-0.42, 0.82, 0.44),
-		Vector3(0.02, 0.76, 0.52),
-		Vector3(0.44, 0.84, 0.42),
-		Vector3(-0.28, 1.12, 0.48),
-		Vector3(0.24, 1.10, 0.46),
-		Vector3(-0.04, 1.38, 0.42),
-		Vector3(0.32, 1.34, 0.34),
-	]
-	var small_sph := SphereMesh.new()
-	small_sph.radius = 0.21
-	small_sph.height = 0.42
-	for i in range(ball_colors.size()):
-		var b := MeshInstance3D.new()
-		b.mesh = small_sph
-		var bm := StandardMaterial3D.new()
-		bm.albedo_color = ball_colors[i]
-		bm.emission_enabled = true
-		bm.emission = ball_colors[i]
-		bm.emission_energy_multiplier = 0.55
-		bm.roughness = 0.25
-		b.set_surface_override_material(0, bm)
-		b.position = ball_offsets[i]
-		_body_pivot.add_child(b)
-		_belly_balls.append(b)
-		_belly_base_pos.append(ball_offsets[i])
+	# 胸口嵌入式黄铜警钟（摇铃呼叫巨爪的核心视觉锚点！）
+	var chest_bell := MeshInstance3D.new()
+	var bm := CylinderMesh.new()
+	bm.top_radius = 0.22
+	bm.bottom_radius = 0.38
+	bm.height = 0.34
+	chest_bell.mesh = bm
+	chest_bell.rotation = Vector3(PI * 0.5, 0.0, 0.0)
+	chest_bell.position = Vector3(0.0, 1.74, 0.72)
+	chest_bell.set_surface_override_material(0, _bell_mat)
+	_body_pivot.add_child(chest_bell)
 
-	# 咧嘴发光投币宽缝笑脸 + 两颗圆亮眼睛
-	var slot_mat := StandardMaterial3D.new()
-	slot_mat.albedo_color = Color(1.0, 0.90, 0.36)
-	slot_mat.emission_enabled = true
-	slot_mat.emission = Color(1.0, 0.82, 0.24)
-	slot_mat.emission_energy_multiplier = 2.0
+	# 装甲头罩与凹陷暗钛目镜 + 琥珀单眸
+	var head := MeshInstance3D.new()
+	var hm := BoxMesh.new()
+	hm.size = Vector3(0.96, 0.62, 0.92)
+	head.mesh = hm
+	head.position = Vector3(0.0, 2.66, 0.04)
+	head.set_surface_override_material(0, _torso_mat)
+	_body_pivot.add_child(head)
 
-	var mouth := MeshInstance3D.new()
-	var m_box := BoxMesh.new()
-	m_box.size = Vector3(0.92, 0.14, 0.14)
-	mouth.mesh = m_box
-	mouth.position = Vector3(0.0, 1.72, 0.96)
-	mouth.set_surface_override_material(0, slot_mat)
-	_body_pivot.add_child(mouth)
+	var visor := MeshInstance3D.new()
+	var vm := BoxMesh.new()
+	vm.size = Vector3(0.84, 0.24, 0.16)
+	visor.mesh = vm
+	visor.position = Vector3(0.0, 2.64, 0.48)
+	visor.set_surface_override_material(0, _titanium_mat)
+	_body_pivot.add_child(visor)
 
-	var eye_sph := SphereMesh.new()
-	eye_sph.radius = 0.13
-	eye_sph.height = 0.26
-	var eye_mat := StandardMaterial3D.new()
-	eye_mat.albedo_color = Color(0.10, 0.12, 0.16)
-	eye_mat.emission_enabled = true
-	eye_mat.emission = Color(1.0, 0.96, 0.72)
-	eye_mat.emission_energy_multiplier = 1.4
-	for ex in [-0.36, 0.36]:
-		var eye := MeshInstance3D.new()
-		eye.mesh = eye_sph
-		eye.position = Vector3(ex, 1.98, 0.92)
-		eye.set_surface_override_material(0, eye_mat)
-		_body_pivot.add_child(eye)
+	var eye := MeshInstance3D.new()
+	var em := SphereMesh.new()
+	em.radius = 0.14
+	em.height = 0.28
+	eye.mesh = em
+	eye.position = Vector3(0.18, 2.64, 0.56)
+	eye.set_surface_override_material(0, _eye_mat)
+	_body_pivot.add_child(eye)
 
-	# 歪戴的港务小鸭舌帽
-	var cap_root := Node3D.new()
-	cap_root.position = Vector3(-0.18, 2.18, 0.08)
-	cap_root.rotation = Vector3(0.0, 0.0, 0.18)
-	_body_pivot.add_child(cap_root)
+	# 双肩厚重装甲块 + 4 个亮橙色标准吊环（左右 × 前后共 4 个！）
+	var sh_mesh := BoxMesh.new()
+	sh_mesh.size = Vector3(0.56, 0.56, 1.18)
+	for side in [-1.0, 1.0]:
+		var sh := MeshInstance3D.new()
+		sh.mesh = sh_mesh
+		sh.position = Vector3(side * 1.06, 2.28, 0.0)
+		sh.set_surface_override_material(0, _torso_mat)
+		_body_pivot.add_child(sh)
 
-	var cap_dome := MeshInstance3D.new()
-	var cd := CylinderMesh.new()
-	cd.top_radius = 0.56
-	cd.bottom_radius = 0.72
-	cd.height = 0.28
-	cap_dome.mesh = cd
-	cap_dome.set_surface_override_material(0, _cap_mat)
-	cap_root.add_child(cap_dome)
+		for z_off in [-0.36, 0.36]:
+			var handle := _build_orange_crane_handle()
+			handle.name = "OrangeHandle_%s_%s" % [("L" if side < 0.0 else "R"), ("Back" if z_off < 0.0 else "Front")]
+			handle.position = Vector3(side * 1.04, 2.62, z_off)
+			_body_pivot.add_child(handle)
 
-	var cap_brim := MeshInstance3D.new()
-	var cb := BoxMesh.new()
-	cb.size = Vector3(0.92, 0.08, 0.65)
-	cap_brim.mesh = cb
-	cap_brim.position = Vector3(0.42, -0.10, 0.36)
-	cap_brim.rotation = Vector3(0.12, -0.35, 0.0)
-	cap_brim.set_surface_override_material(0, brass_mat)
-	cap_root.add_child(cap_brim)
+	# 液压双足
+	_leg_l = _build_mech_leg(-0.46)
+	_leg_r = _build_mech_leg(0.46)
+	_body_pivot.add_child(_leg_l)
+	_body_pivot.add_child(_leg_r)
 
-	# 头顶金皇冠钩环（抓娃娃机核心视觉锚点！）
-	var crown_base := MeshInstance3D.new()
-	var cr_cyl := CylinderMesh.new()
-	cr_cyl.top_radius = 0.34
-	cr_cyl.bottom_radius = 0.44
-	cr_cyl.height = 0.26
-	crown_base.mesh = cr_cyl
-	crown_base.position = Vector3(0.0, 2.38, 0.0)
-	crown_base.set_surface_override_material(0, brass_mat)
-	_body_pivot.add_child(crown_base)
+	# 右臂重型管钳 / 左臂焊枪喷口
+	_arm_wrench = _build_wrench_arm()
+	_arm_welder = _build_welder_arm()
+	_body_pivot.add_child(_arm_wrench)
+	_body_pivot.add_child(_arm_welder)
 
-	_crown_ring_mat = StandardMaterial3D.new()
-	_crown_ring_mat.albedo_color = Color(1.0, 0.86, 0.28)
-	_crown_ring_mat.metallic = 0.86
-	_crown_ring_mat.roughness = 0.20
-	_crown_ring_mat.emission_enabled = true
-	_crown_ring_mat.emission = Color(1.0, 0.80, 0.22)
-	_crown_ring_mat.emission_energy_multiplier = 1.6
+	# 推土机冲撞水平红激光瞄准线（D-83 统一重威胁视觉语言！）
+	_laser_mat = StandardMaterial3D.new()
+	_laser_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	_laser_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	_laser_mat.albedo_color = Color(1.0, 0.14, 0.12, 0.90)
+	_laser_line = MeshInstance3D.new()
+	var lm := BoxMesh.new()
+	lm.size = Vector3(1.0, 0.12, 0.10)
+	_laser_line.mesh = lm
+	_laser_line.position = Vector3(0.0, 1.35, 0.55)
+	_laser_line.set_surface_override_material(0, _laser_mat)
+	_laser_line.visible = false
+	_visual_root.add_child(_laser_line)
 
-	var crown_ring := MeshInstance3D.new()
-	var cr_tor := TorusMesh.new()
-	cr_tor.inner_radius = 0.26
-	cr_tor.outer_radius = 0.40
-	crown_ring.mesh = cr_tor
-	crown_ring.position = Vector3(0.0, CROWN_HOOK_OFFSET_Y, 0.0)
-	crown_ring.rotation = Vector3(PI * 0.5, 0.0, 0.0)
-	crown_ring.set_surface_override_material(0, _crown_ring_mat)
-	_body_pivot.add_child(crown_ring)
+	# 胸铃金色扩散波纹环（真摇铃才出！）
+	_bell_ring_mat = StandardMaterial3D.new()
+	_bell_ring_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	_bell_ring_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	_bell_ring_mat.albedo_color = Color(1.0, 0.86, 0.24, 0.92)
+	_bell_ring_mesh = MeshInstance3D.new()
+	var rt := TorusMesh.new()
+	rt.inner_radius = 0.86
+	rt.outer_radius = 1.0
+	rt.rings = 36
+	rt.ring_segments = 10
+	_bell_ring_mesh.mesh = rt
+	_bell_ring_mesh.rotation = Vector3(PI * 0.5, 0.0, 0.0)
+	_bell_ring_mesh.position = Vector3(0.0, 1.74, 0.85)
+	_bell_ring_mesh.set_surface_override_material(0, _bell_ring_mat)
+	_bell_ring_mesh.visible = false
+	_visual_root.add_child(_bell_ring_mesh)
 
-	# 两只短黄铜钳手
-	_arm_l = _build_stubby_arm(brass_mat, -1.0)
-	_arm_r = _build_stubby_arm(brass_mat, 1.0)
-	_body_pivot.add_child(_arm_l)
-	_body_pivot.add_child(_arm_r)
-
-	# 底部两只滑稽的橡胶万向小滚轮（被拎高时狂蹬空气！）
-	_wheel_l = _build_wheel(rubber_mat, brass_mat, -0.58)
-	_wheel_r = _build_wheel(rubber_mat, brass_mat, 0.58)
-	_body_pivot.add_child(_wheel_l)
-	_body_pivot.add_child(_wheel_r)
-
-	# 眩晕金星环（被轻 LB 弹反或被重钟弹飞红爪震晕时旋转！）
+	# 眩晕金星环
 	_stun_stars = Node3D.new()
-	_stun_stars.position = Vector3(0.0, 3.05, 0.0)
+	_stun_stars.position = Vector3(0.0, 3.35, 0.0)
 	_stun_stars.visible = false
 	_body_pivot.add_child(_stun_stars)
-	var star_mat := StandardMaterial3D.new()
-	star_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	star_mat.albedo_color = Color(1.0, 0.92, 0.30)
-	var star_mesh := BoxMesh.new()
-	star_mesh.size = Vector3(0.24, 0.24, 0.24)
+	var smat := StandardMaterial3D.new()
+	smat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	smat.albedo_color = Color(1.0, 0.92, 0.30)
+	var sbox := BoxMesh.new()
+	sbox.size = Vector3(0.22, 0.22, 0.22)
 	for i in range(4):
 		var st := MeshInstance3D.new()
-		st.mesh = star_mesh
-		st.set_surface_override_material(0, star_mat)
+		st.mesh = sbox
+		st.set_surface_override_material(0, smat)
 		var ang: float = TAU * float(i) / 4.0
-		st.position = Vector3(cos(ang) * 0.92, 0.0, sin(ang) * 0.92)
-		st.rotation = Vector3(0.4, 0.4, ang)
+		st.position = Vector3(cos(ang) * 0.88, 0.0, sin(ang) * 0.88)
 		_stun_stars.add_child(st)
 
-	# 滚筒突进黄光预警环（轻 LB 弹反提示！）
-	_warn_ring = MeshInstance3D.new()
-	var w_tor := TorusMesh.new()
-	w_tor.inner_radius = 1.38
-	w_tor.outer_radius = 1.56
-	_warn_ring.mesh = w_tor
-	_warn_ring.rotation = Vector3(PI * 0.5, 0.0, 0.0)
-	_warn_ring.position = Vector3(0.0, 1.25, 0.65)
-	var w_mat := StandardMaterial3D.new()
-	w_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	w_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	w_mat.albedo_color = Color(1.0, 0.92, 0.32, 0.90)
-	_warn_ring.set_surface_override_material(0, w_mat)
-	_warn_ring.visible = false
-	_visual_root.add_child(_warn_ring)
+	# 轻攻击白金提示圈（区别于红激光！）
+	_warn_halo = MeshInstance3D.new()
+	var wh := TorusMesh.new()
+	wh.inner_radius = 1.38
+	wh.outer_radius = 1.54
+	_warn_halo.mesh = wh
+	_warn_halo.rotation = Vector3(PI * 0.5, 0.0, 0.0)
+	_warn_halo.position = Vector3(0.0, 1.65, 0.65)
+	var wm := StandardMaterial3D.new()
+	wm.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	wm.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	wm.albedo_color = Color(1.0, 0.96, 0.72, 0.92)
+	_warn_halo.set_surface_override_material(0, wm)
+	_warn_halo.visible = false
+	_visual_root.add_child(_warn_halo)
 
-	# 简洁状态飘标（[轻 LB] / 眩晕! / 通关）
 	_status_label = Label3D.new()
-	_status_label.position = Vector3(0.0, 3.65, 0.4)
+	_status_label.position = Vector3(0.0, 3.85, 0.45)
 	_status_label.billboard = BaseMaterial3D.BILLBOARD_ENABLED
 	_status_label.no_depth_test = true
-	_status_label.font_size = 38
+	_status_label.font_size = 34
 	_status_label.pixel_size = 0.011
-	_status_label.outline_size = 8
-	_status_label.outline_modulate = Color(0.05, 0.06, 0.10, 0.95)
+	_status_label.outline_size = 7
+	_status_label.outline_modulate = Color(0.04, 0.06, 0.10, 0.95)
 	_status_label.visible = false
 	if _sys_font != null:
 		_status_label.font = _sys_font
 	add_child(_status_label)
 
 
-func _build_stubby_arm(brass_mat: StandardMaterial3D, side: float) -> Node3D:
+func _build_orange_crane_handle() -> Node3D:
+	var h := Node3D.new()
+	h.add_to_group(&"orange_crane_handles")
+	var post_mesh := CylinderMesh.new()
+	post_mesh.top_radius = 0.055
+	post_mesh.bottom_radius = 0.055
+	post_mesh.height = 0.28
+	for sx in [-0.14, 0.14]:
+		var post := MeshInstance3D.new()
+		post.mesh = post_mesh
+		post.position = Vector3(sx, 0.12, 0.0)
+		post.set_surface_override_material(0, _orange_handle_mat)
+		h.add_child(post)
+	var bar := MeshInstance3D.new()
+	var bm := BoxMesh.new()
+	bm.size = Vector3(0.38, 0.10, 0.10)
+	bar.mesh = bm
+	bar.position = Vector3(0.0, 0.26, 0.0)
+	bar.set_surface_override_material(0, _orange_handle_mat)
+	h.add_child(bar)
+	return h
+
+
+func _build_mech_leg(ox: float) -> Node3D:
 	var pivot := Node3D.new()
-	pivot.position = Vector3(side * 1.22, 1.36, 0.10)
+	pivot.position = Vector3(ox, 0.95, 0.0)
+	var thigh := MeshInstance3D.new()
+	var tm := BoxMesh.new()
+	tm.size = Vector3(0.38, 0.62, 0.42)
+	thigh.mesh = tm
+	thigh.position = Vector3(0.0, -0.32, 0.0)
+	thigh.set_surface_override_material(0, _titanium_mat)
+	pivot.add_child(thigh)
 
-	var forearm := MeshInstance3D.new()
-	var fc := CylinderMesh.new()
-	fc.top_radius = 0.14
-	fc.bottom_radius = 0.18
-	fc.height = 0.68
-	forearm.mesh = fc
-	forearm.position = Vector3(side * 0.28, -0.10, 0.0)
-	forearm.rotation = Vector3(0.0, 0.0, -side * 1.15)
-	forearm.set_surface_override_material(0, brass_mat)
-	pivot.add_child(forearm)
-
-	# 迷你小钳口
-	for jy in [-0.14, 0.14]:
-		var jaw := MeshInstance3D.new()
-		var jb := BoxMesh.new()
-		jb.size = Vector3(0.28, 0.09, 0.14)
-		jaw.mesh = jb
-		jaw.position = Vector3(side * 0.64, -0.22 + jy, 0.0)
-		jaw.rotation = Vector3(0.0, 0.0, side * (0.28 if jy < 0.0 else -0.28))
-		jaw.set_surface_override_material(0, brass_mat)
-		pivot.add_child(jaw)
+	var shin := MeshInstance3D.new()
+	var sm := BoxMesh.new()
+	sm.size = Vector3(0.46, 0.44, 0.56)
+	shin.mesh = sm
+	shin.position = Vector3(0.0, -0.74, 0.04)
+	shin.set_surface_override_material(0, _torso_mat)
+	pivot.add_child(shin)
 	return pivot
 
 
-func _build_wheel(rubber_mat: StandardMaterial3D, brass_mat: StandardMaterial3D, ox: float) -> Node3D:
+func _build_wrench_arm() -> Node3D:
 	var pivot := Node3D.new()
-	pivot.position = Vector3(ox, 0.28, 0.0)
+	pivot.position = Vector3(1.18, 1.98, 0.18)
+	var shaft := MeshInstance3D.new()
+	var sm := BoxMesh.new()
+	sm.size = Vector3(1.45, 0.24, 0.24)
+	shaft.mesh = sm
+	shaft.position = Vector3(0.70, -0.18, 0.0)
+	shaft.rotation = Vector3(0.0, 0.0, -0.22)
+	shaft.set_surface_override_material(0, _titanium_mat)
+	pivot.add_child(shaft)
 
-	var tire := MeshInstance3D.new()
-	var cyl := CylinderMesh.new()
-	cyl.top_radius = 0.28
-	cyl.bottom_radius = 0.28
-	cyl.height = 0.24
-	tire.mesh = cyl
-	tire.rotation = Vector3(PI * 0.5, 0.0, 0.0)
-	tire.set_surface_override_material(0, rubber_mat)
-	pivot.add_child(tire)
+	var head := MeshInstance3D.new()
+	var hm := BoxMesh.new()
+	hm.size = Vector3(0.54, 0.62, 0.34)
+	head.mesh = hm
+	head.position = Vector3(1.42, -0.34, 0.0)
+	head.set_surface_override_material(0, _orange_handle_mat)
+	pivot.add_child(head)
+	return pivot
 
-	var hub := MeshInstance3D.new()
-	var hb := BoxMesh.new()
-	hb.size = Vector3(0.36, 0.09, 0.28)
-	hub.mesh = hb
-	hub.set_surface_override_material(0, brass_mat)
-	pivot.add_child(hub)
+
+func _build_welder_arm() -> Node3D:
+	var pivot := Node3D.new()
+	pivot.position = Vector3(-1.18, 1.88, 0.18)
+	var body := MeshInstance3D.new()
+	var bm := CylinderMesh.new()
+	bm.top_radius = 0.20
+	bm.bottom_radius = 0.26
+	bm.height = 0.96
+	body.mesh = bm
+	body.rotation = Vector3(0.0, 0.0, PI * 0.5)
+	body.position = Vector3(-0.46, -0.10, 0.0)
+	body.set_surface_override_material(0, _titanium_mat)
+	pivot.add_child(body)
+
+	var tip := MeshInstance3D.new()
+	var tm := CylinderMesh.new()
+	tm.top_radius = 0.10
+	tm.bottom_radius = 0.18
+	tm.height = 0.30
+	tip.mesh = tm
+	tip.rotation = Vector3(0.0, 0.0, PI * 0.5)
+	tip.position = Vector3(-1.02, -0.10, 0.0)
+	tip.set_surface_override_material(0, _bell_mat)
+	pivot.add_child(tip)
 	return pivot
 
 
@@ -476,10 +517,14 @@ func set_player_ref(player_node: Node3D) -> void:
 	_player_ref = player_node
 
 
+func set_claw_busy_checker(cb: Callable) -> void:
+	_claw_mutex_cb = cb
+
+
 func wake_up() -> void:
 	if is_defeated or state != BossState.DORMANT:
 		return
-	_enter_state(BossState.PATROL, 1.15)
+	_enter_state(BossState.IDLE_STANCE, 1.0)
 	hp_changed.emit(hp, max_hp, phase)
 
 
@@ -491,10 +536,6 @@ func get_hit_half_extents() -> Vector2:
 	return HIT_HALF_EXTENTS
 
 
-func get_crown_hook_world_pos() -> Vector3:
-	return global_position + Vector3(0.0, CROWN_HOOK_OFFSET_Y, 0.0)
-
-
 func get_attack_weight() -> StringName:
 	return attack_weight
 
@@ -503,43 +544,54 @@ func allows_safe_bounce() -> bool:
 	return true
 
 
-func set_crown_locked(locked: bool) -> void:
-	is_crown_locked = locked
+## D-83 / Boss 重撞反馈：严禁被普通攻击踢飞，B+RB 只给利落短反弹并触发爪子激光锁！
+func get_heavy_impact_response() -> Dictionary:
+	return {"preserve_vx": false, "bounce_vy": 5.5, "grant_overcharge": true}
 
 
-func is_grabbable_by_ally_claw() -> bool:
+func is_grabbable_by_claw() -> bool:
+	return not is_defeated and not is_claw_carried
+
+
+## 当爪子激光锁被玩家高速摆脱或倒计时完毕时，由舞台控制器呼唤 Boss 摇响胸铃！
+func trigger_forced_bell_ring() -> void:
 	if is_defeated or is_claw_carried:
-		return false
-	return state != BossState.CHUTE_FALLING and state != BossState.CHUTE_POPOUT
+		return
+	_spawn_bell_ring_vfx(false)
+	real_bells_rung += 1
+	if audio_chime != null:
+		audio_chime.play_beetle_bell_ring()
 
 
 func get_state_display_text() -> String:
 	match state:
 		BossState.DORMANT:
-			return "待机热身中"
-		BossState.PATROL:
-			return "彩球池巡逻（X/J 打 2 HP · 砸红钮可抓！）"
-		BossState.SUMMON_RED_CLAW:
-			return "指挥赤红敌爪抓人！（B+LB 弹飞卡壳 2.2s）"
-		BossState.TOSS_TELEGRAPH, BossState.TOSS_FIRE:
-			return "抛射彩球铁弹！（LB 吞弹真时停反吐）"
-		BossState.ROLLER_TELEGRAPH:
-			return "滚筒蓄力！（轻 LB 弹反震晕更容易抓！）"
-		BossState.ROLLER_CHARGE:
-			return "滚筒突进！（轻 LB 弹反！）"
+			return "待机检修"
+		BossState.IDLE_STANCE:
+			return "修船机甲巡步（X/J 2 · B+RB/撞箱触发激光锁）"
+		BossState.WRENCH_WINDUP, BossState.WRENCH_SWING:
+			return "重管钳轻扫（无激光 · 轻 LB 弹反 1.1s 眩晕）"
+		BossState.WELDER_WINDUP, BossState.WELDER_FIRE:
+			return "焊枪熔渣弹（LB 吞弹反吐 4 HP / 炸废料箱）"
+		BossState.CHARGE_LASER, BossState.CHARGE_RUSH:
+			return "红激光推土机冲！（B+LB 借力滑退 4.5m）"
+		BossState.BELL_WINDUP:
+			return "胸铃蓄力摇响！（P2 可打断！）"
+		BossState.FAKE_BELL:
+			return "假摇铃！（灰烟闷响，免费 X/J 输出！）"
+		BossState.JUMP_RISE, BossState.JUMP_SLAM_DROP:
+			return "重跳砸地！（巨响引巨爪到头顶！）"
 		BossState.STUNNED:
-			return "眩晕破绽！（快砸红钮夹飞它！）"
+			return "失衡破绽！（快输出或 Y 摇铃抓它！）"
+		BossState.KNEEL_STAGGER:
+			return "跪地硬直中！（快猛攻！）"
 		BossState.CLAW_CARRIED:
-			return "被拎上 12m 高空！（快跳起来 X/J 狂踹 3 HP！）"
-		BossState.CHUTE_FALLING:
-			return "轰隆坠入熔炼出货槽！"
-		BossState.CHUTE_POPOUT:
-			return "吐出满屏彩球晕乎乎回场..."
+			return "被巨爪低空火花拖行！（快跳砍 +2 HP！）"
 		BossState.PHASE_TRANSITION:
-			return "P2 绯红狂欢！双爪加速！"
+			return "P2 超载！双槽轮流过载 22 HP！"
 		BossState.DEFEATED:
-			return "★ 夹宝通关（安详送扭蛋中）"
-	return "巡逻中"
+			return "✓ 机甲温和跪地（绿眸安息）"
+	return "巡步中"
 
 
 func _physics_process(delta: float) -> void:
@@ -547,155 +599,298 @@ func _physics_process(delta: float) -> void:
 	_hurt_cooldown = maxf(0.0, _hurt_cooldown - delta)
 	_hurt_flash_timer = maxf(0.0, _hurt_flash_timer - delta)
 	stun_timer = maxf(0.0, stun_timer - delta)
+	_bell_ring_progress = minf(1.0, _bell_ring_progress + delta * 2.4)
 
 	if is_defeated:
 		_update_visuals(delta)
 		return
 
-	# 被友军巨爪拎走或坠入熔槽时，位置完全由舞台控制器接管！
-	if state == BossState.CLAW_CARRIED or state == BossState.CHUTE_FALLING:
+	# 被巨爪低空火花拖拽期间，位置由舞台控制器直接接管
+	if state == BossState.CLAW_CARRIED:
 		velocity = Vector3.ZERO
 		is_telegraphing = false
 		is_parryable = false
 		_update_visuals(delta)
 		return
 
-	if state == BossState.CHUTE_POPOUT:
-		_popout_vel.y -= arena_gravity * delta
-		global_position += _popout_vel * delta
-		global_position.x = clampf(global_position.x, HALL_MIN_X, HALL_MAX_X)
-		global_position.z = 0.0
-		if global_position.y <= 0.0:
-			global_position.y = 0.0
-			_popout_vel = Vector3.ZERO
-			_check_pending_phase_transition_or_patrol(0.95)
-		_update_visuals(delta)
-		return
-
 	_state_timer = maxf(0.0, _state_timer - delta)
+
 	match state:
 		BossState.DORMANT:
-			velocity = Vector3.ZERO
-		BossState.PATROL:
-			_tick_patrol(delta)
-		BossState.SUMMON_RED_CLAW:
-			velocity.x = move_toward(velocity.x, 0.0, 26.0 * delta)
-			_face_player()
-			if _state_timer <= 0.0:
-				_enter_state(BossState.PATROL, 1.35 if phase == 1 else 1.05)
-		BossState.TOSS_TELEGRAPH:
+			velocity.x = 0.0
+		BossState.IDLE_STANCE:
+			_tick_idle_stance(delta)
+		BossState.WRENCH_WINDUP:
 			velocity.x = move_toward(velocity.x, 0.0, 28.0 * delta)
-			_face_player()
-			if _state_timer <= 0.0:
-				_toss_left = 2 if phase == 1 else 3
-				_toss_cd = 0.0
-				_enter_state(BossState.TOSS_FIRE, 1.4)
-		BossState.TOSS_FIRE:
-			velocity.x = move_toward(velocity.x, 0.0, 28.0 * delta)
-			_face_player()
-			_toss_cd -= delta
-			if _toss_left > 0 and _toss_cd <= 0.0:
-				_fire_gachapon_ball()
-				_toss_left -= 1
-				_toss_cd = TOSS_INTERVAL
-			elif _toss_left <= 0 and _state_timer <= 0.75:
-				_enter_state(BossState.PATROL, 1.25 if phase == 1 else 0.95)
-		BossState.ROLLER_TELEGRAPH:
-			velocity.x = move_toward(velocity.x, 0.0, 32.0 * delta)
 			is_telegraphing = true
 			is_parryable = true
 			attack_weight = &"light"
 			if _state_timer <= 0.0:
-				var spd: float = ROLLER_SPEED_P1 if phase == 1 else ROLLER_SPEED_P2
-				velocity.x = _facing * spd
-				if audio_chime != null:
-					audio_chime.play_beetle_steam_chug()
-				_enter_state(BossState.ROLLER_CHARGE, 0.95)
+				_wrench_hit_done = false
+				_enter_state(BossState.WRENCH_SWING, 0.28)
 				is_telegraphing = true
 				is_parryable = true
 				attack_weight = &"light"
-		BossState.ROLLER_CHARGE:
+				if audio_chime != null:
+					audio_chime.play_whip_slash()
+		BossState.WRENCH_SWING:
+			velocity.x = move_toward(velocity.x, 0.0, 24.0 * delta)
+			if not _wrench_hit_done and _state_timer <= 0.16:
+				_wrench_hit_done = true
+				_check_wrench_hit_player()
+			if _state_timer <= 0.0:
+				_enter_state(BossState.IDLE_STANCE, 1.05 if phase == 1 else 0.80)
+		BossState.WELDER_WINDUP:
+			velocity.x = move_toward(velocity.x, 0.0, 28.0 * delta)
+			_face_player()
+			if _state_timer <= 0.0:
+				_welder_left = 2
+				_welder_cd = 0.0
+				_enter_state(BossState.WELDER_FIRE, 1.15)
+		BossState.WELDER_FIRE:
+			velocity.x = move_toward(velocity.x, 0.0, 28.0 * delta)
+			_face_player()
+			_welder_cd -= delta
+			if _welder_left > 0 and _welder_cd <= 0.0:
+				_fire_slag_ball()
+				_welder_left -= 1
+				_welder_cd = WELDER_INTERVAL
+			elif _welder_left <= 0 and _state_timer <= 0.30:
+				_enter_state(BossState.IDLE_STANCE, 1.05 if phase == 1 else 0.85)
+		BossState.CHARGE_LASER:
+			velocity.x = move_toward(velocity.x, 0.0, 32.0 * delta)
 			is_telegraphing = true
 			is_parryable = true
-			attack_weight = &"light"
-			if (global_position.x <= ARENA_PATROL_MIN_X and velocity.x < 0.0) or (global_position.x >= ARENA_PATROL_MAX_X and velocity.x > 0.0):
-				velocity.x *= -0.45
-				_facing = signf(velocity.x) if absf(velocity.x) > 0.1 else -_facing
-				camera_shake_requested.emit(0.16, 0.12)
-				_enter_state(BossState.PATROL, 1.15 if phase == 1 else 0.90)
+			attack_weight = &"heavy"
+			if _state_timer <= 0.0:
+				var spd: float = CHARGE_SPEED_P1 if phase == 1 else CHARGE_SPEED_P2
+				velocity.x = _facing * spd
+				if audio_chime != null:
+					audio_chime.play_beetle_steam_chug()
+				_enter_state(BossState.CHARGE_RUSH, 0.85)
+				is_telegraphing = true
+				is_parryable = true
+				attack_weight = &"heavy"
+		BossState.CHARGE_RUSH:
+			is_telegraphing = true
+			is_parryable = true
+			attack_weight = &"heavy"
+			if (global_position.x <= DECK_MIN_X + 0.15 and velocity.x < 0.0) or (global_position.x >= DECK_MAX_X - 0.15 and velocity.x > 0.0):
+				velocity.x = 0.0
+				camera_shake_requested.emit(0.22, 0.14)
+				_enter_state(BossState.IDLE_STANCE, 1.0 if phase == 1 else 0.78)
 			elif _state_timer <= 0.0:
-				velocity.x *= 0.3
-				_enter_state(BossState.PATROL, 1.15 if phase == 1 else 0.90)
-		BossState.STUNNED:
-			velocity.x = move_toward(velocity.x, 0.0, 22.0 * delta)
+				velocity.x *= 0.25
+				_enter_state(BossState.IDLE_STANCE, 1.0 if phase == 1 else 0.78)
+		BossState.BELL_WINDUP:
+			velocity.x = move_toward(velocity.x, 0.0, 28.0 * delta)
+			if _state_timer <= 0.0 and _bell_pending_after_windup:
+				_bell_pending_after_windup = false
+				_emit_real_bell()
+				_enter_state(BossState.IDLE_STANCE, 1.05 if phase == 1 else 0.85)
+		BossState.FAKE_BELL:
+			velocity.x = move_toward(velocity.x, 0.0, 28.0 * delta)
+			if _state_timer <= 0.0:
+				_enter_state(BossState.IDLE_STANCE, 0.75)
+		BossState.JUMP_RISE:
+			# 跃向场地中央制造砸地巨响（吸引空闲巨爪移向 Boss 头顶！）
+			var dx: float = _jump_target_x - global_position.x
+			velocity.x = clampf(dx * 2.8, -8.5, 8.5)
+			if velocity.y <= 0.0:
+				_enter_state(BossState.JUMP_SLAM_DROP, 1.5)
+				velocity.y = -JUMP_DROP_SPEED
+		BossState.JUMP_SLAM_DROP:
+			velocity.x = move_toward(velocity.x, 0.0, 8.0 * delta)
+			velocity.y = -JUMP_DROP_SPEED
+			if is_on_floor() or global_position.y <= 0.04:
+				_on_jump_slam_impact()
+		BossState.STUNNED, BossState.KNEEL_STAGGER:
 			is_telegraphing = false
 			is_parryable = false
+			is_kneeling = (state == BossState.KNEEL_STAGGER)
+			if _skid_remaining > 0.0:
+				var step_spd: float = 11.5
+				var step: float = minf(_skid_remaining, step_spd * delta)
+				velocity.x = _skid_dir * (step / maxf(0.001, delta))
+				_skid_remaining -= step
+			else:
+				velocity.x = move_toward(velocity.x, 0.0, 24.0 * delta)
 			if stun_timer <= 0.0 and _state_timer <= 0.0:
-				_check_pending_phase_transition_or_patrol(0.95)
+				is_kneeling = false
+				_enter_state(BossState.IDLE_STANCE, 0.90 if phase == 1 else 0.72)
 		BossState.PHASE_TRANSITION:
-			velocity.x = move_toward(velocity.x, 0.0, 30.0 * delta)
+			velocity.x = move_toward(velocity.x, 0.0, 32.0 * delta)
 			if _state_timer <= 0.0:
-				_enter_state(BossState.SUMMON_RED_CLAW, 1.05)
-				red_claw_commands_sent += 1
-				red_claw_commanded.emit(phase)
+				is_kneeling = false
+				_enter_state(BossState.IDLE_STANCE, 0.95)
 
-	# 贴地重力 & 钳制在港坞大厅内（绝不掉出边界）
-	if not is_on_floor():
-		velocity.y = maxf(velocity.y - arena_gravity * delta, -24.0)
-	elif velocity.y < 0.0:
-		velocity.y = 0.0
+	if state != BossState.JUMP_RISE and state != BossState.JUMP_SLAM_DROP:
+		if not is_on_floor():
+			velocity.y = maxf(velocity.y - arena_gravity * delta, -28.0)
+		elif velocity.y < 0.0:
+			velocity.y = 0.0
+	else:
+		if state == BossState.JUMP_RISE:
+			velocity.y -= arena_gravity * delta
+
 	velocity.z = 0.0
 	move_and_slide()
-	global_position.x = clampf(global_position.x, HALL_MIN_X, HALL_MAX_X)
+	global_position.x = clampf(global_position.x, DECK_MIN_X, DECK_MAX_X)
 	if global_position.y < 0.0:
 		global_position.y = 0.0
 	global_position.z = 0.0
 	_update_visuals(delta)
 
 
-func _tick_patrol(delta: float) -> void:
+func _tick_idle_stance(delta: float) -> void:
 	is_telegraphing = false
 	is_parryable = false
-	var spd: float = PATROL_SPEED_P1 if phase == 1 else PATROL_SPEED_P2
-	if global_position.x <= ARENA_PATROL_MIN_X + 0.4:
-		_facing = 1.0
-	elif global_position.x >= ARENA_PATROL_MAX_X - 0.4:
-		_facing = -1.0
-	velocity.x = move_toward(velocity.x, _facing * spd, 18.0 * delta)
+	is_kneeling = false
+	var spd: float = WALK_SPEED_P1 if phase == 1 else WALK_SPEED_P2
+	if _player_ref != null and is_instance_valid(_player_ref):
+		var dx: float = _player_ref.global_position.x - global_position.x
+		_facing = 1.0 if dx >= 0.0 else -1.0
+		var desired_dist: float = 5.2
+		if absf(dx) > desired_dist + 0.8:
+			velocity.x = move_toward(velocity.x, _facing * spd, 18.0 * delta)
+		elif absf(dx) < desired_dist - 1.4:
+			velocity.x = move_toward(velocity.x, -_facing * spd * 0.65, 18.0 * delta)
+		else:
+			velocity.x = move_toward(velocity.x, 0.0, 20.0 * delta)
+	else:
+		velocity.x = move_toward(velocity.x, 0.0, 18.0 * delta)
 	if _state_timer <= 0.0:
 		_trigger_next_move()
 
 
+func _is_claw_busy_for_mutex() -> bool:
+	return _claw_mutex_cb.is_valid() and bool(_claw_mutex_cb.call())
+
+
 func _trigger_next_move() -> void:
-	var move_name: StringName = MOVE_CYCLE[_next_move_idx % MOVE_CYCLE.size()]
+	var cycle: Array[StringName] = MOVE_CYCLE_P1 if phase == 1 else MOVE_CYCLE_P2
+	var move_name: StringName = cycle[_next_move_idx % cycle.size()]
 	_next_move_idx += 1
 	_face_player()
+
+	# 互斥锁：巨爪正在锁定/落爪期间绝不发动推土机红激光冲撞！
+	if move_name == &"BULLDOZER_CHARGE" and _is_claw_busy_for_mutex():
+		move_name = &"WRENCH_SWIPE"
+	# 如果巨爪已在忙碌，则跳过真摇铃改为焊枪吐熔渣
+	if move_name == &"BELL_CALL_CLAW" and _is_claw_busy_for_mutex():
+		move_name = &"WELDER_SHOT"
+
 	match move_name:
-		&"TOSS_GACHAPON":
-			_enter_state(BossState.TOSS_TELEGRAPH, TOSS_TELEGRAPH_DUR)
-			boss_feedback.emit("扭蛋顽童张嘴了！快用 LB 吞彩球铁弹反吐！", Color(0.54, 0.96, 1.0))
-		&"SUMMON_RED_CLAW":
-			_enter_state(BossState.SUMMON_RED_CLAW, 1.45 if phase == 1 else 1.15)
-			red_claw_commands_sent += 1
-			red_claw_commanded.emit(phase)
-			boss_feedback.emit("赤红敌爪锁定！急降前 [B+LB] 弹飞卡壳或 [RB] 闪开！", Color(1.0, 0.44, 0.36))
-		&"ROLLER_CHARGE":
-			roller_charges_started += 1
-			_enter_state(BossState.ROLLER_TELEGRAPH, ROLLER_TELEGRAPH_P1 if phase == 1 else ROLLER_TELEGRAPH_P2)
-			is_telegraphing = true
-			is_parryable = true
-			attack_weight = &"light"
-			if audio_chime != null:
-				audio_chime.play_beetle_bell_ring()
-			boss_feedback.emit("滚筒蓄力！轻 [LB] 弹反震晕更好夹！", Color(1.0, 0.88, 0.30))
+		&"WRENCH_SWIPE":
+			start_wrench_swipe()
+		&"WELDER_SHOT":
+			start_welder_shot()
+		&"BULLDOZER_CHARGE":
+			start_bulldozer_charge()
+		&"BELL_CALL_CLAW":
+			start_bell_call_claw()
+		&"FAKE_BELL_RING":
+			start_fake_bell_ring()
+		&"JUMP_SLAM":
+			start_jump_slam()
 
 
-func _fire_gachapon_ball() -> void:
+func start_wrench_swipe() -> void:
+	_face_player()
+	wrench_swipes_done += 1
+	_enter_state(BossState.WRENCH_WINDUP, WRENCH_WINDUP_P1 if phase == 1 else WRENCH_WINDUP_P2)
+	is_telegraphing = true
+	is_parryable = true
+	attack_weight = &"light"
+	boss_feedback.emit("重管钳蓄力（无激光）：轻 [LB] 弹反 → 1.1s 眩晕！", Color(0.96, 0.94, 0.72))
+
+
+func start_welder_shot() -> void:
+	_face_player()
+	_enter_state(BossState.WELDER_WINDUP, WELDER_WINDUP_DUR)
+	boss_feedback.emit("焊枪熔渣球！[LB] 吞弹 1.0s 时停反吐 4 HP / 炸废料箱！", Color(1.0, 0.68, 0.24))
+
+
+func start_bulldozer_charge() -> void:
+	_face_player()
+	bulldozer_charges_done += 1
+	_enter_state(BossState.CHARGE_LASER, CHARGE_LASER_P1 if phase == 1 else CHARGE_LASER_P2)
+	is_telegraphing = true
+	is_parryable = true
+	attack_weight = &"heavy"
+	if audio_chime != null:
+		audio_chime.play_beetle_steam_chug()
+	boss_feedback.emit("红激光推土机冲！（B+LB 借力滑退 4.5m 或高速闪避！）", Color(1.0, 0.28, 0.24))
+
+
+func start_bell_call_claw() -> void:
+	_face_player()
+	if phase == 2:
+		_bell_pending_after_windup = true
+		_enter_state(BossState.BELL_WINDUP, BELL_INTERRUPT_WINDUP_P2)
+		boss_feedback.emit("Boss 胸铃蓄力！0.65s 内 [X/J] 或撞击可打断！", Color(1.0, 0.86, 0.30))
+	else:
+		_emit_real_bell()
+		_enter_state(BossState.IDLE_STANCE, 1.0)
+
+
+func start_fake_bell_ring() -> void:
+	_face_player()
+	fake_bells_rung += 1
+	_enter_state(BossState.FAKE_BELL, 0.62)
+	_spawn_fake_smoke_puff()
+	if audio_chime != null:
+		audio_chime.play_guard_break_clack()
+	bell_rung.emit(global_position.x, true)
+	boss_feedback.emit("灰烟闷响·假摇铃！别慌按 LB，免费 X/J 猛砍！", Color(0.76, 0.80, 0.86))
+
+
+func start_jump_slam() -> void:
+	_jump_target_x = 0.0
+	jump_slams_done += 1
+	velocity = Vector3(0.0, JUMP_RISE_SPEED, 0.0)
+	_enter_state(BossState.JUMP_RISE, 1.6)
+	if audio_chime != null:
+		audio_chime.play_beetle_steam_chug()
+	boss_feedback.emit("机甲跃起砸地！跳躲低波，巨响会把巨爪引到它头顶！", Color(1.0, 0.84, 0.34))
+
+
+func _emit_real_bell() -> void:
+	real_bells_rung += 1
+	_spawn_bell_ring_vfx(false)
+	if audio_chime != null:
+		audio_chime.play_beetle_bell_ring()
+	bell_rung.emit(global_position.x, false)
+
+
+func _on_jump_slam_impact() -> void:
+	global_position.y = 0.0
+	velocity = Vector3.ZERO
+	if audio_chime != null:
+		audio_chime.play_heavy_clash_boom()
+	camera_shake_requested.emit(0.38, 0.24)
+	shockwave_requested.emit(Vector3(global_position.x, 0.32, 0.0))
+	noise_emitted.emit(global_position.x)
+	_spawn_popup("巨响! 引爪!", Color(1.0, 0.88, 0.34))
+	_enter_state(BossState.IDLE_STANCE, 1.25 if phase == 1 else 0.95)
+
+
+func _check_wrench_hit_player() -> void:
+	if _player_ref == null or not is_instance_valid(_player_ref):
+		return
+	var dx: float = (_player_ref.global_position.x - global_position.x) * _facing
+	var dy: float = absf(_player_ref.global_position.y - 1.4)
+	if dx >= -0.4 and dx <= 3.1 and dy <= 1.65:
+		if _player_ref.has_method("take_damage"):
+			_player_ref.call("take_damage", 1, Vector3(_facing, 0.35, 0.0), &"wrench_swipe")
+
+
+func _fire_slag_ball() -> void:
 	var parent_node: Node = get_parent()
 	if parent_node == null:
 		return
 	var proj := EnemyProjectile.new()
-	proj.name = "GachaponIronBall"
+	proj.name = "MoltenSlagBall"
 	proj.can_swallow = true
 	proj.owner_enemy = self
 
@@ -711,178 +906,190 @@ func _fire_gachapon_ball() -> void:
 	mesh.radius = 0.36
 	mesh.height = 0.72
 	orb.mesh = mesh
-	var palette: Array[Color] = [
-		Color(1.0, 0.42, 0.38),
-		Color(1.0, 0.86, 0.28),
-		Color(0.38, 0.92, 1.0),
-	]
-	var c: Color = palette[gachapon_shots_fired % palette.size()]
 	var mat := StandardMaterial3D.new()
-	mat.albedo_color = c
+	mat.albedo_color = Color(1.0, 0.44, 0.12)
 	mat.emission_enabled = true
-	mat.emission = c
-	mat.emission_energy_multiplier = 2.0
+	mat.emission = Color(1.0, 0.32, 0.06)
+	mat.emission_energy_multiplier = 2.6
 	orb.set_surface_override_material(0, mat)
 	proj.add_child(orb)
 
 	parent_node.add_child(proj)
-	proj.global_position = Vector3(global_position.x + _facing * 1.15, 1.25, 0.0)
+	proj.global_position = Vector3(global_position.x + _facing * 1.35, 1.18, 0.0)
 	var dir_x: float = _facing
 	if _player_ref != null and is_instance_valid(_player_ref):
 		dir_x = 1.0 if _player_ref.global_position.x >= global_position.x else -1.0
-	# 保持舒适的平飞高度（1.15~1.35m）让玩家好接好吞弹！
-	var spd: float = 9.4 if phase == 1 else 11.4
+	var spd: float = 8.2 if phase == 1 else 9.8
 	proj.velocity = Vector3(dir_x * spd, 0.0, 0.0)
-	gachapon_shots_fired += 1
+	welder_shots_fired += 1
 	if audio_chime != null:
 		audio_chime.play_flipper_snap()
 	projectile_spawned.emit(proj)
 
 
-## 友军青蓝巨爪成功抓住 Boss！
-func begin_claw_carry() -> void:
+## 巨爪抓中 Boss 开始低空火花拖拽！
+func begin_claw_drag() -> void:
 	if is_defeated:
 		return
 	is_claw_carried = true
 	is_grabbed = true
+	is_kneeling = false
 	is_telegraphing = false
 	is_parryable = false
+	_bell_pending_after_windup = false
 	velocity = Vector3.ZERO
 	_set_body_collider_disabled(true)
 	_enter_state(BossState.CLAW_CARRIED, 99.0)
-	_spawn_popup("呜哇！别夹我帽子！", Color(0.46, 0.98, 1.0))
+	_spawn_popup("抓获修船机甲!", Color(1.0, 0.72, 0.18))
 
 
-## 友军青蓝巨爪松爪，Boss 从高空垂直坠向熔炼出货槽
-func release_into_chute() -> void:
-	if is_defeated:
-		return
-	is_claw_carried = false
-	is_grabbed = false
-	_set_body_collider_disabled(true)
-	_enter_state(BossState.CHUTE_FALLING, 99.0)
-
-
-## 坠入底部发光熔炼出货槽：固定结算 14 HP 并弹回大厅中央！
-func apply_chute_slam(damage: int = CHUTE_SLAM_DAMAGE, chute_x: float = 13.1) -> int:
+## 巨爪拖入槽位重摔结算：P1 18 HP / P2 超载 22 HP + 跪地硬直 1.8s / 1.6s！
+func apply_pit_slam(damage: int = PIT_SLAM_DAMAGE, pit_x: float = 13.0) -> int:
 	if is_defeated:
 		return 0
 	is_claw_carried = false
 	is_grabbed = false
-	chute_slams_taken += 1
-	var applied: int = maxi(0, mini(hp, damage))
-	hp = maxi(0, hp - damage)
-	last_damage_dealt = damage
-	_hurt_flash_timer = 0.35
-	_spawn_popup("-%d 熔槽暴击!!" % damage, Color(1.0, 0.62, 0.16))
-	hp_changed.emit(hp, max_hp, phase)
+	pit_slams_taken += 1
+	_set_body_collider_disabled(false)
+	var return_x: float = clampf(pit_x + (-4.4 if pit_x >= 0.0 else 4.4), DECK_MIN_X, DECK_MAX_X)
+	global_position = Vector3(return_x, 0.0, 0.0)
+	velocity = Vector3.ZERO
+	var applied: int = _apply_damage_with_phase_gate(damage)
+	_hurt_flash_timer = 0.36
+	var tag: String = "-%d 过载爆槽!!" % applied if damage > PIT_SLAM_DAMAGE else "-%d 入槽重摔!!" % applied
+	_spawn_popup(tag, Color(1.0, 0.56, 0.14))
 
 	if hp <= 0:
-		_trigger_defeat(chute_x)
+		_trigger_defeat(return_x)
+		return applied
+	if phase == 1 and hp <= PHASE_2_THRESHOLD:
+		_enter_phase_2()
 		return applied
 
-	_set_body_collider_disabled(false)
-	var inward_sign: float = -1.0 if chute_x >= 0.0 else 1.0
-	global_position = Vector3(chute_x + inward_sign * 1.4, 1.6, 0.0)
-	_popout_vel = Vector3(inward_sign * 8.2, 14.5, 0.0)
-	_enter_state(BossState.CHUTE_POPOUT, 1.2)
+	var kneel_dur: float = PIT_STAGGER_P1 if phase == 1 else PIT_STAGGER_P2
+	stun_timer = kneel_dur
+	is_kneeling = true
+	_enter_state(BossState.KNEEL_STAGGER, kneel_dur)
 	return applied
 
 
-## 伤害入口（严格 5 参数兼容 eevo_player.gd 与 EnemyProjectile）
-## - 平时 X/J (whip) 固定打 2 HP
-## - 被巨爪拎在半空期间 X/J (whip) 狂踹每刀 3 HP！
-## - D-60 吞弹反吐 (swallow_shot) 固定打 4 HP + 眩晕 1.0s！
+## 严格 5 参数兼容 eevo_player.gd 与 EnemyProjectile
 func take_damage(amount: int, hit_dir: Vector3, cause_stun: bool = false, ignore_cooldown: bool = false, hit_source: StringName = &"") -> bool:
-	if is_defeated or state == BossState.CHUTE_FALLING:
+	if is_defeated:
 		return false
 	if not ignore_cooldown and _hurt_cooldown > 0.0:
 		return false
 
-	var final_dmg: int = amount
-	if hit_source == &"whip":
-		if is_claw_carried:
-			final_dmg = CARRIED_WHIP_DAMAGE
-			carried_kicks_taken += 1
-			_spawn_popup("-%d 凌空踹击!" % final_dmg, Color(1.0, 0.90, 0.24))
-		else:
-			final_dmg = NORMAL_WHIP_DAMAGE
-			_spawn_popup("-%d" % final_dmg, Color(1.0, 0.96, 0.80))
-	elif hit_source == &"swallow_shot":
-		final_dmg = SWALLOW_SHOT_DAMAGE
-		_spawn_popup("-%d 吞弹轰击!" % final_dmg, Color(0.46, 1.0, 0.92))
-	else:
-		_spawn_popup("-%d" % final_dmg, Color(1.0, 0.84, 0.36))
+	# P2 摇铃 0.65s 前摇期间受到任意攻击即打断！
+	if state == BossState.BELL_WINDUP and _bell_pending_after_windup:
+		_bell_pending_after_windup = false
+		_spawn_popup("打断摇铃!", Color(0.46, 0.98, 1.0))
+		_enter_state(BossState.STUNNED, 0.9)
+		stun_timer = 0.9
 
-	hp = maxi(0, hp - final_dmg)
-	last_damage_dealt = final_dmg
-	_hurt_cooldown = 0.16 if is_claw_carried else 0.22
+	var final_dmg: int = amount
+	match hit_source:
+		&"whip":
+			final_dmg = WHIP_DAMAGE
+			if is_claw_carried:
+				drag_slashes_taken += 1
+				_spawn_popup("-%d 追砍!" % final_dmg, Color(1.0, 0.92, 0.30))
+			else:
+				_spawn_popup("-%d" % final_dmg, Color(1.0, 0.96, 0.84))
+		&"swallow_shot":
+			final_dmg = SWALLOW_SHOT_DAMAGE
+			_spawn_popup("-%d 熔渣反吐!" % final_dmg, Color(0.46, 1.0, 0.92))
+		&"crate_blast":
+			final_dmg = CRATE_BLAST_DAMAGE
+			_spawn_popup("-%d 废料箱爆轰!" % final_dmg, Color(1.0, 0.62, 0.18))
+		_:
+			_spawn_popup("-%d" % final_dmg, Color(1.0, 0.84, 0.36))
+
+	var applied: int = _apply_damage_with_phase_gate(final_dmg)
+	_hurt_cooldown = 0.18 if is_claw_carried else 0.22
 	_hurt_flash_timer = 0.16
 	if audio_chime != null:
 		audio_chime.play_iron_clang()
-	camera_shake_requested.emit(0.20 if is_claw_carried else 0.12, 0.10)
-	if is_claw_carried:
-		hitstop_requested.emit(0.03)
-	hp_changed.emit(hp, max_hp, phase)
+	camera_shake_requested.emit(0.16 if hit_source == &"crate_blast" else 0.10, 0.09)
+
+	# D-84：撞击类攻击（B+RB / 黑铁球 / 废料箱爆轰）通知舞台控制器触发巨爪激光锁！
+	var is_impact: bool = (
+		hit_source == &"iron_ball"
+		or hit_source == &"orange_bounce"
+		or hit_source == &"orange_parry_boost"
+		or hit_source == &"crate_blast"
+	)
+	if is_impact and not is_claw_carried:
+		impact_hit_received.emit(hit_source)
 
 	if hp <= 0:
 		_trigger_defeat(global_position.x)
-		return true
+		return applied > 0
 
-	# 若正在空中被爪拎着，暂缓转阶段动画，等进熔槽砸完再怒吼切 P2！
 	if not is_claw_carried and phase == 1 and hp <= PHASE_2_THRESHOLD:
 		_enter_phase_2()
 		return true
 
-	if not is_claw_carried and (cause_stun or hit_source == &"swallow_shot"):
-		var stun_dur: float = 1.0 if hit_source == &"swallow_shot" else 1.2
-		apply_stun(stun_dur, hit_dir)
+	if not is_claw_carried and (cause_stun or hit_source == &"crate_blast"):
+		apply_stun(0.8 if hit_source == &"crate_blast" else 0.9, Vector3.ZERO)
 	return true
 
 
-## 轻 LB 弹反成功（滚筒突进）→ 震晕 2.6s 更容易被青蓝巨爪夹住！
+## P1 硬锁半血门限 48 HP（绝不跳过 P2 体验！）
+func _apply_damage_with_phase_gate(dmg: int) -> int:
+	var prev_hp: int = hp
+	var target_hp: int = maxi(0, hp - dmg)
+	if phase == 1 and target_hp < PHASE_2_THRESHOLD:
+		target_hp = PHASE_2_THRESHOLD
+	hp = target_hp
+	last_damage_dealt = prev_hp - hp
+	hp_changed.emit(hp, max_hp, phase)
+	return last_damage_dealt
+
+
+## 轻 LB 弹反近身管钳轻扫 → 1.1s 眩晕
 func on_parried(_from_pos: Vector3, _parry_tier: StringName = &"light") -> void:
 	if is_defeated or is_claw_carried:
 		return
-	apply_stun(2.6, Vector3(-_facing, 0.0, 0.0))
-	_spawn_popup("眩晕！快夹它！", Color(1.0, 0.92, 0.30))
-	boss_feedback.emit("弹反震晕 2.6s！快砸红钮用青蓝巨爪夹飞它！", Color(1.0, 0.92, 0.32))
+	apply_stun(1.1, Vector3.ZERO)
+	_spawn_popup("弹反 1.1s 破绽!", Color(1.0, 0.94, 0.36))
+	boss_feedback.emit("轻 LB 弹反成功！修船机甲硬直 1.1s！", Color(1.0, 0.92, 0.34))
 
 
-func on_heavy_parried(_from_pos: Vector3, _aim_dir: Vector3) -> void:
+## B+LB 重钟弹反推土机冲撞 → 借油污甲板惯性滑退 ~4.5m + 1.2s 眩晕 + D-84 触发激光锁！
+func on_heavy_parried(from_pos: Vector3, _aim_dir: Vector3) -> void:
 	if is_defeated or is_claw_carried:
 		return
-	apply_stun(2.8, Vector3(-_facing, 0.0, 0.0))
-	_spawn_popup("重震破防！", Color(1.0, 0.80, 0.24))
+	skids_taken += 1
+	_skid_dir = 1.0 if global_position.x >= from_pos.x else -1.0
+	_skid_remaining = CHARGE_SKID_DISTANCE
+	apply_stun(1.2, Vector3.ZERO)
+	_spawn_popup("借力滑退 4.5m!", Color(1.0, 0.80, 0.22))
+	boss_feedback.emit("B+LB 借力滑退 4.5m + 1.2s 硬直！（留意头顶激光锁！）", Color(1.0, 0.82, 0.24))
+	impact_hit_received.emit(&"heavy_parry")
 
 
-func apply_stun(duration: float, push_dir: Vector3 = Vector3.ZERO) -> void:
-	if is_defeated or is_claw_carried or state == BossState.CHUTE_FALLING:
+func apply_stun(duration: float, _push_dir: Vector3 = Vector3.ZERO) -> void:
+	if is_defeated or is_claw_carried:
 		return
 	stun_timer = maxf(stun_timer, duration)
 	is_telegraphing = false
 	is_parryable = false
-	if absf(push_dir.x) > 0.05:
-		velocity.x = signf(push_dir.x) * 5.2
+	_bell_pending_after_windup = false
 	_enter_state(BossState.STUNNED, duration)
-
-
-func _check_pending_phase_transition_or_patrol(patrol_dur: float) -> void:
-	if phase == 1 and hp <= PHASE_2_THRESHOLD:
-		_enter_phase_2()
-	else:
-		_enter_state(BossState.PATROL, patrol_dur)
 
 
 func _enter_phase_2() -> void:
 	phase = 2
 	is_telegraphing = false
 	is_parryable = false
+	_bell_pending_after_windup = false
+	_next_move_idx = 0
 	_apply_phase_visuals()
 	_enter_state(BossState.PHASE_TRANSITION, 1.0)
-	_spawn_popup("P2 双爪狂欢!", Color(1.0, 0.34, 0.28))
+	_spawn_popup("P2 超载启动!", Color(1.0, 0.34, 0.20))
 	phase_changed.emit(phase)
-	boss_feedback.emit("半血转阶段！顶灯转绯红，赤红敌爪与彩球全面加速！", Color(1.0, 0.42, 0.32))
+	boss_feedback.emit("半血硬锁 48 HP！进入 P2（仍只 1 只爪 · 槽位每 6s 轮流过载 22 HP！）", Color(1.0, 0.44, 0.28))
 
 
 func _trigger_defeat(drop_x: float) -> void:
@@ -890,25 +1097,29 @@ func _trigger_defeat(drop_x: float) -> void:
 	permanently_defeated = true
 	is_claw_carried = false
 	is_grabbed = false
+	is_kneeling = true
 	is_telegraphing = false
 	is_parryable = false
+	_bell_pending_after_windup = false
 	stun_timer = 0.0
+	_skid_remaining = 0.0
 	velocity = Vector3.ZERO
 	_set_body_collider_disabled(false)
-	global_position = Vector3(clampf(drop_x, -9.0, 9.0), 0.0, 0.0)
+	global_position = Vector3(clampf(drop_x, DECK_MIN_X, DECK_MAX_X), 0.0, 0.0)
 	state = BossState.DEFEATED
-	_defeat_escort_active = true
+	if _eye_mat != null:
+		_eye_mat.albedo_color = Color(0.28, 0.94, 0.56)
+		_eye_mat.emission = Color(0.24, 0.96, 0.54)
+		_eye_mat.emission_energy_multiplier = 2.0
 	if _status_label != null:
-		_status_label.text = "★ 夹宝通关 ★"
-		_status_label.modulate = Color(1.0, 0.92, 0.36)
+		_status_label.text = "✓ 修船机甲 · 绿眸安息"
+		_status_label.modulate = Color(0.46, 0.98, 0.68)
 		_status_label.visible = true
 	if audio_chime != null:
 		audio_chime.play_beetle_pass_sigh()
-		audio_chime.play_jackpot_chime()
 	defeated_signal.emit()
 
 
-## R 秒重打或脱战（未永久通关时）彻底复位
 func force_retry_reset() -> void:
 	hp = MAX_HP
 	max_hp = MAX_HP
@@ -918,24 +1129,30 @@ func force_retry_reset() -> void:
 	is_claw_carried = false
 	is_grabbed = false
 	is_flung = false
-	is_crown_locked = false
+	is_kneeling = false
 	stun_timer = 0.0
 	is_telegraphing = false
 	is_parryable = false
 	attack_weight = &"light"
 	last_damage_dealt = 0
-	carried_kicks_taken = 0
-	chute_slams_taken = 0
-	red_claw_commands_sent = 0
-	gachapon_shots_fired = 0
-	roller_charges_started = 0
+	pit_slams_taken = 0
+	drag_slashes_taken = 0
+	real_bells_rung = 0
+	fake_bells_rung = 0
+	jump_slams_done = 0
+	bulldozer_charges_done = 0
+	wrench_swipes_done = 0
+	welder_shots_fired = 0
+	skids_taken = 0
 	_next_move_idx = 0
 	_hurt_cooldown = 0.0
 	_hurt_flash_timer = 0.0
-	_toss_left = 0
-	_toss_cd = 0.0
-	_popout_vel = Vector3.ZERO
-	_defeat_escort_active = false
+	_welder_left = 0
+	_welder_cd = 0.0
+	_wrench_hit_done = false
+	_skid_remaining = 0.0
+	_bell_pending_after_windup = false
+	_bell_ring_progress = 1.0
 	_facing = -1.0
 	global_position = _home_pos
 	velocity = Vector3.ZERO
@@ -943,7 +1160,7 @@ func force_retry_reset() -> void:
 	if _status_label != null:
 		_status_label.visible = false
 	_apply_phase_visuals()
-	_enter_state(BossState.PATROL, 1.05)
+	_enter_state(BossState.IDLE_STANCE, 0.95)
 	hp_changed.emit(hp, max_hp, phase)
 
 
@@ -956,7 +1173,7 @@ func _set_body_collider_disabled(disabled: bool) -> void:
 func _enter_state(new_state: BossState, duration: float) -> void:
 	state = new_state
 	_state_timer = duration
-	if new_state != BossState.ROLLER_TELEGRAPH and new_state != BossState.ROLLER_CHARGE:
+	if new_state != BossState.WRENCH_WINDUP and new_state != BossState.WRENCH_SWING and new_state != BossState.CHARGE_LASER and new_state != BossState.CHARGE_RUSH:
 		is_telegraphing = false
 		is_parryable = false
 
@@ -967,114 +1184,147 @@ func _face_player() -> void:
 
 
 func _apply_phase_visuals() -> void:
-	if _shell_mat != null:
-		_shell_mat.albedo_color = Color(0.28, 0.78, 0.68) if phase == 1 else Color(0.86, 0.34, 0.36)
-	if _cap_mat != null:
-		_cap_mat.albedo_color = Color(0.18, 0.44, 0.68) if phase == 1 else Color(0.76, 0.16, 0.22)
+	if _torso_mat != null:
+		_torso_mat.albedo_color = Color(0.90, 0.92, 0.94) if phase == 1 else Color(0.86, 0.78, 0.76)
+	if _eye_mat != null and not is_defeated:
+		_eye_mat.albedo_color = Color(1.0, 0.66, 0.14) if phase == 1 else Color(1.0, 0.34, 0.12)
+		_eye_mat.emission = Color(1.0, 0.60, 0.10) if phase == 1 else Color(1.0, 0.24, 0.08)
+		_eye_mat.emission_energy_multiplier = 2.6 if phase == 1 else 3.4
+
+
+func _spawn_bell_ring_vfx(_is_fake: bool) -> void:
+	_bell_ring_progress = 0.0
+
+
+func _spawn_fake_smoke_puff() -> void:
+	var parent_node: Node = get_parent()
+	if parent_node == null:
+		return
+	var sm := SphereMesh.new()
+	sm.radius = 0.34
+	sm.height = 0.68
+	var mat := StandardMaterial3D.new()
+	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	mat.albedo_color = Color(0.42, 0.44, 0.46, 0.85)
+	mat.roughness = 0.95
+	for i in range(4):
+		var puff := MeshInstance3D.new()
+		puff.mesh = sm
+		puff.set_surface_override_material(0, mat)
+		puff.top_level = true
+		parent_node.add_child(puff)
+		puff.global_position = Vector3(global_position.x + _facing * 0.5 + randf_range(-0.4, 0.4), 1.8 + randf_range(-0.2, 0.3), 0.7)
+		var tw := create_tween()
+		tw.set_parallel(true)
+		tw.tween_property(puff, "global_position:y", puff.global_position.y + 1.4, 0.65)
+		tw.tween_property(puff, "scale", Vector3(1.8, 1.8, 1.8), 0.65)
+		tw.tween_property(mat, "albedo_color:a", 0.0, 0.65)
+		tw.chain().tween_callback(puff.queue_free)
 
 
 func _update_visuals(delta: float) -> void:
 	if _visual_root != null:
 		_visual_root.scale.x = 1.0 if _facing >= 0.0 else -1.0
 
-	# 头顶金皇冠钩环在被青蓝光柱锁定时超亮金脉冲！
-	if _crown_ring_mat != null:
-		if is_crown_locked or is_claw_carried:
-			_crown_ring_mat.emission = Color(1.0, 0.96, 0.42)
-			_crown_ring_mat.emission_energy_multiplier = 4.2 + 0.8 * sin(_anim_time * 24.0)
-		else:
-			_crown_ring_mat.emission = Color(1.0, 0.80, 0.22)
-			_crown_ring_mat.emission_energy_multiplier = 1.4
-
-	# 受伤闪白 & 转阶段暖红光
-	if _shell_mat != null:
+	if _torso_mat != null:
 		if _hurt_flash_timer > 0.0:
-			_shell_mat.emission_enabled = true
-			_shell_mat.emission = Color(1.0, 0.92, 0.46)
-			_shell_mat.emission_energy_multiplier = 2.6
-		elif is_claw_carried:
-			_shell_mat.emission_enabled = true
-			_shell_mat.emission = Color(0.32, 0.94, 1.0)
-			_shell_mat.emission_energy_multiplier = 0.55
+			_torso_mat.emission_enabled = true
+			_torso_mat.emission = Color(1.0, 0.92, 0.54)
+			_torso_mat.emission_energy_multiplier = 2.2
 		elif state == BossState.PHASE_TRANSITION:
-			_shell_mat.emission_enabled = true
-			_shell_mat.emission = Color(1.0, 0.28, 0.20)
-			_shell_mat.emission_energy_multiplier = 2.0
+			_torso_mat.emission_enabled = true
+			_torso_mat.emission = Color(1.0, 0.36, 0.14)
+			_torso_mat.emission_energy_multiplier = 1.8
 		else:
-			_shell_mat.emission_enabled = false
+			_torso_mat.emission_enabled = false
 
-	# 机身动作性格：被夹空晃悠摇摆 / 巡逻弹跳 / 蓄力下压
+	# 温和跪地姿态 / 被拖行摇摆 / 巡步微晃
 	if _body_pivot != null:
-		if is_claw_carried:
-			_body_pivot.rotation.z = sin(_anim_time * 14.0) * 0.22
-			_body_pivot.scale = Vector3(0.96, 1.04, 1.0)
-		elif state == BossState.CHUTE_FALLING:
-			_body_pivot.rotation.z += delta * 11.0
-		elif state == BossState.ROLLER_TELEGRAPH:
-			_body_pivot.rotation.z = 0.0
-			_body_pivot.scale = Vector3(1.12, 0.84, 1.0)
-		elif state == BossState.STUNNED:
-			_body_pivot.rotation.z = sin(_anim_time * 9.0) * 0.14
-			_body_pivot.scale = Vector3(1.06, 0.92, 1.0)
-		elif state == BossState.DEFEATED:
-			_body_pivot.rotation.z = lerpf(_body_pivot.rotation.z, 0.0, minf(1.0, delta * 6.0))
-			_body_pivot.scale = Vector3(1.02, 0.94, 1.0)
-		else:
-			var bob: float = absf(sin(_anim_time * 6.0)) * 0.06
-			_body_pivot.rotation.z = lerp_angle(_body_pivot.rotation.z, 0.0, minf(1.0, delta * 12.0))
-			_body_pivot.scale = Vector3(1.0 - bob * 0.5, 1.0 + bob, 1.0)
-
-	# 透明玻璃肚里的 7 颗彩球随被拎/滚动哗啦啦跳动
-	var jiggle: float = 0.20 if is_claw_carried else (0.10 if state == BossState.ROLLER_CHARGE else 0.03)
-	for i in range(_belly_balls.size()):
-		var bp: Vector3 = _belly_base_pos[i]
-		_belly_balls[i].position = bp + Vector3(
-			sin(_anim_time * (14.0 + i * 1.7)) * jiggle,
-			cos(_anim_time * (16.0 + i * 2.1)) * jiggle,
-			0.0
-		)
-
-	# 短手摆动（指挥红爪时高举！）
-	if _arm_l != null and _arm_r != null:
-		if state == BossState.SUMMON_RED_CLAW:
-			_arm_l.rotation.z = 1.25 + sin(_anim_time * 14.0) * 0.18
-			_arm_r.rotation.z = -1.25 - sin(_anim_time * 14.0) * 0.18
+		if is_defeated:
+			_body_pivot.position.y = lerpf(_body_pivot.position.y, -0.58, minf(1.0, delta * 5.0))
+			_body_pivot.rotation.z = lerpf(_body_pivot.rotation.z, -0.18, minf(1.0, delta * 5.0))
+		elif is_kneeling:
+			_body_pivot.position.y = lerpf(_body_pivot.position.y, -0.44, minf(1.0, delta * 12.0))
+			_body_pivot.rotation.z = lerpf(_body_pivot.rotation.z, -0.14, minf(1.0, delta * 12.0))
 		elif is_claw_carried:
-			_arm_l.rotation.z = 0.9 + sin(_anim_time * 24.0) * 0.45
-			_arm_r.rotation.z = -0.9 + cos(_anim_time * 24.0) * 0.45
+			_body_pivot.position.y = lerpf(_body_pivot.position.y, 0.0, minf(1.0, delta * 12.0))
+			_body_pivot.rotation.z = sin(_anim_time * 16.0) * 0.12
+		elif state == BossState.CHARGE_LASER:
+			_body_pivot.position.y = -0.14
+			_body_pivot.rotation.z = -0.12
+		elif state == BossState.STUNNED:
+			_body_pivot.position.y = -0.10
+			_body_pivot.rotation.z = sin(_anim_time * 11.0) * 0.10
 		else:
-			_arm_l.rotation.z = sin(_anim_time * 5.0) * 0.18
-			_arm_r.rotation.z = -sin(_anim_time * 5.0) * 0.18
+			_body_pivot.position.y = lerpf(_body_pivot.position.y, absf(sin(_anim_time * 4.5)) * 0.06, minf(1.0, delta * 10.0))
+			_body_pivot.rotation.z = lerp_angle(_body_pivot.rotation.z, 0.0, minf(1.0, delta * 12.0))
 
-	# 万向小滚轮（被拎在空中疯狂空转！）
-	if _wheel_l != null and _wheel_r != null:
-		var w_spin: float = (-26.0 * delta) if is_claw_carried else (-velocity.x * 2.1 * delta)
-		_wheel_l.rotation.z += w_spin
-		_wheel_r.rotation.z += w_spin
+	if _leg_l != null and _leg_r != null:
+		var walk_amp: float = clampf(absf(velocity.x) / 5.0, 0.0, 1.0) * 0.42
+		if is_defeated or is_kneeling:
+			_leg_l.rotation.z = lerpf(_leg_l.rotation.z, 0.55, minf(1.0, delta * 6.0))
+			_leg_r.rotation.z = lerpf(_leg_r.rotation.z, -0.45, minf(1.0, delta * 6.0))
+		else:
+			_leg_l.rotation.z = sin(_anim_time * 9.0) * walk_amp
+			_leg_r.rotation.z = -sin(_anim_time * 9.0) * walk_amp
+
+	if _arm_wrench != null:
+		if state == BossState.WRENCH_WINDUP:
+			_arm_wrench.rotation.z = lerpf(_arm_wrench.rotation.z, 1.25, minf(1.0, delta * 14.0))
+		elif state == BossState.WRENCH_SWING:
+			_arm_wrench.rotation.z = lerpf(_arm_wrench.rotation.z, -0.95, minf(1.0, delta * 24.0))
+		else:
+			_arm_wrench.rotation.z = lerp_angle(_arm_wrench.rotation.z, sin(_anim_time * 3.0) * 0.10, minf(1.0, delta * 10.0))
+
+	# 推土机冲撞水平红激光（D-83 统一语言）
+	if _laser_line != null:
+		var show_laser: bool = state == BossState.CHARGE_LASER
+		_laser_line.visible = show_laser
+		if show_laser:
+			var beam_len: float = 16.0
+			_laser_line.scale = Vector3(beam_len, 1.0 + 0.35 * sin(_anim_time * 40.0), 1.0)
+			_laser_line.position = Vector3(beam_len * 0.5 + 0.8, 1.35, 0.55)
+
+	# 胸铃金色扩散环
+	if _bell_ring_mesh != null:
+		var active_ring: bool = _bell_ring_progress < 0.99
+		_bell_ring_mesh.visible = active_ring
+		if active_ring:
+			var s: float = lerpf(0.6, 8.2, _bell_ring_progress)
+			_bell_ring_mesh.scale = Vector3(s, s, 1.0)
+			_bell_ring_mat.albedo_color.a = (1.0 - _bell_ring_progress) * 0.92
+
+	if _bell_mat != null:
+		var bell_glow: float = 2.8 if state == BossState.BELL_WINDUP else 0.45
+		_bell_mat.emission_energy_multiplier = bell_glow
+
+	if _warn_halo != null:
+		_warn_halo.visible = state == BossState.WRENCH_WINDUP or state == BossState.WRENCH_SWING
+		if _warn_halo.visible:
+			var ws: float = 1.0 + 0.10 * sin(_anim_time * 24.0)
+			_warn_halo.scale = Vector3(ws, ws, 1.0)
 
 	if _stun_stars != null:
-		_stun_stars.visible = (state == BossState.STUNNED)
+		_stun_stars.visible = state == BossState.STUNNED or state == BossState.KNEEL_STAGGER
 		if _stun_stars.visible:
-			_stun_stars.rotation.y += delta * 6.5
-
-	if _warn_ring != null:
-		_warn_ring.visible = (state == BossState.ROLLER_TELEGRAPH or state == BossState.ROLLER_CHARGE)
-		if _warn_ring.visible:
-			var ws: float = 1.0 + 0.14 * sin(_anim_time * 26.0)
-			_warn_ring.scale = Vector3(ws, ws, 1.0)
+			_stun_stars.rotation.y += delta * 6.0
 
 	if _status_label != null and not is_defeated:
 		if is_claw_carried:
-			_status_label.text = "[X/J 凌空踹 -3!]"
-			_status_label.modulate = Color(1.0, 0.92, 0.28)
+			_status_label.text = "[跳砍 +2 HP!]"
+			_status_label.modulate = Color(1.0, 0.92, 0.30)
 			_status_label.visible = true
-		elif state == BossState.STUNNED:
-			_status_label.text = "眩晕! 快砸红钮!"
-			_status_label.modulate = Color(1.0, 0.92, 0.34)
+		elif state == BossState.CHARGE_LASER:
+			_status_label.text = "[B+LB 借力滑退]"
+			_status_label.modulate = Color(1.0, 0.32, 0.24)
 			_status_label.visible = true
-		elif state == BossState.ROLLER_TELEGRAPH:
+		elif state == BossState.WRENCH_WINDUP:
 			_status_label.text = "[轻 LB 弹反]"
-			_status_label.modulate = Color(1.0, 0.94, 0.42)
+			_status_label.modulate = Color(1.0, 0.96, 0.72)
+			_status_label.visible = true
+		elif state == BossState.STUNNED or state == BossState.KNEEL_STAGGER:
+			_status_label.text = "硬直!"
+			_status_label.modulate = Color(1.0, 0.88, 0.30)
 			_status_label.visible = true
 		else:
 			_status_label.visible = false
@@ -1086,20 +1336,20 @@ func _spawn_popup(text: String, color: Color) -> void:
 		return
 	var lbl := Label3D.new()
 	lbl.text = text
-	lbl.font_size = 42
-	lbl.pixel_size = 0.012
+	lbl.font_size = 40
+	lbl.pixel_size = 0.011
 	lbl.billboard = BaseMaterial3D.BILLBOARD_ENABLED
 	lbl.no_depth_test = true
-	lbl.outline_size = 8
-	lbl.outline_modulate = Color(0.05, 0.06, 0.10, 0.95)
+	lbl.outline_size = 7
+	lbl.outline_modulate = Color(0.04, 0.06, 0.10, 0.95)
 	lbl.modulate = color
 	if _sys_font != null:
 		lbl.font = _sys_font
 	lbl.top_level = true
 	parent_node.add_child(lbl)
-	lbl.global_position = Vector3(global_position.x, global_position.y + 3.25, 0.75)
+	lbl.global_position = Vector3(global_position.x, global_position.y + 3.45, 0.75)
 	var tw := create_tween()
 	tw.set_parallel(true)
-	tw.tween_property(lbl, "global_position:y", lbl.global_position.y + 1.0, 0.85).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
-	tw.tween_property(lbl, "modulate:a", 0.0, 0.85).set_delay(0.28)
+	tw.tween_property(lbl, "global_position:y", lbl.global_position.y + 0.95, 0.80).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+	tw.tween_property(lbl, "modulate:a", 0.0, 0.80).set_delay(0.25)
 	tw.chain().tween_callback(lbl.queue_free)
