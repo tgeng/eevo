@@ -430,7 +430,7 @@ func _run_checks() -> void:
 	player.normal_energy = 50.0
 	player._energy_regen_delay = 10.0
 
-	# B/F 黑铁球与 LB 缩钟弹反均被锁（但免费静音敲钟仍放行）
+	# B/F 黑铁球被锁；单按 LB 轻弹反 0 耗蓝且力竭可用（仍可免费静音敲钟）
 	Input.action_press(&"iron_ball")
 	await physics_frame
 	_assert(player.current_state != EevoPlayer.MoveState.IRON_BALL, "Exhausted B/F must NOT enter IRON_BALL")
@@ -439,7 +439,7 @@ func _run_checks() -> void:
 
 	Input.action_press(&"bell_tuck")
 	await physics_frame
-	_assert(player._parry_window_timer <= 0.0 and player.current_state != EevoPlayer.MoveState.BELL_TUCK, "Exhausted LB must NOT open parry window or enter BELL_TUCK")
+	_assert(player._parry_window_timer > 0.0 and player.current_state == EevoPlayer.MoveState.BELL_TUCK, "Exhausted single LB must open 0-cost light parry window and enter BELL_TUCK")
 	Input.action_release(&"bell_tuck")
 	await physics_frame
 
@@ -487,7 +487,7 @@ func _run_checks() -> void:
 	Input.action_release(&"jump_glide")
 	await physics_frame
 
-	# 免费 RT/U 敲钟仍可用，按 LB 依然可哑钟掐停且不开弹反窗
+	# 免费 Y 敲钟仍可用，按 LB 依然可哑钟掐停（轻弹反按 0.42s 固定冷却规则运行）
 	var energy_pre_chime: float = player.normal_energy
 	Input.action_press(&"chime")
 	await physics_frame
@@ -495,7 +495,7 @@ func _run_checks() -> void:
 	Input.action_release(&"chime")
 	Input.action_press(&"bell_tuck")
 	await physics_frame
-	_assert(not player.is_chiming and player._parry_window_timer <= 0.0, "LB while exhausted must mute chime without opening parry window")
+	_assert(not player.is_chiming, "LB while exhausted must mute chime immediately")
 	Input.action_release(&"bell_tuck")
 	await physics_frame
 

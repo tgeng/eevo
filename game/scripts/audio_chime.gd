@@ -270,8 +270,56 @@ func play_beetle_pass_sigh() -> void:
 	_add_voice(261.6, 220.0, 0.90, 2.4, 0.16, "sine", 0.08, 0.06)
 
 
+## 弹球拨板：轻快清脆短铜拨声（约 0.15s，不发 2.6s 长钟余音）
+func play_flipper_snap() -> void:
+	_add_voice(740.0, 1280.0, 0.09, 26.0, 0.24, "bell", 0.08, 0.0)
+	_add_voice(1480.0, 920.0, 0.14, 24.0, 0.16, "sine", 0.08, 0.01)
+
+
+## 赤铜蘑菇撞柱：五声音阶逐级爬升清鸣（宫→商→角→徵→羽高八度）
+func play_bumper_pentatonic(step: int) -> void:
+	const SCALE: Array[float] = [
+		523.25, # C5
+		587.33, # D5
+		659.25, # E5
+		783.99, # G5
+		880.00, # A5
+		1046.50, # C6
+		1174.66, # D6
+		1318.51, # E6
+		1567.98, # G6
+		1760.00, # A6
+	]
+	var idx: int = clampi(step, 0, SCALE.size() - 1)
+	var freq: float = SCALE[idx]
+	_add_voice(freq, freq * 1.015, 0.22, 11.5, 0.24, "bell", 0.08, 0.0)
+	_add_voice(freq * 2.0, freq * 2.0, 0.14, 16.0, 0.12, "sine", 0.08, 0.0)
+
+
+## B+LB 重钟对撞爆弹：低八度厚铜钟 + 闷鼓底音震响
+func play_heavy_clash_boom() -> void:
+	_add_voice(196.0, 188.0, 0.72, 4.2, 0.38, "bell", 0.08, 0.0)
+	_add_voice(110.0, 58.0, 0.34, 9.5, 0.34, "sine", 0.08, 0.0)
+	_add_voice(587.33, 594.0, 0.48, 6.2, 0.22, "bell", 0.08, 0.02)
+
+
+## 顶棚 JACKPOT 大奖钟：庆典式层叠金钟琶音
+func play_jackpot_chime() -> void:
+	_add_voice(523.25, 523.25, 0.45, 5.5, 0.22, "bell", 0.08, 0.00)
+	_add_voice(659.25, 659.25, 0.45, 5.2, 0.22, "bell", 0.08, 0.06)
+	_add_voice(783.99, 783.99, 0.50, 4.8, 0.24, "bell", 0.08, 0.12)
+	_add_voice(1046.50, 1052.0, 0.85, 3.2, 0.30, "bell", 0.08, 0.18)
+	_add_voice(1567.98, 1575.0, 0.75, 3.8, 0.20, "sine", 0.08, 0.22)
+
+
+## 轻 LB 破钟警示：憋闷咔嚓裂响 + 低嗡提醒改按 B+LB
+func play_guard_break_clack() -> void:
+	_add_voice(360.0, 115.0, 0.18, 19.0, 0.30, "noise", 0.08, 0.0)
+	_add_voice(155.0, 95.0, 0.26, 11.0, 0.28, "sine", 0.08, 0.03)
+
+
 func _add_voice(f0: float, f1: float, dur: float, decay: float, amp: float, mode: String, cutoff: float = 0.08, delay: float = 0.0) -> void:
-	if _voices.size() >= 12:
+	if _voices.size() >= 16:
 		_voices.remove_at(0)
 	_voices.append({
 		"f0": f0,

@@ -1,7 +1,7 @@
 extends Control
 
 ## eevo 原型试玩总菜单（G+E 暖金墨青配色）
-## 打开 Godot 按 F5 即可一键进入 5 个可玩场景，或随时按 F1~F5 / F8 快速切换。
+## 打开 Godot 按 F5 即可一键进入 6 个可玩场景，或随时按 F1~F6 / F8 快速切换。
 
 const ENTRIES: Array[Dictionary] = [
 	{
@@ -39,6 +39,13 @@ const ENTRIES: Array[Dictionary] = [
 		"path": "res://scenes/proto_boss_beetle.tscn",
 		"accent": Color(0.92, 0.50, 0.24),
 	},
+	{
+		"key": "F6",
+		"title": "F6 · #1 Boss「双向弹球狂欢白盒」· 双层弹反对比版（F5 vs F6）",
+		"desc": "单按 LB 轻弹反(0 耗蓝/力竭可用) · B+LB 重钟爆飞双球 · 3 颗五声音阶撞柱 · Y 拍底槽黄铜拨板(0.15s) · 顶棚 JACKPOT 大奖钟 · R 秒重打",
+		"path": "res://scenes/proto_boss_pinball_whitebox.tscn",
+		"accent": Color(0.35, 0.95, 1.0),
+	},
 ]
 
 @onready var list_box: VBoxContainer = $Center/Panel/VBox/ListBox
@@ -60,7 +67,7 @@ func _ready() -> void:
 	for entry in ENTRIES:
 		var btn := Button.new()
 		btn.alignment = HORIZONTAL_ALIGNMENT_LEFT
-		btn.custom_minimum_size = Vector2(960, 84)
+		btn.custom_minimum_size = Vector2(960, 74)
 		var style_normal := StyleBoxFlat.new()
 		style_normal.bg_color = Color(0.08, 0.13, 0.21, 0.92)
 		style_normal.border_width_left = 5
@@ -100,7 +107,7 @@ func _ready() -> void:
 		list_box.add_child(btn)
 
 	if footer_label != null:
-		footer_label.text = "任意场景中随时按 F1~F5 秒切原型，按 F8 返回本菜单 ｜ Python 随机地图测试：python3 tools/seed_gen_poc/generator.py --seed eevo-demo-1"
+		footer_label.text = "任意场景中随时按 F1~F6 秒切原型（F5 vs F6 对比 Boss），按 F8 返回本菜单 ｜ Python 随机地图测试：python3 tools/seed_gen_poc/generator.py --seed eevo-demo-1"
 
 
 func _apply_font_recursive(node: Node, font: Font) -> void:

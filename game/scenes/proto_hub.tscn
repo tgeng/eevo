@@ -50,7 +50,7 @@ theme_override_styles/panel = SubResource("Style_panel")
 
 [node name="VBox" type="VBoxContainer" parent="Center/Panel"]
 layout_mode = 2
-theme_override_constants/separation = 16
+theme_override_constants/separation = 12
 
 [node name="Title" type="Label" parent="Center/Panel/VBox"]
 layout_mode = 2
@@ -62,14 +62,14 @@ text = "eevo · 原型试玩总菜单（Phase 1）"
 layout_mode = 2
 theme_override_colors/font_color = Color(0.76, 0.84, 0.90, 1)
 theme_override_font_size = 16
-text = "点击下方按钮或按对应功能键即可试玩全部 5 个可玩原型（均支持手柄 + 键盘）："
+text = "点击下方按钮或按对应功能键即可试玩全部 6 个可玩原型（均支持手柄 + 键盘）："
 
 [node name="ListBox" type="VBoxContainer" parent="Center/Panel/VBox"]
 layout_mode = 2
-theme_override_constants/separation = 12
+theme_override_constants/separation = 9
 
 [node name="Footer" type="Label" parent="Center/Panel/VBox"]
 layout_mode = 2
 theme_override_colors/font_color = Color(0.62, 0.72, 0.80, 1)
 theme_override_font_size = 14
-text = "任意场景按 F1~F5 秒切原型，按 F8 返回本菜单"
+text = "任意场景按 F1~F6 秒切原型，按 F8 返回本菜单"
