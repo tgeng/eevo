@@ -74,7 +74,7 @@ class FuelCore:
 		_player_ref = player_node
 		_boss_ref = boss_node
 
-	## X/J 抽出：精确沿 ~35° 仰角弧线投向分选炉（0.5g 弹道自然落进炉体！）
+	## X/J 抽出：0.5g 沿 ~35° 仰角弧线投炉；0.0g 失重直接直线射向炉体！
 	func deflect_toward(target_pos: Vector3, angle_deg: float = CORE_DEFLECT_ANGLE_DEG) -> void:
 		is_deflected = true
 		is_player_reflected = true
@@ -82,13 +82,20 @@ class FuelCore:
 		damage = BossFurnace.DEFLECT_CORE_DAMAGE
 		hit_source = &"core_deflect"
 		_life = 4.0
-		var dx: float = target_pos.x - global_position.x
-		var sign_x: float = 1.0 if dx >= 0.0 else -1.0
-		var dist_x: float = maxf(2.0, absf(dx))
-		var theta: float = deg_to_rad(angle_deg)
-		var speed: float = sqrt(dist_x * arena_gravity / maxf(0.2, sin(2.0 * theta)))
-		speed = clampf(speed, 11.5, 22.0)
-		velocity = Vector3(sign_x * cos(theta) * speed, sin(theta) * speed, 0.0)
+		if arena_gravity <= 0.05:
+			var straight: Vector3 = target_pos - global_position
+			straight.z = 0.0
+			if straight.length_squared() < 0.04:
+				straight = Vector3.RIGHT
+			velocity = straight.normalized() * 15.5
+		else:
+			var dx: float = target_pos.x - global_position.x
+			var sign_x: float = 1.0 if dx >= 0.0 else -1.0
+			var dist_x: float = maxf(2.0, absf(dx))
+			var theta: float = deg_to_rad(angle_deg)
+			var speed: float = sqrt(dist_x * arena_gravity / maxf(0.2, sin(2.0 * theta)))
+			speed = clampf(speed, 11.5, 22.0)
+			velocity = Vector3(sign_x * cos(theta) * speed, sin(theta) * speed, 0.0)
 		_spin_rate = 10.5
 
 	func pop_airborne(drift_target_x: float = -3.0) -> void:
@@ -96,7 +103,7 @@ class FuelCore:
 			return
 		var dx: float = clampf(drift_target_x - global_position.x, -6.0, 6.0)
 		velocity.x = dx * 0.85
-		velocity.y = randf_range(9.2, 11.8)
+		velocity.y = randf_range(5.8, 7.6) if arena_gravity <= 0.05 else randf_range(9.2, 11.8)
 		global_position.y = maxf(global_position.y, CORE_FLOOR_Y + 0.14)
 		_spin_rate = 5.5
 
@@ -111,16 +118,17 @@ class FuelCore:
 		if _visual_root != null:
 			_visual_root.rotation.z += delta * _spin_rate
 
-		velocity.y -= arena_gravity * delta
+		if arena_gravity > 0.05:
+			velocity.y -= arena_gravity * delta
 		global_position += velocity * delta
 		global_position.z = 0.0
 
 		# 地面与墙面物理弹性反弹（绝不出界）
 		if global_position.y < CORE_FLOOR_Y:
 			global_position.y = CORE_FLOOR_Y
-			if absf(velocity.y) > 2.2:
-				velocity.y = -velocity.y * 0.48
-				velocity.x *= 0.80
+			if absf(velocity.y) > 2.2 or arena_gravity <= 0.05:
+				velocity.y = -velocity.y * (0.72 if arena_gravity <= 0.05 else 0.48)
+				velocity.x *= (0.94 if arena_gravity <= 0.05 else 0.80)
 				bounce_count += 1
 			else:
 				velocity.y = 0.0
@@ -173,36 +181,62 @@ class FuelCore:
 				core_swallowed.emit(core_kind)
 
 
-## 地面低矮地渣浪（不可吞咽，可起跳躲避或 LB 弹反攒爆槽）
+## 地面低矮地渣浪（严守 D-87：can_parry=false、can_swallow=false，彻底不可弹反，只能按 A 跳躲！）
 class SlagGroundWave:
 	extends EnemyProjectile
 
+	var _pulse_time: float = 0.0
+	var _wave_mesh: MeshInstance3D = null
+
+	func _init() -> void:
+		can_parry = false
+		can_swallow = false
+		damage = 1
+
 	func _ready() -> void:
 		super._ready()
+		can_parry = false
 		can_swallow = false
 		_life = 4.2
 		var col := CollisionShape3D.new()
 		var box := BoxShape3D.new()
-		box.size = Vector3(1.15, 0.72, 1.2)
+		box.size = Vector3(1.22, 0.72, 1.2)
 		col.shape = box
 		add_child(col)
 
-		var mesh_inst := MeshInstance3D.new()
-		mesh_inst.name = "OrbMesh"
-		var bm := BoxMesh.new()
-		bm.size = Vector3(1.15, 0.68, 0.72)
-		mesh_inst.mesh = bm
+		var dir_sign: float = 1.0 if velocity.x >= 0.0 else -1.0
+		_wave_mesh = MeshInstance3D.new()
+		_wave_mesh.name = "OrbMesh"
+		var prism := PrismMesh.new()
+		prism.left_to_right = 0.25 if dir_sign >= 0.0 else 0.75
+		prism.size = Vector3(1.25, 0.78, 0.92)
+		_wave_mesh.mesh = prism
 		var mat := StandardMaterial3D.new()
-		mat.albedo_color = Color(1.0, 0.42, 0.12)
+		mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		mat.albedo_color = Color(1.0, 0.44, 0.12, 0.94)
 		mat.emission_enabled = true
-		mat.emission = Color(1.0, 0.32, 0.06)
-		mat.emission_energy_multiplier = 2.4
-		mesh_inst.set_surface_override_material(0, mat)
-		add_child(mesh_inst)
+		mat.emission = Color(1.0, 0.34, 0.06)
+		mat.emission_energy_multiplier = 2.6
+		_wave_mesh.set_surface_override_material(0, mat)
+		add_child(_wave_mesh)
+
+		var crest := MeshInstance3D.new()
+		var cbm := BoxMesh.new()
+		cbm.size = Vector3(0.18, 0.68, 1.02)
+		crest.mesh = cbm
+		crest.position = Vector3(dir_sign * 0.26, -0.02, 0.04)
+		var cmat := StandardMaterial3D.new()
+		cmat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		cmat.albedo_color = Color(1.0, 0.94, 0.74)
+		crest.set_surface_override_material(0, cmat)
+		add_child(crest)
 
 	func _physics_process(delta: float) -> void:
+		_pulse_time += delta
 		position += velocity * delta
 		position.z = 0.0
+		if _wave_mesh != null:
+			_wave_mesh.scale.y = 0.92 + sin(_pulse_time * 24.0) * 0.09
 		_life -= delta
 		if _life <= 0.0 or absf(position.x) > 15.8:
 			queue_free()
@@ -229,6 +263,11 @@ class SlagGroundWave:
 @onready var jaw_status_label: Label = $HUD/BossBarWrap/Panel/VBox/MetaRow/JawStatusLabel
 @onready var boss_state_label: Label = $HUD/BossBarWrap/Panel/VBox/MetaRow/BossStateLabel
 @onready var retry_button: Button = $HUD/TopRight/RetryButton
+@onready var priority_banner_label: Label = $HUD/PriorityBanner/Panel/BannerLabel
+
+# 环境兼容状态（D-85 / D-92）
+var chamber_gravity: float = CHAMBER_GRAVITY
+var chamber_in_vacuum: bool = false
 
 # 对外可读状态（供冒烟测试与 HUD 查验）
 var jaws_clamping: bool = false
@@ -241,6 +280,7 @@ var valve_pops_count: int = 0
 var cores_deflected_count: int = 0
 var swallowed_core_kind: int = -1
 var d60_core_feeds_count: int = 0
+var opening_demo_played: bool = false
 
 var _prev_retry_down: bool = false
 var _prev_attack_down: bool = false
@@ -266,6 +306,8 @@ var _jaw_mat: StandardMaterial3D
 var _valve_node: Node3D
 var _valve_plate: MeshInstance3D
 var _valve_glow_mat: StandardMaterial3D
+var _demo_root: Node3D
+var _bg_gears: Array[Node3D] = []
 var _active_cores: Array[FuelCore] = []
 var _hp_pips: Array[ColorRect] = []
 var _sys_font: SystemFont
@@ -301,7 +343,10 @@ func _ready() -> void:
 		boss.core_eject_requested.connect(_on_core_eject_requested)
 		boss.cannon_orb_requested.connect(_on_cannon_orb_requested)
 		boss.slag_wave_requested.connect(_on_slag_wave_requested)
+		boss.dual_slag_wave_requested.connect(_on_dual_slag_wave_requested)
 		boss.triple_same_triggered.connect(_on_triple_same_triggered)
+		boss.swallow_intercept_triple_triggered.connect(_on_swallow_intercept_triple_triggered)
+		boss.clamp_window_started.connect(_on_clamp_window_started)
 		boss.rising_chain_triggered.connect(_on_rising_chain_triggered)
 		boss.mismatch_resolved.connect(_on_mismatch_resolved)
 		boss.slot_3_rejected.connect(_on_slot_3_rejected)
@@ -320,9 +365,46 @@ func _ready() -> void:
 		camera.rotation = Vector3.ZERO
 		camera.fov = 42.0
 
+	_demo_root = Node3D.new()
+	_demo_root.name = "OpeningDemoFX"
+	add_child(_demo_root)
+
+	set_chamber_gravity(CHAMBER_GRAVITY)
+	set_vacuum_mode(false)
 	_spawn_opening_cores()
+	_start_opening_demo()
 	_refresh_player_hud()
 	_refresh_boss_hud()
+
+
+## 环境兼容接口（D-85 / D-92）：调节舱室重力（单位 m/s²；0.0 = 失重，17.0 = 0.5g，34.0 = 1.0g）
+func set_chamber_gravity(g: float) -> void:
+	chamber_gravity = maxf(0.0, g)
+	if player != null:
+		player.gravity_strength = chamber_gravity
+	if boss != null:
+		boss.arena_gravity = chamber_gravity
+	for c in _active_cores:
+		if c != null and is_instance_valid(c):
+			c.arena_gravity = chamber_gravity
+	_refresh_player_hud()
+
+
+## 环境兼容接口（D-85 / D-79 / D-92）：切换舱室真空模式
+func set_vacuum_mode(vac: bool) -> void:
+	chamber_in_vacuum = vac
+	if player != null:
+		if player.has_method("set_in_vacuum"):
+			player.set_in_vacuum(vac)
+		else:
+			player.in_vacuum = vac
+	_refresh_player_hud()
+
+
+func _env_badge_text() -> String:
+	var g_ratio: float = chamber_gravity / 34.0
+	var g_label: String = "0.0g 失重" if g_ratio <= 0.02 else ("%.2fg" % g_ratio if absf(g_ratio - 0.5) > 0.05 and absf(g_ratio - 1.0) > 0.05 else ("0.5g" if absf(g_ratio - 0.5) <= 0.05 else "1.0g"))
+	return "%s · %s" % [g_label, "真空" if chamber_in_vacuum else "增压"]
 
 
 func _exit_tree() -> void:
@@ -391,6 +473,7 @@ func _physics_process(delta: float) -> void:
 	_check_swallowed_core_hits()
 	_update_crushing_jaws(delta)
 	_update_valve_visuals(delta)
+	_update_bg_gears(delta)
 	_update_camera_shake(delta)
 	_refresh_boss_hud()
 
@@ -462,6 +545,69 @@ func _build_warm_amber_chamber() -> void:
 		rail.position = Vector3(1.2, 0.07, rz)
 		rail.set_surface_override_material(0, brass_rail_mat)
 		decor_root.add_child(rail)
+
+	# 埋地黄铜导压管（视觉连接排渣弹簧阀 → 全场地面格栅，解释为何压阀弹起全厅芯）
+	var manifold := MeshInstance3D.new()
+	var mfm := BoxMesh.new()
+	mfm.size = Vector3(22.0, 0.08, 0.36)
+	manifold.mesh = mfm
+	manifold.position = Vector3(0.0, 0.03, 1.32)
+	manifold.set_surface_override_material(0, brass_rail_mat)
+	decor_root.add_child(manifold)
+
+	# 远景缓转离心大飞轮（烘托工业机械舱纵深）
+	_bg_gears.clear()
+	var gear_configs: Array[Dictionary] = [
+		{"pos": Vector3(-8.6, 10.6, -4.15), "r": 3.4},
+		{"pos": Vector3(9.4, 9.8, -4.20), "r": 3.9},
+	]
+	for cfg in gear_configs:
+		var pivot := Node3D.new()
+		pivot.position = cfg["pos"] as Vector3
+		decor_root.add_child(pivot)
+		var r_val: float = float(cfg["r"])
+		var rim := MeshInstance3D.new()
+		var tm := TorusMesh.new()
+		tm.inner_radius = r_val - 0.32
+		tm.outer_radius = r_val
+		tm.rings = 28
+		tm.ring_segments = 8
+		rim.mesh = tm
+		rim.rotation = Vector3(PI * 0.5, 0.0, 0.0)
+		rim.set_surface_override_material(0, rib_mat)
+		pivot.add_child(rim)
+		for s in range(4):
+			var spoke := MeshInstance3D.new()
+			var spm := BoxMesh.new()
+			spm.size = Vector3(r_val * 1.92, 0.24, 0.22)
+			spoke.mesh = spm
+			spoke.rotation = Vector3(0.0, 0.0, float(s) * PI * 0.25)
+			spoke.set_surface_override_material(0, rib_mat)
+			pivot.add_child(spoke)
+		_bg_gears.append(pivot)
+
+	# 暖琥珀天窗斜光束（柔和氛围纵深，不遮前景）
+	var beam_mat := StandardMaterial3D.new()
+	beam_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	beam_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	beam_mat.albedo_color = Color(1.0, 0.80, 0.40, 0.045)
+	for bx in [-7.5, 1.5, 9.0]:
+		var beam := MeshInstance3D.new()
+		var bm := BoxMesh.new()
+		bm.size = Vector3(3.2, 22.0, 0.1)
+		beam.mesh = bm
+		beam.position = Vector3(bx, 9.5, -2.6)
+		beam.rotation = Vector3(0.0, 0.0, -0.22)
+		beam.set_surface_override_material(0, beam_mat)
+		decor_root.add_child(beam)
+
+
+func _update_bg_gears(delta: float) -> void:
+	for i in range(_bg_gears.size()):
+		var g: Node3D = _bg_gears[i]
+		if g != null:
+			var speed: float = (0.14 if i == 0 else -0.11) * (1.55 if (boss != null and boss.phase == 2 and not boss.is_defeated) else (0.15 if (boss != null and boss.is_defeated) else 1.0))
+			g.rotation.z += delta * speed
 
 
 ## 搭建左右锯齿白瓷安全防爆压壁（三同相合夹鼓炉 1.8s + 防止贴边龟缩）
@@ -548,6 +694,22 @@ func _build_slag_spring_valve() -> void:
 	_valve_plate.set_surface_override_material(0, _valve_glow_mat)
 	_valve_node.add_child(_valve_plate)
 
+	# 两侧黄铜导压弹簧圈提示（纯粹视觉机械感）
+	var coil_mat := StandardMaterial3D.new()
+	coil_mat.albedo_color = Color(0.55, 0.42, 0.22)
+	coil_mat.metallic = 0.8
+	coil_mat.roughness = 0.35
+	for cx in [-2.2, 2.2]:
+		var coil := MeshInstance3D.new()
+		var tm := TorusMesh.new()
+		tm.inner_radius = 0.30
+		tm.outer_radius = 0.40
+		coil.mesh = tm
+		coil.rotation = Vector3(PI * 0.5, 0.0, 0.0)
+		coil.position = Vector3(cx, 0.05, 0.0)
+		coil.set_surface_override_material(0, coil_mat)
+		_valve_node.add_child(coil)
+
 	var lbl := Label3D.new()
 	lbl.position = Vector3(0.0, 0.58, 1.1)
 	lbl.billboard = BaseMaterial3D.BILLBOARD_ENABLED
@@ -568,6 +730,46 @@ func _spawn_opening_cores() -> void:
 	spawn_fuel_core(BossFurnace.CORE_CYAN_HEX, Vector3(-0.8, 2.1, 0.0), Vector3(-1.4, 1.8, 0.0))
 
 
+## 开场 1.4s 无害视觉演示：4 颗光点沿 35° 抛物线滑向进料漏斗 + 压壁轻颤示意合夹（不改血量与槽位）
+func _start_opening_demo() -> void:
+	if _demo_root == null or opening_demo_played:
+		return
+	opening_demo_played = true
+	var p_start := Vector3(-4.2, 1.0, 0.8)
+	var p_end: Vector3 = (boss.global_position + Vector3(-2.45, 1.85, 0.8)) if boss != null else Vector3(1.75, 1.85, 0.8)
+	for i in range(4):
+		var dot := MeshInstance3D.new()
+		var sm := SphereMesh.new()
+		sm.radius = 0.16
+		sm.height = 0.32
+		dot.mesh = sm
+		var mat := StandardMaterial3D.new()
+		mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		mat.albedo_color = Color(1.0, 0.82, 0.28, 0.90)
+		dot.set_surface_override_material(0, mat)
+		_demo_root.add_child(dot)
+		dot.global_position = p_start
+		var delay: float = float(i) * 0.18
+		var tw := dot.create_tween()
+		tw.tween_interval(delay)
+		tw.tween_method(func(t: float) -> void:
+			if not is_instance_valid(dot):
+				return
+			var mid: Vector3 = p_start.lerp(p_end, t)
+			mid.y += sin(t * PI) * 2.2
+			dot.global_position = mid
+			mat.albedo_color.a = (1.0 - t * 0.75) * 0.92
+		, 0.0, 1.0, 0.78)
+		tw.tween_callback(dot.queue_free)
+
+	# 压壁无害干式小合拢试机（只动 0.75m 立即弹回，一眼看懂左右压壁能合夹！）
+	jaw_l_x = -JAW_IDLE_X + 0.75
+	jaw_r_x = JAW_IDLE_X - 0.75
+	_spawn_burst_ring(Vector3(-JAW_IDLE_X + 1.3, 2.2, 0.6), Color(1.0, 0.92, 0.76), 1.6, 0.35)
+	_spawn_burst_ring(Vector3(JAW_IDLE_X - 1.3, 2.2, 0.6), Color(1.0, 0.92, 0.76), 1.6, 0.35)
+
+
 func spawn_fuel_core(kind: int, origin: Vector3, launch_vel: Vector3) -> FuelCore:
 	_prune_core_list()
 	if _active_cores.size() >= CORE_MAX_ACTIVE:
@@ -577,7 +779,7 @@ func spawn_fuel_core(kind: int, origin: Vector3, launch_vel: Vector3) -> FuelCor
 
 	var core := FuelCore.new()
 	core.core_kind = kind
-	core.arena_gravity = CHAMBER_GRAVITY
+	core.arena_gravity = chamber_gravity
 	core.velocity = launch_vel
 	core.set_refs(player, boss)
 	core.core_swallowed.connect(_on_fuel_core_swallowed)
@@ -636,24 +838,33 @@ func trigger_slag_spring_valve() -> int:
 func _update_valve_visuals(delta: float) -> void:
 	if _valve_plate != null:
 		_valve_plate.position.y = move_toward(_valve_plate.position.y, 0.11, 2.2 * delta)
+	if _valve_glow_mat != null:
+		var ready_pulse: bool = _has_floor_stranded_core()
+		_valve_glow_mat.emission_energy_multiplier = (0.95 + 0.55 * sin(_anim_time * 7.5)) if ready_pulse else 0.30
 
 
-## X/J 抽飞近身几何燃料芯（~35° 投向炉体，3 HP）；退货窗贴炉时优先退第 3 槽！
+## X/J 抽飞近身几何燃料芯（~35° 投炉，3 HP）；退货窗贴炉时优先退第 3 槽，背对远处芯不误吸！
 func _try_whip_deflect_core() -> bool:
 	if player == null or boss == null or boss.is_defeated:
 		return false
 	if boss.slot_reject_active and absf(player.global_position.x - boss.global_position.x) <= BossFurnace.HIT_HALF_EXTENTS.x + 2.4:
 		return false
 	var p_pos := player.global_position
+	var p_facing: float = player.facing if absf(player.facing) > 0.05 else 1.0
 	var best: FuelCore = null
 	var best_d: float = WHIP_CORE_REACH
 	for c in _active_cores:
 		if c == null or not is_instance_valid(c) or c.is_deflected:
 			continue
 		var d: float = p_pos.distance_to(c.global_position)
-		if d <= best_d:
-			best_d = d
-			best = c
+		if d > best_d:
+			continue
+		var dx_from_player: float = c.global_position.x - p_pos.x
+		# 避免背向挥鞭时把身后远处的芯误吸投炉，但允许极近身重叠抽击
+		if dx_from_player * p_facing < -0.55 and d > 1.05:
+			continue
+		best_d = d
+		best = c
 	if best == null:
 		return false
 	best.deflect_toward(boss.get_hit_center(), CORE_DEFLECT_ANGLE_DEG)
@@ -661,12 +872,14 @@ func _try_whip_deflect_core() -> bool:
 	if audio_chime != null:
 		audio_chime.play_whip_slash()
 	_spawn_burst_ring(best.global_position + Vector3(0.0, 0.0, 0.4), BossFurnace.get_core_color(best.core_kind), 1.4, 0.18)
-	_show_toast("抽飞【%s】35° 投炉！（3 HP）" % BossFurnace.get_core_name(best.core_kind), BossFurnace.get_core_color(best.core_kind))
+	_show_toast("抽飞【%s】35° 投炉！（3 伤）" % BossFurnace.get_core_name(best.core_kind), BossFurnace.get_core_color(best.core_kind))
 	return true
 
 
 func _on_child_entered_tree(node: Node) -> void:
 	if node is EnemyProjectile and not (node is FuelCore) and not (node is SlagGroundWave):
+		# 同步兜底一次，防止贴脸瞬发导致 call_deferred 错过首帧碰撞判定
+		_tag_reflected_projectile(node)
 		call_deferred("_tag_reflected_projectile", node)
 
 
@@ -690,7 +903,7 @@ func _tag_reflected_projectile(node: Node) -> void:
 
 func _on_fuel_core_swallowed(core_kind: int) -> void:
 	swallowed_core_kind = core_kind
-	_show_toast("D-60 吞入【%s %s】！瞄准分选炉反吐！" % [BossFurnace.get_core_symbol(core_kind), BossFurnace.get_core_name(core_kind)], BossFurnace.get_core_color(core_kind))
+	_show_toast("吞入【%s %s】！瞄准炉口反吐（第 3 槽同相截胡 +2 暴击！）" % [BossFurnace.get_core_symbol(core_kind), BossFurnace.get_core_name(core_kind)], BossFurnace.get_core_color(core_kind))
 
 
 func _on_player_entered_swallow() -> void:
@@ -711,7 +924,7 @@ func _on_player_entered_swallow() -> void:
 		swallowed_core_kind = best.core_kind
 
 
-## 监测标准 D-60 吐出的几何燃料芯进入分选炉体（避免误按普通 2 伤子弹处理）
+## 监测标准吞弹反吐出的几何燃料芯进入分选炉体（标注 is_swallow_intercept=true 触发玉瓷截胡暴击！）
 func _check_swallowed_core_hits() -> void:
 	if boss == null or boss.is_defeated:
 		return
@@ -730,7 +943,7 @@ func _check_swallowed_core_hits() -> void:
 		if absf(proj.global_position.x - bc.x) <= bh.x + 0.65 and absf(proj.global_position.y - bc.y) <= bh.y + 0.65:
 			var kind: int = int(proj.get_meta(&"furnace_core_kind"))
 			d60_core_feeds_count += 1
-			boss.feed_core(kind, 0)
+			boss.feed_core(kind, 0, true)
 			proj.queue_free()
 
 
@@ -826,12 +1039,35 @@ func _on_slag_wave_requested(origin: Vector3, dir_x: float) -> void:
 	wave.global_position = Vector3(origin.x, origin.y, 0.0)
 
 
-func _on_triple_same_triggered(core_kind: int, _clamp_damage: int) -> void:
-	jaws_clamping = true
-	jaw_clamp_timer = BossFurnace.CLAMP_SOFT_ARMOR_DURATION
-	jaw_clamp_count += 1
+func _on_dual_slag_wave_requested(origin: Vector3) -> void:
+	_on_slag_wave_requested(origin + Vector3(-2.1, 0.0, 0.0), -1.0)
+	_on_slag_wave_requested(origin + Vector3(2.1, 0.0, 0.0), 1.0)
+
+
+func _on_triple_same_triggered(core_kind: int, _clamp_damage: int, defer_for_phase: bool) -> void:
+	if not defer_for_phase:
+		jaws_clamping = true
+		jaw_clamp_timer = BossFurnace.CLAMP_SOFT_ARMOR_DURATION
+		jaw_clamp_count += 1
+	else:
+		# P1→P2 半血锁线：压壁先颤动预警，真正闭合等转阶段完结时由 clamp_window_started 精确触发！
+		jaw_l_x = -JAW_IDLE_X + 1.4
+		jaw_r_x = JAW_IDLE_X - 1.4
 	_spawn_burst_ring(boss.get_hit_center() + Vector3(0.0, 0.0, 0.9), BossFurnace.get_core_color(core_kind), 5.2, 0.44)
 	_trigger_flash(Color(1.0, 0.92, 0.66, 0.34))
+
+
+func _on_swallow_intercept_triple_triggered(core_kind: int) -> void:
+	_spawn_burst_ring(boss.get_hit_center() + Vector3(0.0, 0.0, 1.05), Color(0.54, 1.0, 0.96), 6.6, 0.50)
+	_spawn_burst_ring(boss.get_hit_center() + Vector3(0.0, 0.0, 1.15), BossFurnace.get_core_color(core_kind), 4.4, 0.36)
+	_trigger_flash(Color(0.86, 1.0, 0.98, 0.44))
+
+
+func _on_clamp_window_started(duration: float) -> void:
+	if not jaws_clamping:
+		jaw_clamp_count += 1
+	jaws_clamping = true
+	jaw_clamp_timer = duration
 
 
 func _on_rising_chain_triggered() -> void:
@@ -839,23 +1075,51 @@ func _on_rising_chain_triggered() -> void:
 	_trigger_flash(Color(1.0, 0.86, 0.38, 0.22))
 
 
-func _on_mismatch_resolved(origin: Vector3) -> void:
-	# 黑烟脉冲 + 1 颗热渣弹
-	_spawn_burst_ring(origin + Vector3(0.0, 0.0, 0.5), Color(0.24, 0.22, 0.22), 2.8, 0.42)
-	_on_slag_wave_requested(Vector3(boss.global_position.x - 2.2, 0.35, 0.0), -1.0)
+func _on_mismatch_resolved(_origin: Vector3) -> void:
+	# 3 口槽窗齐冒黑烟柱（直观归因“混烧错配”）+ 朝玩家侧喷 1 道地渣浪
+	var bx: float = boss.global_position.x if boss != null else 0.0
+	for sx in [-0.96, 0.0, 0.96]:
+		_spawn_smoke_puff(Vector3(bx + sx, 2.25, 1.45))
+	var side: float = 1.0 if (player != null and player.global_position.x > bx + 0.35) else -1.0
+	_on_slag_wave_requested(Vector3(bx + 2.2 * side, 0.35, 0.0), side)
+
+
+func _spawn_smoke_puff(world_pos: Vector3) -> void:
+	var puff := MeshInstance3D.new()
+	var sm := SphereMesh.new()
+	sm.radius = 0.42
+	sm.height = 0.84
+	puff.mesh = sm
+	var mat := StandardMaterial3D.new()
+	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	mat.albedo_color = Color(0.18, 0.16, 0.15, 0.92)
+	puff.set_surface_override_material(0, mat)
+	add_child(puff)
+	puff.global_position = world_pos
+	var tw := puff.create_tween()
+	tw.set_parallel(true)
+	tw.tween_property(puff, "global_position:y", world_pos.y + 3.2, 0.72).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+	tw.tween_property(puff, "scale", Vector3(2.0, 2.0, 1.4), 0.72)
+	tw.tween_property(mat, "albedo_color:a", 0.0, 0.72)
+	tw.chain().tween_callback(puff.queue_free)
 
 
 func _on_slot_3_rejected(core_kind: int, origin: Vector3) -> void:
-	spawn_fuel_core(core_kind, origin, Vector3(-7.6, 6.2, 0.0))
+	var bx: float = boss.global_position.x if boss != null else 0.0
+	var side: float = 1.0 if (player != null and player.global_position.x > bx + 0.35) else -1.0
+	spawn_fuel_core(core_kind, origin, Vector3(7.6 * side, 6.2, 0.0))
 
 
 func _on_pressure_ruptured(origin: Vector3, complementary_kinds: Array) -> void:
+	var bx: float = boss.global_position.x if boss != null else 0.0
+	var side: float = 1.0 if (player != null and player.global_position.x > bx + 0.35) else -1.0
 	_spawn_burst_ring(origin + Vector3(0.0, 0.0, 0.6), Color(1.0, 0.90, 0.32), 4.2, 0.38)
 	for i in range(complementary_kinds.size()):
 		var k: int = int(complementary_kinds[i])
-		var vx: float = -4.2 - float(i) * 2.4
+		var vx: float = (4.2 + float(i) * 2.4) * side
 		var vy: float = 8.4 + float(i % 2) * 1.4
-		spawn_fuel_core(k, origin + Vector3(-0.3 * float(i), 0.2, 0.0), Vector3(vx, vy, 0.0))
+		spawn_fuel_core(k, origin + Vector3(0.3 * float(i) * side, 0.2, 0.0), Vector3(vx, vy, 0.0))
 
 
 func _on_boss_hp_changed(_hp_left: int, _max_hp_val: int, _phase_val: int) -> void:
@@ -910,12 +1174,20 @@ func reset_fight() -> void:
 	if hall_light != null:
 		hall_light.light_color = Color(1.0, 0.88, 0.68)
 
+	if _demo_root != null:
+		for ch in _demo_root.get_children():
+			ch.queue_free()
+
 	if player != null:
 		player.reset_for_playground(PLAYER_START_POS)
-		player.gravity_strength = CHAMBER_GRAVITY
-		player.in_vacuum = false
+		player.gravity_strength = chamber_gravity
+		if player.has_method("set_in_vacuum"):
+			player.set_in_vacuum(chamber_in_vacuum)
+		else:
+			player.in_vacuum = chamber_in_vacuum
 
 	if boss != null:
+		boss.arena_gravity = chamber_gravity
 		boss.reset_boss(BOSS_START_POS)
 
 	if _jaw_l_node != null:
@@ -957,7 +1229,7 @@ func _refresh_player_hud() -> void:
 	if overcharge_text != null:
 		overcharge_text.text = "爆槽 %.1f / %d（LT 万能芯）" % [player.overcharge_energy / 100.0, player.overcharge_max]
 	if state_label != null:
-		state_label.text = "状态：%s · 0.5g 增压" % player.get_state_label_text()
+		state_label.text = "状态：%s · %s" % [player.get_state_label_text(), _env_badge_text()]
 
 
 func _refresh_boss_hud() -> void:
@@ -997,6 +1269,22 @@ func _refresh_boss_hud() -> void:
 			boss_state_label.text = "泄压硬直中"
 		else:
 			boss_state_label.text = "离心分选中"
+	if priority_banner_label != null:
+		if boss.is_defeated:
+			priority_banner_label.text = "曜枢分选炉已停机归位 · 按 R 重打"
+			priority_banner_label.modulate = Color(0.54, 0.96, 0.72)
+		elif boss.slot_reject_active:
+			priority_banner_label.text = "快！X/J 砍炉退掉第 3 槽，保住前 2 槽（%.1fs）" % boss.slot_reject_timer
+			priority_banner_label.modulate = Color(1.0, 0.80, 0.28)
+		elif boss.state == BossFurnace.BossState.PRESSURE_LASER or boss.state == BossFurnace.BossState.PRESSURE_RUSH:
+			priority_banner_label.text = "红激光重冲！B+LB 震裂泄压阀喷出 3 颗新芯"
+			priority_banner_label.modulate = Color(1.0, 0.44, 0.30)
+		elif jaws_clamping or boss.clamp_vulnerable_timer > 0.0:
+			priority_banner_label.text = "双壁合夹软甲！放心贴脸 X/J 连斩（3 伤/刀）"
+			priority_banner_label.modulate = Color(0.46, 0.98, 0.94)
+		else:
+			priority_banner_label.text = "优先：X/J 抽燃料芯投炉（三同合夹 20~24 伤 / 升阶 12 伤）"
+			priority_banner_label.modulate = Color(1.0, 0.90, 0.56)
 
 
 func _show_toast(message: String, accent_color: Color = Color(1.0, 0.86, 0.34)) -> void:
@@ -1069,7 +1357,7 @@ func _spawn_burst_ring(world_pos: Vector3, col: Color, target_scale: float, dur:
 	add_child(ring)
 	ring.global_position = world_pos
 	ring.scale = Vector3(0.3, 0.3, 0.3)
-	var tw := create_tween()
+	var tw := ring.create_tween()
 	tw.set_parallel(true)
 	tw.tween_property(ring, "scale", Vector3(target_scale, target_scale, 1.0), dur).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
 	tw.tween_property(mat, "albedo_color:a", 0.0, dur)
