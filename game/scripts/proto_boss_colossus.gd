@@ -21,11 +21,13 @@ const ARENA_MAX_X: float = 17.0
 const ARENA_MIN_Y: float = 0.0
 const ARENA_MAX_Y: float = 18.0
 const PLAYER_START_POS := Vector3(-8.8, 3.8, 0.0)
-const BOSS_START_POS := Vector3(3.2, 5.4, 0.0)
+const BOSS_START_POS := Vector3(3.2, 4.6, 0.0)
 const DOOR_POS := Vector3(-14.6, 1.8, 0.0)
 const GRAVITY_BASE_1G: float = 34.0
 const GRAVITY_OUTER_STRENGTH: float = 54.0 # 2.0g 重压体感，同时保留可跳砸胸栓能力
 const D48_ANIM_DURATION: float = 1.15
+const CONTROL_ROOM_SLOW_SCALE: float = 0.22
+const VENT_GUST_DURATION: float = 2.4
 
 const SLOT_LABELS: Array[String] = [
 	"核心 0.0g 增压",
@@ -115,6 +117,7 @@ class ArkSchematicCanvas extends Control:
 @onready var pins_status_label: Label = $HUD/BossBarWrap/Panel/VBox/MetaRow/PinsStatusLabel
 @onready var topology_status_label: Label = $HUD/BossBarWrap/Panel/VBox/MetaRow/TopologyStatusLabel
 @onready var boss_state_label: Label = $HUD/BossBarWrap/Panel/VBox/MetaRow/BossStateLabel
+@onready var priority_label: Label = $HUD/PriorityBanner/Panel/PriorityLabel
 @onready var control_btn: Button = $HUD/TopRight/ButtonRow/ControlButton
 @onready var retry_button: Button = $HUD/TopRight/ButtonRow/RetryButton
 @onready var control_overlay: PanelContainer = $HUD/ControlRoomOverlay
@@ -141,27 +144,42 @@ var d48_claw_anim_active: bool = false
 var d48_claw_anim_timer: float = 0.0
 var d48_claw_progress: float = 0.0
 var player_in_door_zone: bool = false
+var vent_gust_timer: float = 0.0
+var thermal_burst_progress: float = 1.0
 
 var _d48_claw_l: Node3D
 var _d48_claw_r: Node3D
 var _d48_claw_mat: StandardMaterial3D
+var _breach_shutter_l: MeshInstance3D
+var _breach_shutter_r: MeshInstance3D
+var _coolant_mats: Array[StandardMaterial3D] = []
+var _gravity_piston_mats: Array[StandardMaterial3D] = []
+var _gravity_pistons: Array[MeshInstance3D] = []
+var _ark_spoke_root: Node3D
+var _thermal_ring: MeshInstance3D
+var _thermal_ring_mat: StandardMaterial3D
+var _energy_orbs: Array[EnergyOrb] = []
 var _schematic: ArkSchematicCanvas
 var _wind_streaks: Array[MeshInstance3D] = []
 var _hp_pips: Array[ColorRect] = []
 var _sys_font: SystemFont
 var _prev_retry_down: bool = false
-var _prev_ultimate_down: bool = false
 var _toast_timer: float = 0.0
 var _shake_timer: float = 0.0
 var _shake_duration: float = 0.0
 var _shake_strength: float = 0.0
 var _hitstop_active: bool = false
+var _hitstop_gen: int = 0
 var _anim_time: float = 0.0
+var _last_real_usec: int = 0
 
 
 func _ready() -> void:
 	_sys_font = _create_cjk_system_font()
+	_last_real_usec = Time.get_ticks_usec()
 	_build_ark_decor_and_d48_claws()
+	_build_arena_topology_props()
+	_build_grapple_and_orbs()
 	_build_wind_streaks()
 	_build_schematic_canvas()
 	_build_hp_pips()
@@ -188,6 +206,7 @@ func _ready() -> void:
 		boss.camera_shake_requested.connect(_on_camera_shake)
 		boss.hitstop_requested.connect(_on_hitstop)
 		boss.spawn_orb_requested.connect(_spawn_molten_core_orb)
+		boss.spawn_ground_waves_requested.connect(_spawn_ground_waves)
 		boss.defeated_signal.connect(_on_boss_defeated)
 		boss.wake_up()
 
@@ -219,7 +238,7 @@ func _ready() -> void:
 	set_control_room_open(false)
 	_refresh_player_hud()
 	_refresh_boss_hud()
-	_show_toast("15 · 拼船巨像：按 [Tab] 或进左侧金门开控制室挪舱！破口灭火 → [T] 热震裂壳 → 3 栓 → 外环 2.0g 压扁！", Color(1.0, 0.90, 0.42))
+	_show_toast("按 [Tab] 或 [1/2/3] 操控双巨爪挪舱！", Color(1.0, 0.90, 0.42))
 
 
 func _exit_tree() -> void:
@@ -252,8 +271,11 @@ func _unhandled_input(event: InputEvent) -> void:
 
 
 func _physics_process(delta: float) -> void:
+	var now_usec: int = Time.get_ticks_usec()
+	var real_dt: float = clampf(float(now_usec - _last_real_usec) / 1000000.0, 0.0, 0.08)
+	_last_real_usec = now_usec
 	_anim_time += delta
-	_toast_timer = maxf(0.0, _toast_timer - delta)
+	_toast_timer = maxf(0.0, _toast_timer - real_dt)
 	if _toast_timer <= 0.0 and toast_label != null and toast_label.text != "":
 		toast_label.text = ""
 
@@ -264,24 +286,18 @@ func _physics_process(delta: float) -> void:
 		return
 	_prev_retry_down = r_down
 
-	# LT 爆槽补充（若玩家持有爆槽直接打 Boss 5 HP，补充 2–5 HP 手感）
-	var u_down: bool = Input.is_action_pressed(&"ultimate")
-	var u_just: bool = u_down and not _prev_ultimate_down
-	_prev_ultimate_down = u_down
-	if u_just and player != null and player.overcharge_energy >= 100.0 and boss != null and not boss.is_defeated:
-		if boss.global_position.distance_to(player.global_position) <= 10.5:
-			boss.take_damage(BossColossus.LT_DAMAGE, (boss.global_position - player.global_position).normalized(), true, true, &"lt_burst")
+	# LT/Q 爆槽大招完全交由 eevo_player.gd 原生结算（避免重复扣血双触发 bug）
 
 	# D-60 真时停时冻结舞台
 	if player != null and player.has_swallowed_projectile:
-		_update_camera_shake(delta)
+		_update_camera_shake(real_dt)
 		return
 
-	_tick_d48_claws(delta)
+	_tick_d48_claws(real_dt if control_room_open else delta)
 	_tick_wind_effects(delta)
 	_tick_player_reflected_pin_hits()
-	_update_environment_visuals(delta)
-	_update_camera_shake(delta)
+	_update_environment_visuals(real_dt if control_room_open else delta)
+	_update_camera_shake(real_dt)
 	_refresh_boss_hud()
 	_refresh_player_hud()
 
@@ -310,6 +326,35 @@ func _build_ark_decor_and_d48_claws() -> void:
 		ring.rotation = Vector3(PI * 0.5, 0.0, 0.0)
 		ring.set_surface_override_material(0, ring_mat)
 		decor_root.add_child(ring)
+
+	# 背景方舟轮毂桁架辐条与星海点缀
+	_ark_spoke_root = Node3D.new()
+	_ark_spoke_root.name = "ArkSpokes"
+	_ark_spoke_root.position = Vector3(0.0, 8.2, -4.45)
+	decor_root.add_child(_ark_spoke_root)
+	var spoke_m := BoxMesh.new()
+	spoke_m.size = Vector3(0.32, 31.2, 0.25)
+	for si in range(4):
+		var sp := MeshInstance3D.new()
+		sp.mesh = spoke_m
+		sp.rotation = Vector3(0.0, 0.0, float(si) * PI * 0.25)
+		sp.set_surface_override_material(0, ring_mat)
+		_ark_spoke_root.add_child(sp)
+
+	var star_mat := StandardMaterial3D.new()
+	star_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	star_mat.albedo_color = Color(0.95, 0.96, 1.0, 0.85)
+	var star_m := SphereMesh.new()
+	star_m.radius = 0.08
+	star_m.height = 0.16
+	for st in range(28):
+		var star := MeshInstance3D.new()
+		star.mesh = star_m
+		var sx: float = -16.0 + fmod(float(st) * 7.31, 32.0)
+		var sy: float = 2.0 + fmod(float(st) * 4.87, 15.0)
+		star.position = Vector3(sx, sy, -4.9)
+		star.set_surface_override_material(0, star_mat)
+		decor_root.add_child(star)
 
 	# 3D D-48 双巨爪（左右窗外可见，切换拓扑槽位时合拢夹住并滑移舱室！）
 	_d48_claw_mat = StandardMaterial3D.new()
@@ -354,6 +399,171 @@ func _build_d48_claw_arm(side: float) -> Node3D:
 	return root
 
 
+func _build_arena_topology_props() -> void:
+	if decor_root == null:
+		return
+	# 1. 顶部太空破口虹膜闸门（切 [2] 破口真空时向两侧拉开，露出深空泄压！）
+	var shutter_mat := StandardMaterial3D.new()
+	shutter_mat.albedo_color = Color(0.28, 0.34, 0.42)
+	shutter_mat.metallic = 0.72
+	shutter_mat.roughness = 0.32
+	var sh_mesh := BoxMesh.new()
+	sh_mesh.size = Vector3(7.4, 0.72, 2.2)
+	_breach_shutter_l = MeshInstance3D.new()
+	_breach_shutter_l.name = "BreachShutterL"
+	_breach_shutter_l.mesh = sh_mesh
+	_breach_shutter_l.position = Vector3(-3.7, 17.65, -0.4)
+	_breach_shutter_l.set_surface_override_material(0, shutter_mat)
+	decor_root.add_child(_breach_shutter_l)
+
+	_breach_shutter_r = MeshInstance3D.new()
+	_breach_shutter_r.name = "BreachShutterR"
+	_breach_shutter_r.mesh = sh_mesh
+	_breach_shutter_r.position = Vector3(3.7, 17.65, -0.4)
+	_breach_shutter_r.set_surface_override_material(0, shutter_mat)
+	decor_root.add_child(_breach_shutter_r)
+
+	# 2. 左右冷热管道（[T] 切换时明显在炙热熔橙与冰霜青蓝之间切换）
+	_coolant_mats.clear()
+	var pipe_m := CylinderMesh.new()
+	pipe_m.top_radius = 0.34
+	pipe_m.bottom_radius = 0.34
+	pipe_m.height = 16.5
+	var band_m := TorusMesh.new()
+	band_m.inner_radius = 0.36
+	band_m.outer_radius = 0.50
+	band_m.rings = 18
+	band_m.ring_segments = 8
+	for side in [-1.0, 1.0]:
+		var pipe := MeshInstance3D.new()
+		pipe.mesh = pipe_m
+		pipe.position = Vector3(side * 16.4, 9.0, -1.6)
+		pipe.set_surface_override_material(0, shutter_mat)
+		decor_root.add_child(pipe)
+		var cmat := StandardMaterial3D.new()
+		cmat.albedo_color = Color(1.0, 0.44, 0.14)
+		cmat.emission_enabled = true
+		cmat.emission = Color(1.0, 0.40, 0.10)
+		cmat.emission_energy_multiplier = 2.2
+		_coolant_mats.append(cmat)
+		for by in [3.5, 7.2, 10.9, 14.6]:
+			var band := MeshInstance3D.new()
+			band.mesh = band_m
+			band.position = Vector3(side * 16.4, by, -1.6)
+			band.rotation = Vector3(PI * 0.5, 0.0, 0.0)
+			band.set_surface_override_material(0, cmat)
+			decor_root.add_child(band)
+
+	# 3. 地面外环高重力离心活塞阵（z=-1.6 背景层绝不绊倒地面胸栓！）
+	_gravity_pistons.clear()
+	_gravity_piston_mats.clear()
+	var pm := BoxMesh.new()
+	pm.size = Vector3(2.2, 0.85, 0.9)
+	for px in [-12.0, -7.2, -2.4, 2.4, 7.2, 12.0]:
+		var pmat := StandardMaterial3D.new()
+		pmat.albedo_color = Color(0.32, 0.36, 0.44)
+		pmat.metallic = 0.72
+		pmat.emission_enabled = true
+		pmat.emission = Color(1.0, 0.52, 0.14)
+		pmat.emission_energy_multiplier = 0.15
+		var p := MeshInstance3D.new()
+		p.mesh = pm
+		p.position = Vector3(px, 0.12, -1.65)
+		p.set_surface_override_material(0, pmat)
+		decor_root.add_child(p)
+		_gravity_pistons.append(p)
+		_gravity_piston_mats.append(pmat)
+
+	# 4. 热震冲击扩散环
+	_thermal_ring_mat = StandardMaterial3D.new()
+	_thermal_ring_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	_thermal_ring_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	_thermal_ring_mat.albedo_color = Color(0.42, 0.94, 1.0, 0.0)
+	_thermal_ring = MeshInstance3D.new()
+	var trm := TorusMesh.new()
+	trm.inner_radius = 1.6
+	trm.outer_radius = 2.05
+	trm.rings = 40
+	trm.ring_segments = 10
+	_thermal_ring.mesh = trm
+	_thermal_ring.position = Vector3(3.2, 7.0, 1.0)
+	_thermal_ring.rotation = Vector3(PI * 0.5, 0.0, 0.0)
+	_thermal_ring.set_surface_override_material(0, _thermal_ring_mat)
+	_thermal_ring.visible = false
+	decor_root.add_child(_thermal_ring)
+
+
+## 构建 4 个黄铜拉环（RT/U，解决真空失重 D-92 机动与高重力走位）、2 座侧台与 2 颗普通回蓝珠（D-30）
+func _build_grapple_and_orbs() -> void:
+	if parts_root == null:
+		return
+	var anchor_positions: Array[Vector3] = [
+		Vector3(-10.5, 9.2, 0.0),
+		Vector3(-4.4, 11.4, 0.0),
+		Vector3(4.4, 11.4, 0.0),
+		Vector3(10.5, 9.2, 0.0),
+	]
+	for i in range(anchor_positions.size()):
+		var anchor := GrappleAnchor.new()
+		anchor.name = "GrappleAnchor_%d" % i
+		anchor.position = anchor_positions[i]
+		parts_root.add_child(anchor)
+
+	# 两侧高处检修台（避开中央 [-11, 11] 地面砸栓区与左侧金门）
+	var plat_mat := StandardMaterial3D.new()
+	plat_mat.albedo_color = Color(0.24, 0.30, 0.38)
+	plat_mat.metallic = 0.65
+	plat_mat.roughness = 0.42
+	var plat_mesh := BoxMesh.new()
+	plat_mesh.size = Vector3(3.4, 0.48, 2.2)
+	var plat_shape := BoxShape3D.new()
+	plat_shape.size = Vector3(3.4, 0.48, 2.2)
+	for side in [-1.0, 1.0]:
+		var wall := WallSurface.new()
+		wall.name = "Catwalk_%s" % ("L" if side < 0.0 else "R")
+		wall.surface_kind = WallSurface.SurfaceKind.IRON
+		wall.position = Vector3(side * 14.2, 4.4, 0.0)
+		var col := CollisionShape3D.new()
+		col.shape = plat_shape
+		wall.add_child(col)
+		var mesh := MeshInstance3D.new()
+		mesh.mesh = plat_mesh
+		mesh.set_surface_override_material(0, plat_mat)
+		wall.add_child(mesh)
+		parts_root.add_child(wall)
+
+	# 2 颗普通回蓝能量球（5s 重生，绝不产爆槽，保障 D-92 真空零软锁！）
+	_energy_orbs.clear()
+	var orb_mat := StandardMaterial3D.new()
+	orb_mat.albedo_color = Color(0.36, 0.94, 1.0)
+	orb_mat.emission_enabled = true
+	orb_mat.emission = Color(0.28, 0.90, 1.0)
+	orb_mat.emission_energy_multiplier = 2.6
+	var orb_mesh := SphereMesh.new()
+	orb_mesh.radius = 0.38
+	orb_mesh.height = 0.76
+	var orb_shape := SphereShape3D.new()
+	orb_shape.radius = 0.62
+	for ox in [-12.2, 12.2]:
+		var orb := EnergyOrb.new()
+		orb.name = "CoreEnergyOrb_%s" % ("L" if ox < 0.0 else "R")
+		orb.restore_amount = 45.0
+		orb.respawn_time = 5.0
+		orb.position = Vector3(ox, 5.9, 0.0)
+		var col := CollisionShape3D.new()
+		col.shape = orb_shape
+		orb.add_child(col)
+		var vis := Node3D.new()
+		vis.name = "VisualRoot"
+		var om := MeshInstance3D.new()
+		om.mesh = orb_mesh
+		om.set_surface_override_material(0, orb_mat)
+		vis.add_child(om)
+		orb.add_child(vis)
+		parts_root.add_child(orb)
+		_energy_orbs.append(orb)
+
+
 func _build_wind_streaks() -> void:
 	_wind_streaks.clear()
 	var smat := StandardMaterial3D.new()
@@ -391,6 +601,32 @@ func set_control_room_open(open_state: bool) -> void:
 		control_overlay.visible = open_state
 	if camera != null:
 		camera.position.z = 32.0 if open_state else 28.5
+	# 打开控制室时开启战术慢动作（0.22x），避免玩家查看蓝图/点按钮时白挨打；绝不覆盖 D-60 真时停！
+	if player == null or not player.has_swallowed_projectile:
+		Engine.time_scale = CONTROL_ROOM_SLOW_SCALE if open_state else 1.0
+
+
+## D-85 外部拼舱统一生态接口（重力 / 真空）
+func set_chamber_gravity(gravity_g: float) -> void:
+	env_gravity_g = maxf(0.0, gravity_g)
+	if player != null:
+		player.gravity_strength = 0.0 if env_gravity_g < 0.15 else GRAVITY_BASE_1G * minf(env_gravity_g, 1.65)
+	if boss != null:
+		boss.apply_room_env(env_gravity_g, env_pressure)
+
+
+func set_vacuum_mode(vacuum: bool) -> void:
+	env_pressure = 0.0 if vacuum else 1.0
+	if player != null:
+		player.set_in_vacuum(vacuum)
+	if vacuum:
+		vent_gust_timer = VENT_GUST_DURATION
+		env_wind_vec = Vector2(3.0, 9.5)
+	else:
+		vent_gust_timer = 0.0
+		env_wind_vec = Vector2.ZERO
+	if boss != null:
+		boss.apply_room_env(env_gravity_g, env_pressure)
 
 
 func switch_topology_slot(slot_idx: int) -> void:
@@ -416,6 +652,7 @@ func _apply_topology_physics(slot_idx: int, notify: bool) -> void:
 			env_gravity_g = 0.0
 			env_pressure = 1.0
 			env_wind_vec = Vector2.ZERO
+			vent_gust_timer = 0.0
 			if player != null:
 				player.gravity_strength = 0.0
 				player.set_in_vacuum(false)
@@ -424,16 +661,19 @@ func _apply_topology_physics(slot_idx: int, notify: bool) -> void:
 		TopologySlot.BREACH_VENT:
 			env_gravity_g = 0.0
 			env_pressure = 0.0
-			env_wind_vec = Vector2(12.0, 2.0)
+			# 破口开闸产生 2.4s 向上泄压抽风（把火焰残渣抽向顶空星空，不把无阻力主角死死吹进墙角！）
+			env_wind_vec = Vector2(2.5, 9.5)
+			vent_gust_timer = VENT_GUST_DURATION
 			if player != null:
 				player.gravity_strength = 0.0
 				player.set_in_vacuum(true)
 			if notify:
-				_show_toast("D-48 双巨爪已接通 [2] 破口抽风真空！烈焰护罩熄灭！", Color(0.76, 0.90, 1.0))
+				_show_toast("D-48 双巨爪接通 [2] 破口星空真空！烈焰熄灭（靠 RB/RT 机动）！", Color(0.76, 0.90, 1.0))
 		TopologySlot.OUTER_HIGH_G:
 			env_gravity_g = 2.0
 			env_pressure = 1.0
 			env_wind_vec = Vector2.ZERO
+			vent_gust_timer = 0.0
 			if player != null:
 				player.gravity_strength = GRAVITY_OUTER_STRENGTH
 				player.set_in_vacuum(false)
@@ -448,6 +688,9 @@ func _apply_topology_physics(slot_idx: int, notify: bool) -> void:
 func toggle_thermal_mode() -> void:
 	thermal_toggle_count += 1
 	thermal_mode = &"ICE" if thermal_mode == &"FIRE" else &"FIRE"
+	thermal_burst_progress = 0.0
+	if audio_chime != null:
+		audio_chime.play_beetle_steam_chug()
 	if boss != null:
 		var cracked: bool = boss.trigger_thermal_shock()
 		if cracked:
@@ -484,20 +727,29 @@ func _tick_d48_claws(delta: float) -> void:
 
 
 func _tick_wind_effects(delta: float) -> void:
-	var show_wind: bool = env_pressure <= 0.1
+	var in_vac: bool = env_pressure <= 0.1
+	if vent_gust_timer > 0.0:
+		vent_gust_timer = maxf(0.0, vent_gust_timer - delta)
+		if vent_gust_timer <= 0.0:
+			env_wind_vec = Vector2.ZERO
+	var gust_active: bool = in_vac and vent_gust_timer > 0.0
 	for i in range(_wind_streaks.size()):
 		var s := _wind_streaks[i]
-		s.visible = show_wind
-		if show_wind:
-			s.position.x += env_wind_vec.x * 1.45 * delta
-			if s.position.x > 16.5:
-				s.position.x = -16.5
-	# 在破口真空槽位下对悬空物体施加轻柔水平抽风（限速防吹出界）
-	if show_wind and player != null and player.current_state != EevoPlayer.MoveState.MAGNET:
-		player.velocity.x = clampf(player.velocity.x + env_wind_vec.x * 0.25 * delta, -16.0, 16.0)
+		s.visible = in_vac
+		if in_vac:
+			s.rotation.z = PI * 0.42
+			var spd: float = 16.0 if gust_active else 3.2
+			s.position.y += spd * delta
+			s.position.x += (2.5 if gust_active else 0.4) * delta
+			if s.position.y > 17.5:
+				s.position.y = 1.2
+				s.position.x = lerpf(-12.0, 12.0, float(i) / 13.0)
+	# 仅在 2.4s 破口开闸泄压期间轻柔向上泄气，不把零阻力玩家永久吹死在墙角（D-92）！
+	if gust_active and player != null and player.current_state != EevoPlayer.MoveState.MAGNET:
+		player.velocity.y = clampf(player.velocity.y + 1.8 * delta, -12.0, 9.5)
 
 
-## 额外检测玩家吞弹反吐光弹（D-60）及低速滚铁球（B）命中胸栓，确保砸栓手感丝滑！
+## 额外检测玩家吞弹反吐光弹（D-60）及低速/空中 B 黑铁球命中胸栓（ChestPinEntity 无物理体），确保砸栓丝滑！
 func _tick_player_reflected_pin_hits() -> void:
 	if boss == null or not boss.chest_open or boss.pins_broken >= BossColossus.TOTAL_PINS:
 		return
@@ -516,14 +768,29 @@ func _tick_player_reflected_pin_hits() -> void:
 				proj.queue_free()
 				break
 
-	# 低速滚 B 黑铁球直接砸碎地面胸栓（与 eevo_player.gd 高速碰撞互补）
+	# 地面低速滚 B 黑铁球 OR 空中高速 B+RB 撞击未震落胸栓！
 	if player != null and (player.current_state == EevoPlayer.MoveState.IRON_BALL or player.current_state == EevoPlayer.MoveState.IRON_JET):
 		for pin in pins:
-			if pin.is_defeated or not pin.visible or not pin.on_floor:
+			if pin.is_defeated or not pin.visible:
+				continue
+			if not pin.on_floor and player.velocity.length() < 3.5:
 				continue
 			var pdxy: float = Vector2(player.global_position.x - pin.global_position.x, player.global_position.y - pin.global_position.y).length()
-			if pdxy <= 1.35:
+			if pdxy <= 1.25:
 				pin.take_damage(4, player.velocity.normalized(), false, true, &"iron_smash")
+				break
+
+
+## P3 高重力震地双波（严格遵守 D-87：BossGroundWave can_parry=false, can_swallow=false，只能跳躲！）
+func _spawn_ground_waves(origin_x: float) -> void:
+	for dir_x in [-1.0, 1.0]:
+		var wave := BossGroundWave.new()
+		wave.name = "ColossusGroundWave_%s" % ("L" if dir_x < 0.0 else "R")
+		wave.can_parry = false
+		wave.can_swallow = false
+		wave.setup_wave(dir_x, 9.2, boss, ARENA_MIN_X + 0.6, ARENA_MAX_X - 0.6)
+		add_child(wave)
+		wave.global_position = Vector3(origin_x + dir_x * 1.6, 0.0, 0.0)
 
 
 func _spawn_molten_core_orb(origin: Vector3, vel: Vector3) -> void:
@@ -560,6 +827,40 @@ func _spawn_molten_core_orb(origin: Vector3, vel: Vector3) -> void:
 
 
 func _update_environment_visuals(delta: float) -> void:
+	if _ark_spoke_root != null:
+		var spin_spd: float = 0.04 if current_slot == TopologySlot.CORE_ZERO_G else (0.18 if current_slot == TopologySlot.OUTER_HIGH_G else 0.02)
+		_ark_spoke_root.rotation.z += delta * spin_spd
+
+	# 顶部破口闸门开合动画（Slot 1 真空破口完全打开！）
+	if _breach_shutter_l != null and _breach_shutter_r != null:
+		var open_x: float = 11.2 if current_slot == TopologySlot.BREACH_VENT else 3.7
+		_breach_shutter_l.position.x = lerpf(_breach_shutter_l.position.x, -open_x, clampf(delta * 4.5, 0.0, 1.0))
+		_breach_shutter_r.position.x = lerpf(_breach_shutter_r.position.x, open_x, clampf(delta * 4.5, 0.0, 1.0))
+
+	# 左右冷热管道着色
+	var pipe_col := Color(1.0, 0.42, 0.14) if thermal_mode == &"FIRE" else Color(0.32, 0.90, 1.0)
+	for cmat in _coolant_mats:
+		cmat.albedo_color = cmat.albedo_color.lerp(pipe_col, clampf(delta * 7.0, 0.0, 1.0))
+		cmat.emission = cmat.albedo_color
+
+	# 外环 2.0g 离心活塞阵亮起脉冲
+	var high_g: bool = current_slot == TopologySlot.OUTER_HIGH_G
+	for pi in range(_gravity_piston_mats.size()):
+		var pmat := _gravity_piston_mats[pi]
+		pmat.emission_energy_multiplier = lerpf(pmat.emission_energy_multiplier, 2.2 if high_g else 0.12, clampf(delta * 5.0, 0.0, 1.0))
+		_gravity_pistons[pi].position.y = lerpf(_gravity_pistons[pi].position.y, 0.34 if high_g else 0.10, clampf(delta * 6.0, 0.0, 1.0))
+
+	# 热震扩散环
+	if _thermal_ring != null:
+		if thermal_burst_progress < 1.0:
+			thermal_burst_progress = minf(1.0, thermal_burst_progress + delta * 1.8)
+			_thermal_ring.visible = true
+			var rs: float = lerpf(0.8, 7.5, thermal_burst_progress)
+			_thermal_ring.scale = Vector3(rs, rs, 1.0)
+			_thermal_ring_mat.albedo_color = Color(pipe_col.r, pipe_col.g, pipe_col.b, (1.0 - thermal_burst_progress) * 0.85)
+		else:
+			_thermal_ring.visible = false
+
 	if world_env != null and world_env.environment != null:
 		var target_bg := Color(0.055, 0.085, 0.13)
 		if boss != null and boss.victory_cradle_active:
@@ -595,15 +896,21 @@ func _on_door_exited(body: Node3D) -> void:
 func reset_fight() -> void:
 	Engine.time_scale = 1.0
 	_hitstop_active = false
+	_hitstop_gen += 1
 	for p in get_tree().get_nodes_in_group(&"enemy_projectiles"):
 		if is_instance_valid(p):
 			p.queue_free()
 	control_room_relocations = 0
 	thermal_toggle_count = 0
 	thermal_mode = &"FIRE"
+	vent_gust_timer = 0.0
+	thermal_burst_progress = 1.0
 	d48_claw_anim_active = false
 	d48_claw_anim_timer = 0.0
 	d48_claw_progress = 0.0
+	for orb in _energy_orbs:
+		if is_instance_valid(orb):
+			orb.reset_orb()
 	set_control_room_open(false)
 	_apply_topology_physics(TopologySlot.CORE_ZERO_G, false)
 	if player != null:
@@ -628,11 +935,15 @@ func _on_hitstop(duration: float) -> void:
 	if _hitstop_active or (player != null and player.has_swallowed_projectile):
 		return
 	_hitstop_active = true
+	_hitstop_gen += 1
+	var my_gen: int = _hitstop_gen
 	Engine.time_scale = 0.08
 	await get_tree().create_timer(duration, true, false, true).timeout
+	if my_gen != _hitstop_gen:
+		return
 	_hitstop_active = false
 	if is_inside_tree() and (player == null or not player.has_swallowed_projectile):
-		Engine.time_scale = 1.0
+		Engine.time_scale = CONTROL_ROOM_SLOW_SCALE if control_room_open else 1.0
 
 
 func _update_camera_shake(delta: float) -> void:
@@ -744,6 +1055,8 @@ func _refresh_boss_hud() -> void:
 		topology_status_label.text = "槽位：%s | 热态：%s" % [SLOT_LABELS[current_slot], String(thermal_mode)]
 	if boss_state_label != null:
 		boss_state_label.text = boss.get_state_display_text()
+	if priority_label != null:
+		priority_label.text = boss.get_priority_hint_text()
 	if thermal_btn != null:
 		thermal_btn.text = "[T] 热震切换（当前：%s → %s）" % [("FIRE 熔流" if thermal_mode == &"FIRE" else "ICE 液氮"), ("ICE" if thermal_mode == &"FIRE" else "FIRE")]
 

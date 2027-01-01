@@ -365,8 +365,19 @@ text = "控制室 [E / Tab]"
 font_size = 24
 pixel_size = 0.01
 
+[node name="DoorLoreLabel" type="Label3D" parent="ArenaParts/ControlDoorZone" groups=["cjk_label3d"]]
+position = Vector3(0.0, -1.35, 0.25)
+billboard = 1
+no_depth_test = true
+modulate = Color(0.92, 0.86, 0.62, 0.78)
+outline_modulate = Color(0.04, 0.06, 0.1, 0.9)
+outline_size = 4
+text = "门从不锁 · 等肯挪动房间的人"
+font_size = 16
+pixel_size = 0.008
+
 [node name="BossColossus" type="CharacterBody3D" parent="."]
-position = Vector3(3.2, 5.4, 0.0)
+position = Vector3(3.2, 4.6, 0.0)
 script = ExtResource("5_boss")
 
 [node name="EevoPlayer" type="CharacterBody3D" parent="."]
@@ -655,6 +666,29 @@ text = "[T] 热震切换（当前：FIRE → ICE）"
 [node name="CloseBtn" type="Button" parent="HUD/ControlRoomOverlay/VBox/ActionRow"]
 layout_mode = 2
 text = "收起 [Tab]"
+
+[node name="PriorityBanner" type="CenterContainer" parent="HUD"]
+anchors_preset = 12
+anchor_top = 1.0
+anchor_right = 1.0
+anchor_bottom = 1.0
+offset_top = -148.0
+offset_bottom = -108.0
+grow_horizontal = 2
+grow_vertical = 0
+mouse_filter = 2
+
+[node name="Panel" type="PanelContainer" parent="HUD/PriorityBanner"]
+layout_mode = 2
+mouse_filter = 2
+theme_override_styles/panel = SubResource("Style_hud_panel")
+
+[node name="PriorityLabel" type="Label" parent="HUD/PriorityBanner/Panel"]
+layout_mode = 2
+theme_override_colors/font_color = Color(1.0, 0.92, 0.48, 1)
+theme_override_font_size = 15
+text = "先按 [2]（或 Tab→2）甩进破口真空灭火！"
+horizontal_alignment = 1
 
 [node name="BossBarWrap" type="CenterContainer" parent="HUD"]
 anchors_preset = 12
