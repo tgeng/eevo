@@ -67,6 +67,23 @@ func _run_checks() -> void:
 	_assert(get_nodes_in_group(&"spike_hazards").is_empty(), "No spikes allowed")
 	_assert(int(scene.get("active_preaim_band_count")) <= 2, "Pre-aim bands must never exceed 2")
 
+	# 1b. 开场无害演示、置顶主反击提示与 D-85/D-92 生态接口
+	var primary_hint := scene.get_node_or_null("HUD/TopBanner/Panel/PrimaryHintLabel") as Label
+	_assert(primary_hint != null and primary_hint.text.contains("Y"), "TopBanner PrimaryHintLabel must clearly show [Y] counter")
+	_assert(bool(scene.get("opening_demo_active")), "Harmless opening demo must start automatically on _ready()")
+	var demo_car := scene.get_node_or_null("TurretParts/OpeningDemoRailCar") as Node3D
+	_assert(demo_car != null and bool(demo_car.get("is_demo")), "OpeningDemoRailCar must exist with is_demo=true")
+	var hp_p0: int = player.hp
+	if demo_car != null:
+		demo_car.global_position = player.global_position
+		await _step_frames(3)
+	_assert(player.hp == hp_p0, "Harmless opening demo car must deal 0 damage to player")
+	scene.call("set_chamber_gravity", 0.5)
+	scene.call("set_vacuum_mode", true)
+	_assert(absf(float(scene.get("chamber_gravity_g")) - 0.5) <= 0.01 and bool(scene.get("in_vacuum_mode")), "D-85/D-92 room env hooks must update gravity & vacuum state")
+	scene.call("set_chamber_gravity", 1.0)
+	scene.call("set_vacuum_mode", false)
+
 	# 2. 屏蔽 Boss 自动 AI 计时，精准隔离验证每项核心机制
 	boss.set_physics_process(false)
 	boss.call("force_socket", 2) # x = 3.0
@@ -109,6 +126,9 @@ func _run_checks() -> void:
 	d_rail.set("state", 1) # ACTIVE
 	d_rail.global_position = Vector3(-5.0, 1.05, 0.0)
 	player.global_position = Vector3(-8.0, 0.85, 0.0) # 距机偶 3.0m <= 6.0m
+	await _step_frames(1)
+	var p_lbl := d_rail.get("prompt_label") as Label3D
+	_assert(p_lbl != null and p_lbl.visible and p_lbl.text.contains("[Y]"), "Nearby drone must show prominent [Y] prompt label")
 	player.set("_invuln_timer", 0.0)
 	player.chime_started.emit()
 	_assert(bool(d_rail.get("is_friendly")), "Y chime <= 6.0m must flip drone friendly")
