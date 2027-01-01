@@ -86,6 +86,7 @@
 | 2026-12-31 | D-71 | **「按住 `B` + 有初速度才弹」单一规则 & 卫语句去弯弯绕绕重构**：①统一门限 `PLAYER_BOUNCE_MIN_SPEED = 5.5 m/s`（`ORANGE_BOUNCE` 法向 `≥ 0.8`），蓝垫 `SpringPad`、撞柱、三角板、青瓷板、风车、坠靶球撞与 `ORANGE_BOUNCE` 全部**原地静止/慢蹭按 `B` 不弹**（主动吹气的热蒸汽喷口单独区分，坐口仍可喷飞）；②在 `eevo_player.gd` 收口 `is_holding_iron_ball()`、`can_bounce_off_pad()`、`is_parry_whiff_locked()`、`_consume_parry_success()`、`_handle_parry_button_press()` 与 `_can_upgrade_light_parry()`，在 `proto_boss_pinball_whitebox.gd` 全厅收口成 `_can_player_bounce()` 与 `_can_boss_bounce()` 两条对称扁平卫语句 | 7 项 Godot 验证全绿 |
 | 2026-12-31 | D-72 | **Boss 逃跑出口防误触铁律（补充 `D-32`）**：逃跑不是必需流程，所有 Boss 厅**禁止把脱战出口放在地面主走位区**；须置于**相对高位独立门龛并设护栏/门槛石**（按住 `B` 或高速飞掠绝不误触）。已同步将 `F6` 的 `EscapeZone` 从地面 `(-16.8, 1.3)` 迁至高位带护栏台 `(-17.2, 16.4)` | 后续新 Boss 厅统一按此规范布门 |
 | 2026-12-31 | D-73 | **可复用「弹球长轨道 → 高空瞄准发射炮筒」系统落地 `F6`（总计 `40+3` 机关）**：新增独立 5 状态模块 `pinball_rail_cannon.gd`（`READY→ROLLING→AIM_FREEZE→FIRING→COOLDOWN`），在 `F6` 数据驱动挂载 **3 条 Catmull-Rom 发光长弯轨道与炮口**（左/右翼回旋炮 `10 HP / 冷却 11s / 36 m/s` + 顶穹王牌主炮 `14 HP / 冷却 14s / 38 m/s`）：滚轨无敌+逐灯珠追光+五声音阶+火花尾；炮口复用 `D-60` **真时停（`time_scale=0.0`, `1.1s` 真实墙钟）+ 缩短箭头**（防预按误发）；命中直伤并震晕 `1.2s` 供 `X/J` 补刀，严守 `D-68` 不偷开 Boss 可弹射态 | 4 项 Godot 验证全绿，零侵入 `eevo_player.gd` |
+| 2026-12-31 | D-74 | **登记全部 `18` 个跨界实时动作 Boss 脑洞（`exp-25a/b/c`）并 5 路并行实装 Top 4 原型**：正式将 `exp-25a`（扑克/万智牌/国际象棋/围棋/麻将/扫雷）、`exp-25b`（垂直四子棋旋转重力/俄罗斯方块/动态迷宫/`0.0g` 台球/打砖块/贪吃蛇）、`exp-25c`（扫雷声呐/抓娃娃机/多米诺/气垫曲棍球/华容道/急停老虎机）收入核心灵感库；**通过 5 路 `git worktree` 并行落地并合入 `main`**：`F7` `A4` 星盘司球翁（`0.0g` 斯诺克）、`F9` `A1` 算筹翻盘柜（垂直四子棋 `90°/180°` 旋转连消）、`F10` `C-06/W-1` 测绘铜蟹（扫雷合体版）、`F11` `W-3` 千骨牌督工（`96` 块多米诺+`4t` 锚牌）、`F12` `W-2` 双爪夹宝机（港机双巨爪），总菜单升级为双列 `11` 原型（`F8` 仍回总菜单） | 全部 5 新 + 6 旧回归全绿 |
 
 ## 阶段路线图（Roadmap）
 
@@ -122,9 +123,10 @@
 - [x] **B · 增压/真空大风扇 + 失压通风管堵口 + 破口漏气双面防爆门原型**（`F3` · `proto_vacuum_fan.tscn`）
 - [x] **C · 「翡翠温室」2 分钟 `G+E` 风格垂直切片小关卡**（`F4` · `proto_greenhouse_slice.tscn`，含 `D-40` 挡边）
 - [x] **E · #1 Boss「铆钉滚筒兽」（赤铜试航弹射厅）可玩原型**（`F5` · `proto_boss_beetle.tscn`，`exp-22` v2 + Critic 2 轮 `8.7/10 GO`，`smoke_test_boss_beetle.gd` 及全部 4 套回归全绿）
-- [x] **F · #1 Boss 双向弹球狂欢白盒 × 双层弹反原型**（`F6` · `proto_boss_pinball_whitebox.tscn`，`D-65` 轻 `LB` 0 耗蓝 + `B+LB` 重钟爆弹 + `Y` 拨板 + JACKPOT 金钟，`D-66` 修脆墙升级 15 机关/全向高机动蓄力 Boss/真时停箭头，7 项验证全绿）
-- [x] **巨型街机弹球大厅总设计蓝图**（`exp-24-grand-pinball-hall-blueprint.md`：`54×30m`、5 大区、18 大类 **`113` 个可互动机关**、`M1(32)→M2(74)→M3(113)` 模块化施工图，待用户试完 `F6` 后拍板开建）
-- [x] **一键原型试玩总菜单 & 全局秒切热键**（`proto_hub.tscn` + `SceneSwitcher` Autoload）
+- [x] **F · #1 Boss 双向弹球狂欢白盒 × 双层弹反原型**（`F6` · `proto_boss_pinball_whitebox.tscn`，`D-65`~`D-73` 40 机关 + 3 长轨炮 + 100 HP 8 招 + 对称规则，全绿）
+- [x] **G · 跨界实时 Boss 原型试玩包（Top 4 · 5 路 `worktree` 并行落地）**：`F7` 失重台球 / `F9` 旋转四子棋 / `F10` 实时扫雷合体 / `F11` 96 块多米诺 / `F12` 双爪夹宝机（`D-74`，全绿）
+- [x] **巨型街机弹球大厅总设计蓝图**（`exp-24-grand-pinball-hall-blueprint.md`：`54×30m`、5 大区、18 大类 **`113` 个可互动机关**、`M1(32)→M2(74)→M3(113)` 模块化施工图，已按 `D-68` 加修正条，待后续排期开建）
+- [x] **一键原型试玩总菜单 & 全局秒切热键**（`proto_hub.tscn` 双列 11 原型 + `SceneSwitcher` Autoload，`F8` 回菜单）
 - [ ] **用户实机集中验收反馈与手感微调**
 
 ### Phase 2 — 随机地图验证与能力闭环（进行中）

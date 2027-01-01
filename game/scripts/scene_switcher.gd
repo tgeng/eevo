@@ -1,7 +1,7 @@
 extends Node
 
 ## 全局原型快速切换器（Autoload）
-## 随时按 F1~F6 直达任一可玩场景，按 F8 返回原型总菜单；不影响 Esc 退出或各场景自有键位。
+## 随时按 F1~F7 / F9~F12 直达任一可玩场景，按 F8 返回原型总菜单；不影响 Esc 退出或各场景自有键位。
 
 const HUB_SCENE: String = "res://scenes/proto_hub.tscn"
 const SCENE_MAP: Dictionary = {
@@ -11,7 +11,12 @@ const SCENE_MAP: Dictionary = {
 	KEY_F4: "res://scenes/proto_greenhouse_slice.tscn",
 	KEY_F5: "res://scenes/proto_boss_beetle.tscn",
 	KEY_F6: "res://scenes/proto_boss_pinball_whitebox.tscn",
+	KEY_F7: "res://scenes/proto_boss_billiards.tscn",
 	KEY_F8: HUB_SCENE,
+	KEY_F9: "res://scenes/proto_boss_connect4.tscn",
+	KEY_F10: "res://scenes/proto_boss_minesweeper.tscn",
+	KEY_F11: "res://scenes/proto_boss_domino.tscn",
+	KEY_F12: "res://scenes/proto_boss_claw.tscn",
 }
 
 
