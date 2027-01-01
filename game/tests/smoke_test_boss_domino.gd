@@ -266,6 +266,19 @@ func _run_checks() -> void:
 	_assert(cracked_hits == 1 and int(scene.call("get_dropped_intact_count")) == 0 and int(scene.call("get_cracked_floor_count")) == 1, "Player hitting intact dropped beam must crack it into CRACKED")
 	_assert(int(scene.call("get_conservation_total")) == 18, "Conservation total must stay 18 after cracking dropped beam")
 
+	# 8e. Damaged standing domino gets repaired back to full 8 HP STANDING_LOCKED by minion;
+	#     fallen/dropped/cracked beams match exact standing domino dimensions (2.55 x 0.56 x 0.72)
+	scene.call("full_retry_reset")
+	for _f in range(2):
+		await physics_frame
+	boss.state = BossDomino.BossState.DORMANT
+	scene.call("damage_standing_beam", 0, &"iron_jet") # 8 -> 4 unsleeved
+	_assert(int(scene.call("get_slot_hp", 0)) == 4 and int(scene.call("get_slot_state", 0)) == 2, "Slot 0 must be unsleeved at 4 HP before repair")
+	for _f in range(180):
+		await physics_frame
+	_assert(int(scene.call("get_slot_hp", 0)) == 8 and int(scene.call("get_slot_state", 0)) == 1, "Minion must repair damaged domino back to full 8 HP STANDING_LOCKED (got hp=%d state=%d)" % [int(scene.call("get_slot_hp", 0)), int(scene.call("get_slot_state", 0))])
+	_assert(is_equal_approx(float(scene.get("DOMINO_HEIGHT")), 2.55) and is_equal_approx(float(scene.get("DOMINO_WIDTH")), 0.56) and is_equal_approx(float(scene.get("DOMINO_DEPTH")), 0.72), "Domino dimensions must stay unified at 2.55 x 0.56 x 0.72")
+
 	# 9. Environment hooks: 0.0g hydraulic piston rail & vacuum bone-conduction bell
 	scene.call("full_retry_reset")
 	for _f in range(2):

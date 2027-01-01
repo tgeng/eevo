@@ -49,6 +49,10 @@ const DOMINO_CASCADE_STEP: float = 0.095
 const DOMINO_FALL_DURATION: float = 0.16
 const DOMINO_HOLD_AFTER_FALL: float = 0.45
 const MINION_LIFT_DURATION: float = 1.6
+const MINION_REPAIR_DURATION: float = 1.4
+const DOMINO_WIDTH: float = 0.56
+const DOMINO_HEIGHT: float = 2.55
+const DOMINO_DEPTH: float = 0.72
 const MINION_MAX_HP: int = 2
 const MINION_RESPAWN_P1: float = 2.6
 const MINION_RESPAWN_P2: float = 1.9
@@ -90,6 +94,7 @@ enum MinionState {
 	FETCH_SPARE,
 	CARRY_TO_SLOT,
 	LIFT_FALLEN,
+	REPAIR_DAMAGED,
 	STUNNED,
 	HIDE_PEEK,
 	CHEER_IDLE,
@@ -154,6 +159,7 @@ var _slot_states: Array[int] = []
 var _slot_hp: Array[int] = []
 var _slot_cooldowns: Array[float] = []
 var _slot_lift_progress: Array[float] = []
+var _slot_repair_progress: Array[float] = []
 var _slot_fallen_angles: Array[float] = []
 var _slot_nodes: Array[Node3D] = []
 var _slot_pivots: Array[Node3D] = []
@@ -527,6 +533,7 @@ func _build_bridge_slots() -> void:
 	_slot_hp.clear()
 	_slot_cooldowns.clear()
 	_slot_lift_progress.clear()
+	_slot_repair_progress.clear()
 	_slot_fallen_angles.clear()
 	_slot_nodes.clear()
 	_slot_pivots.clear()
@@ -576,6 +583,7 @@ func _build_bridge_slots() -> void:
 		_slot_hp.append(0)
 		_slot_cooldowns.append(0.0)
 		_slot_lift_progress.append(0.0)
+		_slot_repair_progress.append(0.0)
 		_slot_fallen_angles.append(1.26)
 
 		var root := Node3D.new()
@@ -1021,6 +1029,7 @@ func _reset_inventory_and_visuals() -> void:
 		_slot_hp[i] = STANDING_LOCKED_HP if standing else 0
 		_slot_cooldowns[i] = 0.0
 		_slot_lift_progress[i] = 1.0 if standing else 0.0
+		_slot_repair_progress[i] = 0.0
 		_slot_fallen_angles[i] = 1.26
 		_update_slot_visual(i)
 
@@ -1085,20 +1094,21 @@ func _spawn_dropped_intact_beam(world_x: float) -> int:
 	var clamped_x: float = clampf(world_x, -10.8, 10.6)
 	var bnode := Node3D.new()
 	bnode.name = "DroppedIntactSpareBeam"
-	bnode.position = Vector3(clamped_x, 0.28, 0.16)
+	bnode.position = Vector3(clamped_x, DOMINO_WIDTH * 0.5, 0.16)
 	var bm := MeshInstance3D.new()
 	var box := BoxMesh.new()
-	box.size = Vector3(1.55, 0.42, 0.62)
+	# 与站立骨牌完全一致的尺寸（2.55 × 0.56 × 0.72 横卧）
+	box.size = Vector3(DOMINO_HEIGHT, DOMINO_WIDTH, DOMINO_DEPTH)
 	bm.mesh = box
-	bm.rotation.z = randf_range(-0.08, 0.08)
+	bm.rotation.z = randf_range(-0.04, 0.04)
 	bm.set_surface_override_material(0, _brass_mat)
 	bnode.add_child(bm)
-	# 顶部细青色谐振晶带，一眼区分于发光橙色裂梁
+	# 顶部细青色谐振晶带，位置与站立骨牌一致
 	var trim := MeshInstance3D.new()
 	var tbox := BoxMesh.new()
-	tbox.size = Vector3(1.60, 0.10, 0.66)
+	tbox.size = Vector3(0.22, DOMINO_WIDTH + 0.04, DOMINO_DEPTH + 0.04)
 	trim.mesh = tbox
-	trim.position = Vector3(0.0, 0.16, 0.0)
+	trim.position = Vector3(0.92, 0.0, 0.0)
 	if _resonance_line_mat != null:
 		trim.set_surface_override_material(0, _resonance_line_mat)
 	bm.add_child(trim)
@@ -1139,13 +1149,14 @@ func _spawn_cracked_floor_beam(world_x: float, touched_by_player: bool = false) 
 	var clamped_x: float = clampf(world_x, -10.8, 10.6)
 	var bnode := Node3D.new()
 	bnode.name = "CrackedFloorBeam"
-	bnode.position = Vector3(clamped_x, 0.26, 0.15)
+	bnode.position = Vector3(clamped_x, DOMINO_WIDTH * 0.5, 0.15)
 	bnode.set_meta("last_touched_by_player", touched_by_player)
 	var bm := MeshInstance3D.new()
 	var box := BoxMesh.new()
-	box.size = Vector3(1.55, 0.38, 0.58)
+	# 与站立骨牌完全一致的尺寸（2.55 × 0.56 × 0.72 横卧）
+	box.size = Vector3(DOMINO_HEIGHT, DOMINO_WIDTH, DOMINO_DEPTH)
 	bm.mesh = box
-	bm.rotation.z = randf_range(-0.14, 0.14)
+	bm.rotation.z = randf_range(-0.06, 0.06)
 	bm.set_surface_override_material(0, _cracked_mat)
 	bnode.add_child(bm)
 	bridge_root.add_child(bnode)
@@ -1210,6 +1221,7 @@ func damage_standing_beam(slot_idx: int, source: StringName = &"whip") -> String
 
 	# 普通 X/J 鞭击：8 -> 6 -> 4（去套筒）-> 2 -> 0（CRACKED），更结实！
 	_slot_cooldowns[slot_idx] = BEAM_HIT_COOLDOWN
+	_slot_repair_progress[slot_idx] = 0.0
 	_slot_hp[slot_idx] -= 2
 	if _slot_hp[slot_idx] <= 0:
 		_slot_states[slot_idx] = SlotState.EMPTY
@@ -1651,9 +1663,9 @@ func spawn_minion(from_vent: bool = true) -> void:
 
 	var beam_carry := MeshInstance3D.new()
 	var bcm := BoxMesh.new()
-	bcm.size = Vector3(1.25, 0.28, 0.42)
+	bcm.size = Vector3(DOMINO_HEIGHT, DOMINO_WIDTH, DOMINO_DEPTH)
 	beam_carry.mesh = bcm
-	beam_carry.position = Vector3(0.0, 1.28, 0.0)
+	beam_carry.position = Vector3(0.0, 1.48, 0.0)
 	beam_carry.set_surface_override_material(0, _brass_mat)
 	beam_carry.visible = false
 	node.add_child(beam_carry)
@@ -1677,6 +1689,18 @@ func _pick_fallen_slot_near(x_pos: float) -> int:
 	var best_d: float = 999.0
 	for i in range(SLOT_COUNT):
 		if _slot_states[i] == SlotState.FALLEN:
+			var d: float = absf(_slot_x[i] - x_pos)
+			if d < best_d:
+				best_d = d
+				best_idx = i
+	return best_idx
+
+
+func _pick_damaged_slot_near(x_pos: float) -> int:
+	var best_idx: int = -1
+	var best_d: float = 999.0
+	for i in range(SLOT_COUNT):
+		if (_slot_states[i] == SlotState.STANDING_LOCKED or _slot_states[i] == SlotState.STANDING_UNSLEEVED) and _slot_hp[i] < STANDING_LOCKED_HP:
 			var d: float = absf(_slot_x[i] - x_pos)
 			if d < best_d:
 				best_d = d
@@ -1756,13 +1780,48 @@ func _tick_minions(delta: float) -> void:
 			continue
 
 		var spd: float = 2.6 if (boss != null and boss.phase == 2) else 2.0
-		# 只要桥上有倒下的骨牌，空手小弟优先赶过去扶起来！
-		if st == MinionState.FETCH_SPARE and not bool(m.get("carrying", false)) and get_fallen_count() > 0:
-			var urgent_slot: int = _pick_fallen_slot_near(float(m["x"]))
-			if urgent_slot >= 0:
-				m["target_slot"] = urgent_slot
-				m["state"] = MinionState.LIFT_FALLEN
-				st = MinionState.LIFT_FALLEN
+		# 只要桥上有倒下的骨牌，空手小弟优先赶过去扶起来；其次去修理被打伤的骨牌！
+		if st == MinionState.FETCH_SPARE and not bool(m.get("carrying", false)):
+			if get_fallen_count() > 0:
+				var urgent_slot: int = _pick_fallen_slot_near(float(m["x"]))
+				if urgent_slot >= 0:
+					m["target_slot"] = urgent_slot
+					m["state"] = MinionState.LIFT_FALLEN
+					st = MinionState.LIFT_FALLEN
+			else:
+				var dmg_slot: int = _pick_damaged_slot_near(float(m["x"]))
+				if dmg_slot >= 0:
+					m["target_slot"] = dmg_slot
+					m["state"] = MinionState.REPAIR_DAMAGED
+					st = MinionState.REPAIR_DAMAGED
+
+		if st == MinionState.REPAIR_DAMAGED:
+			var rslot: int = int(m["target_slot"])
+			if rslot < 0 or _slot_states[rslot] == SlotState.EMPTY or _slot_states[rslot] == SlotState.FALLEN or _slot_hp[rslot] >= STANDING_LOCKED_HP:
+				rslot = _pick_damaged_slot_near(float(m["x"]))
+				m["target_slot"] = rslot
+			if rslot < 0:
+				m["state"] = MinionState.FETCH_SPARE
+			else:
+				var rx: float = _slot_x[rslot]
+				var dx_r: float = rx - float(m["x"])
+				var rep_spd: float = 3.6 if (boss != null and boss.phase == 2) else 2.9
+				if absf(dx_r) > 0.48:
+					m["x"] = float(m["x"]) + signf(dx_r) * rep_spd * delta
+					node.position = Vector3(float(m["x"]), 0.0, 0.22)
+				else:
+					_slot_repair_progress[rslot] = minf(1.0, _slot_repair_progress[rslot] + delta / MINION_REPAIR_DURATION)
+					node.position = Vector3(float(m["x"]), absf(sin(_anim_time * 14.0 + idx)) * 0.07, 0.22)
+					if _slot_repair_progress[rslot] >= 1.0:
+						_slot_states[rslot] = SlotState.STANDING_LOCKED
+						_slot_hp[rslot] = STANDING_LOCKED_HP
+						_slot_repair_progress[rslot] = 0.0
+						_slot_cooldowns[rslot] = 0.0
+						_update_slot_visual(rslot)
+						_spawn_spark_burst(Vector3(rx, 1.25, 0.50), Color(1.0, 0.86, 0.34), 8)
+						_show_toast("小弟修好了一根骨牌！锁套与耐久已复原，需重新攻打！", Color(1.0, 0.72, 0.28))
+						m["state"] = MinionState.FETCH_SPARE
+			continue
 
 		if st == MinionState.LIFT_FALLEN:
 			var lslot: int = int(m["target_slot"])
