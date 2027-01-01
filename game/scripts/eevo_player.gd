@@ -132,6 +132,7 @@ var _anim_time: float = 0.0
 var _last_bounce_wall: Node = null
 var _bounce_same_wall_cd: float = 0.0
 var _bounce_dir_lock_timer: float = 0.0 # D-39：弹墙后短暂锁定反射方向，避免持续推方向键下一帧立刻覆写反弹
+var _last_orange_bounce_type: StringName = &"" # 记录最近一次橙墙弹射类型（&"orange_bounce" / &"orange_parry_boost"）
 var _iron_impact_cd: float = 0.0 # D-39：持续铁球喷气顶铁墙时防每帧重复触发撞击音效/火星/顿帧
 var _magnet_normal: Vector3 = Vector3.UP
 var _magnet_surface: WallSurface = null
@@ -870,6 +871,7 @@ func _enter_bell_tuck() -> void:
 	_exit_swing()
 	if current_state == MoveState.IRON_BALL:
 		_exit_iron_ball()
+	_last_orange_bounce_type = &""
 	current_state = MoveState.BELL_TUCK
 	_was_gliding = false
 	_jelly_pulse_timer = 0.0
@@ -901,6 +903,7 @@ func _enter_iron_ball() -> void:
 
 func _exit_iron_ball() -> void:
 	current_state = MoveState.NORMAL
+	_last_orange_bounce_type = &""
 	_apply_collider_mode(false)
 	_wobble_time = 0.0
 
@@ -982,6 +985,7 @@ func _find_magnetic_surface(origin: Vector3, preferred_normal: Vector3 = Vector3
 
 func _enter_magnet(hit: Dictionary) -> void:
 	current_state = MoveState.MAGNET
+	_last_orange_bounce_type = &""
 	_magnet_surface = hit.get("surface") as WallSurface
 	var n: Vector3 = hit.get("normal", Vector3.UP)
 	_magnet_normal = n.normalized() if n.length_squared() > 0.0001 else Vector3.UP
@@ -1111,6 +1115,8 @@ func _process_iron_ball(delta: float, move_x: float) -> void:
 			else:
 				# 平地自然阻尼停稳（保留进球动能滑行一段！）
 				velocity.x = move_toward(velocity.x, 0.0, 12.0 * delta)
+				if velocity.length() < 5.5:
+					_last_orange_bounce_type = &""
 				if absf(velocity.x) < 1.3 and absf(move_x) > 0.1:
 					_wobble_time += delta * 18.0
 					if _creak_cooldown <= 0.0:
@@ -1208,6 +1214,7 @@ func _begin_swing(anchor: GrappleAnchor) -> void:
 	_exit_magnet()
 	_continuous_jet_active = false
 	_continuous_jet_is_iron = false
+	_last_orange_bounce_type = &""
 	_dash_timer = 0.0
 	_jet_timer = 0.0
 	_was_gliding = false
@@ -1317,23 +1324,34 @@ func _perform_whip_attack(aim_input: Vector2) -> void:
 
 	var pogo_triggered: bool = false
 	var hit_any_enemy: bool = false
+	var hit_armored_enemy: bool = false
 
 	for node in get_tree().get_nodes_in_group(&"enemies"):
-		var enemy := node as TestEnemy
-		if enemy == null or not is_instance_valid(enemy) or enemy.is_defeated:
+		if not (node is Node3D) or not is_instance_valid(node) or not node.has_method("take_damage"):
 			continue
-		var dx: float = absf(enemy.global_position.x - box_center.x)
-		var dy: float = absf(enemy.global_position.y - box_center.y)
-		if dx <= half_extents.x + 0.46 and dy <= half_extents.y + 0.72:
+		var enemy := node as Node3D
+		if _enemy_is_defeated(enemy):
+			continue
+		var e_center: Vector3 = _enemy_hit_center(enemy)
+		var e_half: Vector2 = _enemy_hit_half_extents(enemy, Vector2(0.46, 0.72))
+		var dx: float = absf(e_center.x - box_center.x)
+		var dy: float = absf(e_center.y - box_center.y)
+		if dx <= half_extents.x + e_half.x and dy <= half_extents.y + e_half.y:
 			var knock_vec: Vector3 = slash_dir
 			if absf(slash_dir.y) > 0.5:
-				knock_vec = Vector3(signf(enemy.global_position.x - global_position.x) * 0.45, slash_dir.y * 0.2, 0.0)
-			if enemy.take_damage(1, knock_vec, false, false):
+				knock_vec = Vector3(signf(e_center.x - global_position.x) * 0.45, slash_dir.y * 0.2, 0.0)
+			var dealt: bool = _deal_enemy_damage(enemy, 1, knock_vec, false, false, &"whip")
+			if dealt:
 				hit_any_enemy = true
 				hitstop_requested.emit(0.025)
 				camera_shake_requested.emit(0.12, 0.09)
-				if slash_dir.y < -0.5 and global_position.y > enemy.global_position.y - 0.5:
+				if slash_dir.y < -0.5 and global_position.y > e_center.y - maxf(0.5, e_half.y * 0.65):
 					pogo_triggered = true
+			elif slash_dir.y < -0.5 and not is_on_floor() and _enemy_allows_safe_bounce(enemy) and global_position.y > e_center.y - maxf(0.5, e_half.y * 0.65):
+				# 打在 Boss 完整铜箍背壳虽 0 伤，但仍允许空中下劈 pogo 借位！
+				pogo_triggered = true
+				hit_armored_enemy = true
+				camera_shake_requested.emit(0.09, 0.06)
 
 	# 空中下劈命中尖刺亦可 pogo 弹起（经典空洞骑士下劈手感！）
 	if slash_dir.y < -0.5 and not is_on_floor() and not pogo_triggered:
@@ -1361,6 +1379,8 @@ func _perform_whip_attack(aim_input: Vector2) -> void:
 		floor_snap_length = 0.0
 		if hit_any_enemy:
 			state_feedback.emit("下劈弹跳！（刷新空中冲刺）", Color(1.0, 0.72, 0.28))
+		elif hit_armored_enemy:
+			state_feedback.emit("下劈借位弹起！（背壳太硬，用铁球/反吐）", Color(1.0, 0.80, 0.34))
 	elif hit_any_enemy:
 		state_feedback.emit("围巾鞭击命中！（1 伤 · 0 耗蓝）", Color(0.96, 0.48, 0.30))
 
@@ -1460,7 +1480,7 @@ func trigger_ultimate(aim_input: Vector2 = Vector2.ZERO) -> bool:
 
 
 func _cast_ultimate_shockwave() -> void:
-	_apply_radial_blast(global_position, 6.2, 3, 2.5, Color(1.0, 0.88, 0.28))
+	_apply_radial_blast(global_position, 6.2, 3, 2.5, Color(1.0, 0.88, 0.28), &"ultimate_shockwave")
 	if audio_chime != null:
 		audio_chime.play_ultimate_blast()
 		audio_chime.play_parry_ding()
@@ -1501,6 +1521,7 @@ func _cast_ultimate_cannon(aim_input: Vector2) -> void:
 
 		parent_node.add_child(proj)
 		proj.global_position = Vector3(global_position.x, global_position.y, 0.0) + dir_3d * 0.95
+		proj.hit_source = &"ultimate_cannon"
 		proj.setup_player_reflected(dir_3d, 24.0, 3, true, 1.8)
 
 	_flash_expanding_ring(global_position + Vector3(0.0, 0.0, 0.2), Color(0.46, 0.98, 0.92), 2.8, 0.26)
@@ -1527,6 +1548,7 @@ func _cast_ultimate_meteor(aim_input: Vector2) -> void:
 	_exit_swing()
 	_continuous_jet_active = false
 	_continuous_jet_is_iron = false
+	_last_orange_bounce_type = &""
 	_dash_timer = 0.0
 	_jet_timer = 0.0
 	_was_gliding = false
@@ -1569,7 +1591,7 @@ func _detonate_meteor_impact(holding_iron_ball: bool) -> void:
 	_meteor_active = false
 	_meteor_hop_timer = 0.0
 	_meteor_hit_solid = false
-	_apply_radial_blast(global_position, 5.5, 3, 2.0, Color(1.0, 0.70, 0.22))
+	_apply_radial_blast(global_position, 5.5, 3, 2.0, Color(1.0, 0.70, 0.22), &"ultimate_meteor")
 	if audio_chime != null:
 		audio_chime.play_iron_clang()
 		audio_chime.play_ultimate_blast()
@@ -1586,18 +1608,21 @@ func _detonate_meteor_impact(holding_iron_ball: bool) -> void:
 
 
 ## 大招通用范围冲击：震伤/震晕敌人、震碎脆墙、清除敌方光弹并扩散光环
-func _apply_radial_blast(center: Vector3, radius: float, damage: int, stun_sec: float, ring_color: Color) -> void:
+func _apply_radial_blast(center: Vector3, radius: float, damage: int, stun_sec: float, ring_color: Color, hit_source: StringName = &"") -> void:
 	_flash_expanding_ring(center + Vector3(0.0, 0.0, 0.25), ring_color, radius, 0.38)
 	for node in get_tree().get_nodes_in_group(&"enemies"):
-		var enemy := node as TestEnemy
-		if enemy == null or not is_instance_valid(enemy) or enemy.is_defeated:
+		if not (node is Node3D) or not is_instance_valid(node) or not node.has_method("take_damage"):
 			continue
-		var diff: Vector3 = enemy.global_position - center
+		var enemy := node as Node3D
+		if _enemy_is_defeated(enemy):
+			continue
+		var diff: Vector3 = _enemy_hit_center(enemy) - center
 		diff.z = 0.0
 		if diff.length() <= radius:
 			var push_dir: Vector3 = diff.normalized() if diff.length_squared() > 0.01 else Vector3.RIGHT
-			enemy.take_damage(damage, push_dir, true, true)
-			enemy.apply_stun(stun_sec, push_dir)
+			_deal_enemy_damage(enemy, damage, push_dir, true, true, hit_source)
+			if enemy.has_method("apply_stun"):
+				enemy.call("apply_stun", stun_sec, push_dir)
 	for node in get_tree().get_nodes_in_group(&"brittle_walls"):
 		var wall := node as WallSurface
 		if wall == null or not is_instance_valid(wall) or wall.is_broken:
@@ -1829,12 +1854,17 @@ func _resolve_single_collision(collider_obj: Object, raw_normal: Vector3, contac
 
 	var is_ball_or_jet: bool = current_state == MoveState.IRON_BALL or current_state == MoveState.IRON_JET
 
-	# 直接高速撞到练习偶（仅黑铁球/喷气态）：2 HP + 震飞 + +1 爆槽！
-	if is_ball_or_jet and collider_obj is TestEnemy:
-		var enemy := collider_obj as TestEnemy
-		if not enemy.is_defeated and (pre_vel.length() >= 6.8 or _is_iron_jet_active()):
-			if enemy.take_damage(2, pre_vel, true, false):
+	# 直接高速撞到敌人（仅黑铁球/喷气态）：鸭子类型兼容小怪与 Boss！
+	if is_ball_or_jet and collider_obj is Node3D and (collider_obj as Node3D).is_in_group(&"enemies") and (collider_obj as Node3D).has_method("take_damage"):
+		var enemy := collider_obj as Node3D
+		if not _enemy_is_defeated(enemy) and (pre_vel.length() >= 6.8 or _is_iron_jet_active()):
+			var hit_src: StringName = _last_orange_bounce_type if _last_orange_bounce_type != &"" else &"iron_ball"
+			if _deal_enemy_damage(enemy, 2, pre_vel, true, false, hit_src):
 				_on_heavy_enemy_impact(enemy)
+			elif enemy.has_method("get_rejected_heavy_bounce_vy"):
+				var rej_vy: float = float(enemy.call("get_rejected_heavy_bounce_vy"))
+				if rej_vy > 0.0:
+					velocity.y = maxf(velocity.y, rej_vy)
 		return false
 
 	if not (collider_obj is WallSurface):
@@ -1980,6 +2010,7 @@ func _resolve_single_collision(collider_obj: Object, raw_normal: Vector3, contac
 				clamped_speed = minf(clamped_speed * 1.20, wall.bounce_speed_max * 1.25)
 				_refill_normal_energy(24.0)
 				_flash_parry_ring(true)
+			_last_orange_bounce_type = &"orange_parry_boost" if is_perfect_bounce else &"orange_bounce"
 			velocity = reflected.normalized() * clamped_speed
 			global_position += n * 0.08
 			_bounce_unsnap_timer = 0.16
@@ -2030,24 +2061,36 @@ func _restore_state_after_jet_wall_stop() -> void:
 func _check_enemy_overlap() -> void:
 	if current_state == MoveState.RESPAWN:
 		return
+	var is_iron_form: bool = current_state == MoveState.IRON_BALL or current_state == MoveState.IRON_JET
 	var enemies := get_tree().get_nodes_in_group(&"enemies")
 	for node in enemies:
-		var enemy := node as TestEnemy
-		if enemy == null or enemy.is_defeated or enemy.is_flung:
+		if not (node is Node3D) or not is_instance_valid(node) or not node.has_method("take_damage"):
 			continue
-		var diff: Vector3 = global_position - enemy.global_position
+		var enemy := node as Node3D
+		if _enemy_is_defeated(enemy) or _enemy_is_flung(enemy):
+			continue
+		var e_center: Vector3 = _enemy_hit_center(enemy)
+		var diff: Vector3 = global_position - e_center
 		diff.z = 0.0
-		if absf(diff.x) > 1.05 or absf(diff.y) > 1.15:
-			continue
+		if enemy.has_method("get_hit_half_extents"):
+			var e_half: Vector2 = enemy.call("get_hit_half_extents") as Vector2
+			var p_rx: float = 0.46 if is_iron_form else 0.34
+			var p_ry: float = 0.46 if is_iron_form else 0.62
+			if absf(diff.x) > e_half.x + p_rx or absf(diff.y) > e_half.y + p_ry:
+				continue
+		else:
+			if absf(diff.x) > 1.05 or absf(diff.y) > 1.15:
+				continue
 
+		var stun_left: float = _enemy_stun_timer(enemy)
 		# Priority 1: 精准弹反窗（BELL_TUCK / IRON_BALL / LB+RB 冲刺全部生效！）
-		if _parry_window_timer > 0.0 and enemy.stun_timer <= 0.0:
+		if _parry_window_timer > 0.0 and stun_left <= 0.0:
 			_trigger_parry_success(enemy)
 			continue
 
 		# Priority 2: 仅轻态缩钟防御（BELL_TUCK，弹反窗过期后）硬扛大幅耗能（45%，空蓝则掉 1 HP，D-54 / D-57 / D-60）
 		# 纯黑铁球（B/F 低速无 LB 弹反窗）不再挡伤，直接落入下方普通受伤判定！
-		if current_state == MoveState.BELL_TUCK and _parry_window_timer <= 0.0 and enemy.stun_timer <= 0.0 and _enemy_hit_cooldown <= 0.0:
+		if current_state == MoveState.BELL_TUCK and _parry_window_timer <= 0.0 and stun_left <= 0.0 and _enemy_hit_cooldown <= 0.0:
 			_enemy_hit_cooldown = 0.55
 			var push_dir: float = signf(diff.x) if absf(diff.x) > 0.05 else -facing
 			if absf(push_dir) < 0.1:
@@ -2065,33 +2108,43 @@ func _check_enemy_overlap() -> void:
 				take_damage(1, Vector3(push_dir, 0.5, 0.0))
 			continue
 
-		# 1. 跳踩头顶（友好平台手感）
-		if current_state != MoveState.IRON_BALL and current_state != MoveState.IRON_JET and velocity.y < -0.5 and diff.y > 0.35:
-			if enemy.take_damage(1, Vector3(signf(-diff.x), -1.0, 0.0), false, false):
+		# 1. 跳踩头顶（友好平台手感；Boss 完整背壳也允许安全弹起）
+		if not is_iron_form and velocity.y < -0.5 and diff.y > 0.35:
+			var stomp_hit: bool = _deal_enemy_damage(enemy, 1, Vector3(signf(-diff.x), -1.0, 0.0), false, false, &"stomp")
+			if stomp_hit or _enemy_allows_safe_bounce(enemy):
 				velocity.y = 12.2
 				_air_dash_available = true
-				hitstop_requested.emit(0.035)
-				state_feedback.emit("跳踩命中！（试试 LB 弹反或 B/F 铁球重撞）", Color(0.95, 0.85, 0.42))
+				if stomp_hit:
+					hitstop_requested.emit(0.035)
+					state_feedback.emit("跳踩命中！（试试 LB 弹反或 B/F 铁球重撞）", Color(0.95, 0.85, 0.42))
 				if audio_chime != null:
 					audio_chime.play_bounce_boing()
 			continue
 
-		# 2. 黑铁球 / 喷气冲撞（+1 爆槽！）
-		if (current_state == MoveState.IRON_BALL or current_state == MoveState.IRON_JET) and (velocity.length() >= 6.0 or _is_iron_jet_active()):
-			if enemy.take_damage(2, Vector3(signf(velocity.x if absf(velocity.x) > 0.1 else -diff.x), 0.3, 0.0), true, false):
+		# 2. 黑铁球 / 喷气冲撞（优先携带显式橙墙来源；Boss 翻肚皮重砸由 Boss 自行结算 6 伤与 vy=11.5！）
+		if is_iron_form and (velocity.length() >= 6.0 or _is_iron_jet_active()):
+			var hit_src: StringName = _last_orange_bounce_type if _last_orange_bounce_type != &"" else &"iron_ball"
+			var hit_dir := Vector3(velocity.x, velocity.y, 0.0)
+			if hit_dir.length_squared() < 0.04:
+				hit_dir = Vector3(signf(-diff.x) if absf(diff.x) > 0.05 else facing, 0.3, 0.0)
+			if _deal_enemy_damage(enemy, 2, hit_dir, true, false, hit_src):
 				_on_heavy_enemy_impact(enemy)
+			elif enemy.has_method("get_rejected_heavy_bounce_vy"):
+				var rej_vy: float = float(enemy.call("get_rejected_heavy_bounce_vy"))
+				if rej_vy > 0.0:
+					velocity.y = maxf(velocity.y, rej_vy)
 			continue
 
 		# 3. RB 冲刺近身撞击（无围巾也能测战斗）
 		if current_state == MoveState.DASH:
-			if enemy.take_damage(1, Vector3(facing, 0.2, 0.0), false, false):
+			if _deal_enemy_damage(enemy, 1, Vector3(facing, 0.2, 0.0), false, false, &"dash"):
 				hitstop_requested.emit(0.035)
 				camera_shake_requested.emit(0.16, 0.12)
 				state_feedback.emit("冲刺撞击！", Color(0.55, 0.90, 0.96))
 			continue
 
 		# 4. 普通碰触（未晕的敌人）→ 玩家受伤
-		if enemy.stun_timer <= 0.0 and _invuln_timer <= 0.0 and _enemy_hit_cooldown <= 0.0:
+		if stun_left <= 0.0 and _invuln_timer <= 0.0 and _enemy_hit_cooldown <= 0.0:
 			_enemy_hit_cooldown = 0.6
 			take_damage(1, Vector3(signf(diff.x) if absf(diff.x) > 0.05 else -1.0, 0.5, 0.0))
 
@@ -2099,45 +2152,122 @@ func _check_enemy_overlap() -> void:
 func _check_melee_parry_enemy() -> void:
 	var enemies := get_tree().get_nodes_in_group(&"enemies")
 	for node in enemies:
-		var enemy := node as TestEnemy
-		if enemy == null or enemy.is_defeated or enemy.stun_timer > 0.0 or enemy.is_grabbed:
+		if not (node is Node3D) or not is_instance_valid(node) or not node.has_method("take_damage"):
 			continue
-		if not enemy.is_telegraphing:
+		var enemy := node as Node3D
+		if _enemy_is_defeated(enemy) or _enemy_stun_timer(enemy) > 0.0 or _enemy_is_grabbed(enemy):
 			continue
-		var dist: float = (global_position - enemy.global_position).length()
-		if dist <= 3.1:
+		if not _enemy_is_parryable(enemy):
+			continue
+		var e_center: Vector3 = _enemy_hit_center(enemy)
+		var parry_reach: float = 3.1
+		if enemy.has_method("get_hit_half_extents"):
+			var e_half: Vector2 = enemy.call("get_hit_half_extents") as Vector2
+			parry_reach = maxf(3.1, e_half.x + 1.85)
+		var dist: float = (global_position - e_center).length()
+		if dist <= parry_reach:
 			_trigger_parry_success(enemy)
 			return
 
 
-func _on_heavy_enemy_impact(enemy: TestEnemy) -> void:
-	gain_overcharge(1)
+func _on_heavy_enemy_impact(enemy: Node3D) -> void:
+	var preserve_vx: bool = false
+	var bounce_vy: float = -1.0
+	var grant_oc: bool = true
+	if enemy.has_method("get_heavy_impact_response"):
+		var resp: Dictionary = enemy.call("get_heavy_impact_response") as Dictionary
+		preserve_vx = bool(resp.get("preserve_vx", false))
+		bounce_vy = float(resp.get("bounce_vy", -1.0))
+		grant_oc = bool(resp.get("grant_overcharge", true))
+	_last_orange_bounce_type = &""
+	if grant_oc:
+		gain_overcharge(1)
 	if audio_chime != null:
 		audio_chime.play_iron_clang()
 	hitstop_requested.emit(0.06)
 	camera_shake_requested.emit(0.32, 0.20)
-	var push_dir: float = signf(global_position.x - enemy.global_position.x)
-	if absf(push_dir) < 0.1:
-		push_dir = -facing
-	velocity.x = push_dir * 6.5
-	state_feedback.emit("黑铁重击！震晕敌人 & +1 爆槽能量！", Color(1.0, 0.80, 0.24))
+	if preserve_vx:
+		if bounce_vy > 0.0:
+			velocity.y = bounce_vy
+	else:
+		var push_dir: float = signf(global_position.x - _enemy_hit_center(enemy).x)
+		if absf(push_dir) < 0.1:
+			push_dir = -facing
+		velocity.x = push_dir * 6.5
+		if bounce_vy > 0.0:
+			velocity.y = bounce_vy
+	if grant_oc:
+		state_feedback.emit("黑铁重击！震晕敌人 & +1 爆槽能量！", Color(1.0, 0.80, 0.24))
 
 
-func _trigger_parry_success(enemy: TestEnemy = null, emit_hitstop: bool = true) -> void:
+func _trigger_parry_success(enemy: Node3D = null, emit_hitstop: bool = true) -> void:
 	_parry_window_timer = 0.0
 	_air_dash_available = true
 	gain_overcharge(1)
 	_refill_normal_energy(max_normal_energy)
+	var custom_parried: bool = false
 	if enemy != null:
-		enemy.apply_stun(2.0, enemy.global_position - global_position)
+		if enemy.has_method("on_parried"):
+			custom_parried = true
+			enemy.call("on_parried", global_position)
+		elif enemy.has_method("apply_stun"):
+			enemy.call("apply_stun", 2.0, enemy.global_position - global_position)
 	_flash_parry_ring(true)
 	if audio_chime != null:
 		audio_chime.play_parry_ding()
 	if emit_hitstop:
 		hitstop_requested.emit(0.075)
 	camera_shake_requested.emit(0.28, 0.18)
-	if enemy != null or emit_hitstop:
+	if custom_parried:
+		state_feedback.emit("精准弹反！普通能量回满 & +1 爆槽能量！", Color(1.0, 0.88, 0.28))
+	elif enemy != null or emit_hitstop:
 		state_feedback.emit("精准弹反！普通能量回满 & 震晕 2.0s & +1 爆槽能量！", Color(1.0, 0.88, 0.28))
+
+
+# ── 鸭子类型敌人辅助方法（兼容 TestEnemy 与独立 Boss 脚本，零强耦合，注意 null 安全！）──
+func _enemy_is_defeated(enemy: Node) -> bool:
+	return enemy.get("is_defeated") == true
+
+
+func _enemy_is_flung(enemy: Node) -> bool:
+	return enemy.get("is_flung") == true
+
+
+func _enemy_is_grabbed(enemy: Node) -> bool:
+	return enemy.get("is_grabbed") == true
+
+
+func _enemy_stun_timer(enemy: Node) -> float:
+	var val: Variant = enemy.get("stun_timer")
+	return float(val) if val != null else 0.0
+
+
+func _enemy_is_parryable(enemy: Node) -> bool:
+	return enemy.get("is_telegraphing") == true or enemy.get("is_parryable") == true
+
+
+func _enemy_allows_safe_bounce(enemy: Node) -> bool:
+	return enemy.has_method("allows_safe_bounce") and bool(enemy.call("allows_safe_bounce"))
+
+
+func _enemy_hit_center(enemy: Node3D) -> Vector3:
+	if enemy.has_method("get_hit_center"):
+		return enemy.call("get_hit_center") as Vector3
+	return enemy.global_position
+
+
+func _enemy_hit_half_extents(enemy: Node3D, fallback: Vector2) -> Vector2:
+	if enemy.has_method("get_hit_half_extents"):
+		return enemy.call("get_hit_half_extents") as Vector2
+	return fallback
+
+
+func _deal_enemy_damage(enemy: Node, amount: int, hit_dir: Vector3, cause_stun: bool, ignore_cooldown: bool, hit_source: StringName) -> bool:
+	if not enemy.has_method("take_damage"):
+		return false
+	if enemy.get_method_argument_count(&"take_damage") >= 5:
+		return bool(enemy.call("take_damage", amount, hit_dir, cause_stun, ignore_cooldown, hit_source))
+	return bool(enemy.call("take_damage", amount, hit_dir, cause_stun, ignore_cooldown))
 
 
 ## D-60：将弹反到的光弹吞入瓷钟内，开启慢镜 360° 选向反吐窗口
@@ -2207,6 +2337,7 @@ func _fire_swallowed_projectile(dir: Vector2) -> EnemyProjectile:
 
 		parent_node.add_child(proj)
 		proj.global_position = Vector3(global_position.x, global_position.y, 0.0) + dir_3d * 0.85
+		proj.hit_source = &"swallow_shot"
 		proj.setup_player_reflected(dir_3d, SWALLOW_SPIT_SPEED)
 
 	_flash_parry_ring(true)
@@ -2221,10 +2352,18 @@ func _fire_swallowed_projectile(dir: Vector2) -> EnemyProjectile:
 func receive_projectile(proj: EnemyProjectile) -> String:
 	if current_state == MoveState.RESPAWN:
 		return "blocked"
-	# Priority 1: 精准弹反窗（BELL_TUCK / IRON_BALL / LB+RB 冲刺全部生效！）→ D-60 吞弹入钟选向反吐
+	# Priority 1: 精准弹反窗（BELL_TUCK / IRON_BALL / LB+RB 冲刺全部生效！）
+	# 仅 can_swallow == true 的抛射物触发 D-60 吞弹慢镜；贴地金波等不可吞震波只回满蓝 + 1 爆槽 + 消波！
 	if _parry_window_timer > 0.0:
-		_trigger_parry_success(null, false)
-		_begin_projectile_swallow()
+		var allow_swallow: bool = true
+		if "can_swallow" in proj:
+			allow_swallow = bool(proj.can_swallow)
+		if allow_swallow:
+			_trigger_parry_success(null, false)
+			_begin_projectile_swallow()
+		else:
+			_trigger_parry_success(null, true)
+			state_feedback.emit("叮！弹反震波！普通能量回满 & +1 爆槽！", Color(1.0, 0.88, 0.28))
 		return "parried"
 	# Priority 2: 仅轻态缩钟防御（BELL_TUCK，弹反窗过期后）硬扛耗 45% 能量保命，空能量则扣 1 HP（D-54 / D-57 / D-60）
 	# Priority 3: 纯黑铁球（IRON_BALL 无 LB 弹反窗）不再挡弹，直接落入下方扣 1 HP 受伤返回 "hit"！
@@ -2248,7 +2387,7 @@ func receive_projectile(proj: EnemyProjectile) -> String:
 	return "hit"
 
 
-func take_damage(amount: int, knock_dir: Vector3) -> void:
+func take_damage(amount: int, knock_dir: Vector3, _hit_source: StringName = &"") -> void:
 	if _invuln_timer > 0.0 or current_state == MoveState.RESPAWN:
 		return
 	hp = maxi(0, hp - amount)
@@ -2291,6 +2430,7 @@ func _start_respawn(msg: String) -> void:
 	_continuous_jet_is_iron = false
 	_jet_lock_until_release = false
 	_bounce_dir_lock_timer = 0.0
+	_last_orange_bounce_type = &""
 	_iron_impact_cd = 0.0
 	is_regenerating = false
 	respawn_flash_requested.emit()
@@ -2398,6 +2538,7 @@ func reset_for_playground(start_pos: Vector3) -> void:
 	_continuous_jet_is_iron = false
 	_jet_lock_until_release = false
 	_bounce_dir_lock_timer = 0.0
+	_last_orange_bounce_type = &""
 	_iron_impact_cd = 0.0
 	_jet_dir = Vector3(facing, 0.0, 0.0)
 	_parry_window_timer = 0.0

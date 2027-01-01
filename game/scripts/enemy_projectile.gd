@@ -6,12 +6,14 @@ extends Area3D
 ## - 轻态缩钟（LB 过期后）→ 扣 45% 能量硬扛不掉血；纯黑铁球（B/F 无 LB）不再挡弹，直接受伤！
 ## - 玩家 360° 选向反吐后（is_player_reflected = true）→ 伤敌 2 HP + 震退 + 击碎脆墙，撞实墙或超时销毁
 
+@export var can_swallow: bool = true
 var velocity: Vector3 = Vector3(-6.4, 0.0, 0.0)
 var owner_enemy: Node3D = null
 var is_reflected: bool = false
 var is_player_reflected: bool = false
 var damage: int = 2
 var piercing: bool = false
+var hit_source: StringName = &"swallow_shot"
 var _life: float = 5.0
 var _mat: StandardMaterial3D
 var _hit_enemies: Array[int] = []
@@ -77,7 +79,11 @@ func _on_body_entered(body: Node3D) -> void:
 			if _hit_enemies.has(id):
 				return
 			_hit_enemies.append(id)
-			body.call("take_damage", damage, velocity.normalized(), true, piercing)
+			# 兼容旧 4 参数小怪与新 5 参数 Boss（末尾追加 hit_source）
+			if body.has_method("take_damage") and body.get_method_argument_count(&"take_damage") >= 5:
+				body.call("take_damage", damage, velocity.normalized(), true, piercing, hit_source)
+			else:
+				body.call("take_damage", damage, velocity.normalized(), true, piercing)
 			if not piercing:
 				queue_free()
 			return

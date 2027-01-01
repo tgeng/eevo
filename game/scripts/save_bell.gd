@@ -46,6 +46,24 @@ func trigger_save() -> void:
 	_play_visual_pulse()
 
 
+## 检查敌人是否允许被存档钟/脱战重置（尊重 Boss 永久击败标记 permanently_defeated）
+static func should_reset_enemy(enemy: Node) -> bool:
+	if enemy == null or not is_instance_valid(enemy):
+		return false
+	if enemy.get("permanently_defeated") == true:
+		return false
+	return enemy.has_method("reset_enemy")
+
+
+## 统一安全重置 enemies 组内所有未永久击败的敌人（供存档钟与脱战逻辑复用）
+static func reset_respawnable_enemies(tree: SceneTree) -> void:
+	if tree == null:
+		return
+	for node in tree.get_nodes_in_group(&"enemies"):
+		if should_reset_enemy(node):
+			node.call("reset_enemy")
+
+
 func _on_body_entered(body: Node3D) -> void:
 	if body.is_in_group(&"player"):
 		trigger_save()

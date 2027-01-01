@@ -104,6 +104,12 @@ func _process(_delta: float) -> void:
 		var idx: int = _voices.size() - 1
 		while idx >= 0:
 			var v: Dictionary = _voices[idx]
+			var delay_left: float = float(v.get("delay", 0.0))
+			if delay_left > 0.0:
+				v["delay"] = maxf(0.0, delay_left - dt)
+				_voices[idx] = v
+				idx -= 1
+				continue
 			var vt: float = float(v["t"]) + dt
 			var dur: float = float(v["dur"])
 			if vt >= dur:
@@ -120,6 +126,14 @@ func _process(_delta: float) -> void:
 			var mode: String = String(v["mode"])
 			if mode == "bell":
 				sig = sin(ph) * 0.65 + sin(ph * 2.74) * 0.35
+			elif mode == "steam":
+				# 真实白噪经一阶低通滤波，柔和模拟蒸汽呼气（区别于金属刮擦 FM "noise"）
+				var raw: float = randf_range(-1.0, 1.0)
+				var lp: float = float(v.get("lp", 0.0))
+				var cutoff: float = float(v.get("cutoff", 0.08))
+				lp += (raw - lp) * cutoff
+				v["lp"] = lp
+				sig = lp * 2.2
 			elif mode == "noise":
 				var pseudo_noise: float = sin(ph * 1.7 + sin(vt * 9300.0) * 4.0)
 				sig = pseudo_noise * 0.6 + sin(ph) * 0.4
@@ -220,8 +234,44 @@ func play_save_bell() -> void:
 	_add_voice(659.25, 659.25, 0.65, 4.0, 0.14, "bell")
 
 
-func _add_voice(f0: float, f1: float, dur: float, decay: float, amp: float, mode: String) -> void:
-	if _voices.size() >= 10:
+## Boss #1 铆钉滚筒兽：老火车头噗嗤蒸汽起步 / 蓄力喷汽
+func play_beetle_steam_chug() -> void:
+	_add_voice(0.0, 0.0, 0.11, 20.0, 0.16, "steam", 0.08, 0.0)
+
+
+## Boss #1 铆钉滚筒兽：自行车小铜铃叮铃！（冲刺前摇）
+func play_beetle_bell_ring() -> void:
+	_add_voice(1568.0, 1580.0, 0.18, 14.0, 0.22, "bell", 0.08, 0.0)
+	_add_voice(2093.0, 2100.0, 0.22, 12.0, 0.20, "bell", 0.08, 0.07)
+
+
+## Boss #1 铆钉滚筒兽：黄铜厚箍绷断嘣锵！（背甲 2→1）
+func play_brass_band_snap() -> void:
+	_add_voice(420.0, 180.0, 0.20, 11.0, 0.28, "bell", 0.08, 0.0)
+	_add_voice(1120.0, 680.0, 0.16, 14.0, 0.18, "sine", 0.08, 0.0)
+
+
+## Boss #1 铆钉滚筒兽：空心白瓷盖碎裂（背甲 1→0 掀翻）
+func play_porcelain_shatter() -> void:
+	_add_voice(1380.0, 920.0, 0.14, 18.0, 0.24, "bell", 0.08, 0.0)
+	_add_voice(1720.0, 1200.0, 0.18, 14.0, 0.20, "bell", 0.08, 0.02)
+
+
+## Boss #1 铆钉滚筒兽：防撞耳咔哒砸锁底闸门
+func play_beetle_ear_slam() -> void:
+	_add_voice(180.0, 95.0, 0.30, 10.0, 0.30, "bell", 0.08, 0.0)
+	_add_voice(0.0, 0.0, 0.16, 14.0, 0.18, "steam", 0.08, 0.0)
+
+
+## Boss #1 铆钉滚筒兽：谢幕合格舒畅白汽长叹 + 温暖下行铜管双音
+func play_beetle_pass_sigh() -> void:
+	_add_voice(0.0, 0.0, 0.85, 2.6, 0.22, "steam", 0.045, 0.0)
+	_add_voice(392.0, 329.0, 0.90, 2.4, 0.18, "sine", 0.08, 0.0)
+	_add_voice(261.6, 220.0, 0.90, 2.4, 0.16, "sine", 0.08, 0.06)
+
+
+func _add_voice(f0: float, f1: float, dur: float, decay: float, amp: float, mode: String, cutoff: float = 0.08, delay: float = 0.0) -> void:
+	if _voices.size() >= 12:
 		_voices.remove_at(0)
 	_voices.append({
 		"f0": f0,
@@ -232,4 +282,7 @@ func _add_voice(f0: float, f1: float, dur: float, decay: float, amp: float, mode
 		"amp": amp,
 		"ph": 0.0,
 		"mode": mode,
+		"cutoff": cutoff,
+		"lp": 0.0,
+		"delay": delay,
 	})
