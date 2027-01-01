@@ -1,4 +1,4 @@
-[gd_scene load_steps=34 format=3]
+[gd_scene load_steps=38 format=3]
 
 [ext_resource type="Script" path="res://scripts/proto_boss_pinball_whitebox.gd" id="1_ctrl"]
 [ext_resource type="Script" path="res://scripts/audio_chime.gd" id="2_audio"]
@@ -183,6 +183,18 @@ bottom_radius = 0.28
 height = 0.85
 radial_segments = 16
 
+[sub_resource type="BoxShape3D" id="Shape_escape_sill"]
+size = Vector3(3.2, 0.36, 2.8)
+
+[sub_resource type="BoxMesh" id="Mesh_escape_sill"]
+size = Vector3(3.2, 0.36, 2.8)
+
+[sub_resource type="BoxShape3D" id="Shape_escape_curb"]
+size = Vector3(0.32, 0.90, 2.8)
+
+[sub_resource type="BoxMesh" id="Mesh_escape_curb"]
+size = Vector3(0.32, 0.90, 2.8)
+
 [sub_resource type="StyleBoxFlat" id="Style_hud_panel"]
 content_margin_left = 14.0
 content_margin_top = 10.0
@@ -357,7 +369,7 @@ surface_material_override/0 = SubResource("Mat_wall_trim")
 position = Vector3(0.0, 19.2, 0.0)
 
 [node name="EscapeZone" type="Area3D" parent="PinballParts"]
-position = Vector3(-16.8, 1.3, 0.0)
+position = Vector3(-17.2, 16.4, 0.0)
 
 [node name="CollisionShape3D" type="CollisionShape3D" parent="PinballParts/EscapeZone"]
 shape = SubResource("Shape_escape_zone")
@@ -374,9 +386,33 @@ no_depth_test = true
 modulate = Color(0.42, 0.94, 1.0, 1)
 outline_modulate = Color(0.04, 0.06, 0.1, 0.95)
 outline_size = 6
-text = "退门(T)"
-font_size = 32
+text = "高位退门(T)"
+font_size = 30
 pixel_size = 0.01
+
+[node name="EscapeSafetyLedge" type="StaticBody3D" parent="PinballParts"]
+position = Vector3(-17.2, 15.1, 0.0)
+script = ExtResource("4_wall")
+surface_kind = 0
+
+[node name="CollisionShape3D" type="CollisionShape3D" parent="PinballParts/EscapeSafetyLedge"]
+shape = SubResource("Shape_escape_sill")
+
+[node name="Mesh" type="MeshInstance3D" parent="PinballParts/EscapeSafetyLedge"]
+mesh = SubResource("Mesh_escape_sill")
+surface_material_override/0 = SubResource("Mat_trim_gold")
+
+[node name="EscapeGuardCurb" type="StaticBody3D" parent="PinballParts"]
+position = Vector3(-15.75, 15.68, 0.0)
+script = ExtResource("4_wall")
+surface_kind = 0
+
+[node name="CollisionShape3D" type="CollisionShape3D" parent="PinballParts/EscapeGuardCurb"]
+shape = SubResource("Shape_escape_curb")
+
+[node name="Mesh" type="MeshInstance3D" parent="PinballParts/EscapeGuardCurb"]
+mesh = SubResource("Mesh_escape_curb")
+surface_material_override/0 = SubResource("Mat_trim_gold")
 
 [node name="BossPinballBeetle" type="CharacterBody3D" parent="."]
 position = Vector3(8.4, 0.0, 0.0)

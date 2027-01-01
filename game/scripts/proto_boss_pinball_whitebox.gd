@@ -2301,10 +2301,13 @@ func rescue_player_to_center() -> void:
 	player.velocity = to_center.normalized() * 19.0
 
 
-## ── 脱战 & R 秒重打 ──
+## ── 脱战 & R 秒重打（D-72：高位带护栏退门，按住 B 或高速飞掠绝不误触！）──
 func _on_escape_zone_entered(body: Node3D) -> void:
-	if body.is_in_group(&"player") and not player.is_pinball_rally_active():
-		escape_reset()
+	if not body.is_in_group(&"player"):
+		return
+	if player.is_pinball_rally_active() or player.is_holding_iron_ball() or player.velocity.length() > 10.0:
+		return
+	escape_reset()
 
 
 func escape_reset() -> void:
