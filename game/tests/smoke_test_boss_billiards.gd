@@ -239,6 +239,48 @@ func _run_checks() -> void:
 	scene.call("full_retry_reset")
 	_assert(not scene.aim_freeze_active and is_equal_approx(Engine.time_scale, 1.0) and boss.hp == 72, "full_retry_reset during AIM_FREEZE MUST restore time_scale == 1.0")
 
+	# 11. D-76：F7 0.0g 下瓷铃铛自动朝向摇杆 + 松键保留朝向 + 按 A 水母 360° 自由推进（含左下无误触开伞！）
+	_clear_inputs()
+	await physics_frame # 刷新上一步 9b 残留的 bell_tuck just_pressed 输入边沿
+	boss._enter_state(BossBilliards.BossState.DORMANT, 0.0)
+	player.reset_for_playground(Vector3(-6.0, 11.2, 0.0))
+	player.gravity_strength = 0.0
+	player.gravity_dir = Vector3.ZERO
+	player.normal_energy = 100.0
+	player.energy_exhausted = false
+	for _i in range(4):
+		await physics_frame
+
+	Input.action_press(&"move_right")
+	for _i in range(20):
+		await physics_frame
+	var f7_right: Vector2 = player.get_zero_g_aim_dir()
+	_assert(f7_right.x > 0.95 and absf(f7_right.y) < 0.08, "D-76 F7: aim right mismatch: %s" % str(f7_right))
+	_assert(absf(angle_difference(player._normal_rig.rotation.z, -PI * 0.5)) < 0.16, "D-76 F7: bell rig must turn right (-PI/2), got %.3f" % player._normal_rig.rotation.z)
+	Input.action_release(&"move_right")
+	await physics_frame
+	Input.action_press(&"jump_glide")
+	await physics_frame
+	_assert(player.current_state == EevoPlayer.MoveState.JELLY and player.velocity.x > 6.0 and absf(player.velocity.y) < 1.5, "D-76 F7: right jelly boost must propel +X (state=%s, vel=%s)" % [str(player.current_state), str(player.velocity)])
+	Input.action_release(&"jump_glide")
+	for _i in range(4):
+		await physics_frame
+
+	Input.action_press(&"move_left")
+	Input.action_press(&"move_down")
+	for _i in range(24):
+		await physics_frame
+	var f7_dl: Vector2 = player.get_zero_g_aim_dir()
+	_assert(f7_dl.x < -0.65 and f7_dl.y < -0.65, "D-76 F7: aim down-left mismatch: %s" % str(f7_dl))
+	_assert(absf(angle_difference(player._normal_rig.rotation.z, 3.0 * PI * 0.25)) < 0.18, "D-76 F7: bell rig must turn down-left (+3*PI/4), got %.3f" % player._normal_rig.rotation.z)
+	Input.action_release(&"move_left")
+	Input.action_release(&"move_down")
+	await physics_frame
+	Input.action_press(&"jump_glide")
+	await physics_frame
+	_assert(player.current_state == EevoPlayer.MoveState.JELLY and player.velocity.x < -6.0 and player.velocity.y < -6.0, "D-76 F7: down-left jelly boost must propel (-X,-Y) (state=%s, vel=%s)" % [str(player.current_state), str(player.velocity)])
+	Input.action_release(&"jump_glide")
+
 	Engine.time_scale = 1.0
 	_clear_inputs()
 	await create_timer(0.08, true, false, true).timeout

@@ -211,7 +211,66 @@ func _run_checks() -> void:
 	Input.action_release(&"bell_tuck")
 	await physics_frame
 
-	# 9. 快速验证 C / G / R 测试热键无报错
+	# 9. D-76：0.0g 瓷铃铛自动朝向摇杆 + 按 A 水母 360° 自由推进 + 回到 1.0g 恢复直立
+	player.teleport_to(Vector3.ZERO, true)
+	cam.rotation.z = 0.0
+	player.rotation.z = 0.0
+	player.normal_energy = 100.0
+	player.energy_exhausted = false
+	for _i in range(4):
+		await physics_frame
+	_assert(player.is_in_zero_g, "D-76 precondition: player must be in 0g core")
+
+	# 9a. 推右 -> 铃铛朝右 (rotation.z ≈ -PI/2) + 按 A 向右水母推进 (vx > 6.0)
+	Input.action_press(&"move_right")
+	for _i in range(20):
+		await physics_frame
+	var d76_right: Vector2 = player.get_zero_g_aim_dir()
+	_assert(d76_right.x > 0.95 and absf(d76_right.y) < 0.08, "D-76: 0g aim dir right mismatch: %s" % str(d76_right))
+	_assert(absf(angle_difference(player._normal_rig.rotation.z, -PI * 0.5)) < 0.15, "D-76: bell rig must turn right (-PI/2), got %.3f" % player._normal_rig.rotation.z)
+	Input.action_press(&"jump_glide")
+	await physics_frame
+	_assert(player.current_state == RadialEevoPlayer.MoveState.JELLY, "D-76: pressing A in 0g must trigger JELLY boost")
+	_assert(player.velocity.x > 6.0 and absf(player.velocity.y) < 1.2, "D-76: 0g right jelly boost must propel +X (vel=%s)" % str(player.velocity))
+	Input.action_release(&"jump_glide")
+	Input.action_release(&"move_right")
+	for _i in range(4):
+		await physics_frame
+
+	# 9b. 重置回核心中心后再推斜左下 -> 避免 9a 的高速右飞冲出 4.5m 核心区
+	player.teleport_to(Vector3.ZERO, true)
+	cam.rotation.z = 0.0
+	player.rotation.z = 0.0
+	player.normal_energy = 100.0
+	player.energy_exhausted = false
+	for _i in range(2):
+		await physics_frame
+	Input.action_press(&"move_left")
+	Input.action_press(&"move_down")
+	for _i in range(18):
+		await physics_frame
+	var d76_dl: Vector2 = player.get_zero_g_aim_dir()
+	_assert(d76_dl.x < -0.65 and d76_dl.y < -0.65, "D-76: 0g aim dir down-left mismatch: %s" % str(d76_dl))
+	_assert(absf(angle_difference(player._normal_rig.rotation.z, 3.0 * PI * 0.25)) < 0.18, "D-76: bell rig must turn down-left (+3*PI/4), got %.3f" % player._normal_rig.rotation.z)
+	Input.action_release(&"move_left")
+	Input.action_release(&"move_down")
+	await physics_frame
+	await physics_frame
+	_assert(player.get_zero_g_aim_dir().distance_to(d76_dl) < 0.02, "D-76: releasing stick in 0g must keep last bell direction")
+	Input.action_press(&"jump_glide")
+	await physics_frame
+	_assert(player.current_state == RadialEevoPlayer.MoveState.JELLY, "D-76: pressing A after release must trigger JELLY cruise")
+	_assert(player.velocity.x < -6.0 and player.velocity.y < -6.0, "D-76: 0g down-left jelly boost must propel (-X,-Y) (vel=%s)" % str(player.velocity))
+	Input.action_release(&"jump_glide")
+
+	# 9c. 回到 1.0g 外环 -> 恢复直立 (rotation.z ≈ 0.0，用 angle_difference 兼容 ±2*PI 等价角)
+	player.teleport_to(Vector3(0.0, -20.0, 0.0), true)
+	for _i in range(26):
+		await physics_frame
+	_assert(player.get_zero_g_aim_dir().is_equal_approx(Vector2(0.0, 1.0)), "D-76: returning to 1g must reset zero_g_aim_dir to (0,+1), got %s" % str(player.get_zero_g_aim_dir()))
+	_assert(absf(angle_difference(player._normal_rig.rotation.z, 0.0)) < 0.08, "D-76: returning to 1g must smoothly restore upright rig rotation.z ≈ 0.0 (got %.3f)" % player._normal_rig.rotation.z)
+
+	# 10. 快速验证 C / G / R 测试热键无报错
 	var key_c := InputEventKey.new()
 	key_c.physical_keycode = KEY_C
 	key_c.pressed = true

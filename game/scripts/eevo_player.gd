@@ -58,6 +58,12 @@ const PINBALL_BANANA_ACCEL: float = 18.0
 const PLAYER_BOUNCE_MIN_SPEED: float = 5.5
 const ORANGE_BOUNCE_MIN_NORMAL_SPEED: float = 0.8
 
+# D-76：0.0g 零重力瓷铃铛转向与柔和空间阻尼参数（3D XY 平面正上方为 (0, +1)，注意勿用 2D 的 Vector2.UP=(0,-1)！）
+const ZERO_G_UP := Vector2(0.0, 1.0)
+const ZERO_G_AIM_TURN_SPEED: float = 16.0
+const ZERO_G_JELLY_DAMP: float = 5.0
+const ZERO_G_IDLE_DAMP: float = 10.0
+
 # 移动与跳跃参数（参考 Ori：起步急刹干脆，空中灵活不发飘）
 @export var gravity_dir: Vector3 = Vector3(0.0, -1.0, 0.0)
 @export var gravity_strength: float = 34.0
@@ -164,6 +170,7 @@ var _chime_timer: float = 0.0
 var _jelly_pulse_timer: float = 0.0
 var _jelly_rhythm_timer: float = 9.0 # 距上次收翅/结束水母动作的时间
 var _was_gliding: bool = false
+var _zero_g_aim_dir: Vector2 = ZERO_G_UP # D-76：0.0g 下瓷铃铛指向（松键后保持最后朝向）
 var _afterimage_timer: float = 0.0
 var _bounce_unsnap_timer: float = 0.0
 var _wobble_time: float = 0.0
@@ -231,6 +238,7 @@ var _popup_font: SystemFont = null
 var _parry_ring: MeshInstance3D
 var _parry_ring_tween: Tween = null
 var _jelly_ring: MeshInstance3D
+var _jelly_ring_tween: Tween = null
 var _chime_ring: MeshInstance3D
 var _chime_ring_2: MeshInstance3D
 var _jet_cone: MeshInstance3D
@@ -611,6 +619,7 @@ func _physics_process(delta: float) -> void:
 
 	var move_x: float = Input.get_axis(&"move_left", &"move_right")
 	var aim_input: Vector2 = get_dash_aim_vector()
+	_update_zero_g_aim(delta, aim_input)
 	var holding_down: bool = Input.is_action_pressed(&"move_down")
 	var holding_iron_ball: bool = is_holding_iron_ball()
 	var just_iron_ball: bool = Input.is_action_just_pressed(&"iron_ball") or (holding_iron_ball and not _iron_ball_was_pressed)
@@ -982,17 +991,32 @@ func stop_chime(by_mute: bool) -> void:
 
 func _process_normal_air_ground(delta: float, move_x: float, just_jump: bool, holding_jump: bool, released_jump: bool) -> void:
 	_apply_collider_mode(false)
-	var target_vx: float = move_x * run_speed
-	var accel: float = ground_accel if is_on_floor() else air_accel
-	var decel: float = ground_decel if is_on_floor() else air_decel
-	if absf(move_x) > 0.05:
-		velocity.x = move_toward(velocity.x, target_vx, accel * delta)
-	else:
-		velocity.x = move_toward(velocity.x, 0.0, decel * delta)
+	var is_zero_g: bool = _is_zero_g()
+	var in_zero_g_jelly: bool = is_zero_g and _jelly_pulse_timer > 0.0
 
-	# 跳跃（含 0.12s 土狼时间与跳跃缓冲）
+	if in_zero_g_jelly:
+		# 0.0g 水母推进脉冲期间保留完整 360° 喷游初速，仅施加柔和空间阻尼
+		velocity = velocity.move_toward(Vector3.ZERO, ZERO_G_JELLY_DAMP * delta)
+	elif is_zero_g:
+		if absf(move_x) > 0.05:
+			velocity.x = move_toward(velocity.x, move_x * run_speed, air_accel * delta)
+		else:
+			velocity.x = move_toward(velocity.x, 0.0, ZERO_G_IDLE_DAMP * delta)
+		# 无上下输入时柔和阻尼至静止，保证任意 0.0g 场景松键后都能触发 D-35 静止回蓝
+		if absf(Input.get_axis(&"move_down", &"move_up")) <= 0.05:
+			velocity.y = move_toward(velocity.y, 0.0, ZERO_G_IDLE_DAMP * delta)
+	else:
+		var target_vx: float = move_x * run_speed
+		var accel: float = ground_accel if is_on_floor() else air_accel
+		var decel: float = ground_decel if is_on_floor() else air_decel
+		if absf(move_x) > 0.05:
+			velocity.x = move_toward(velocity.x, target_vx, accel * delta)
+		else:
+			velocity.x = move_toward(velocity.x, 0.0, decel * delta)
+
+	# 跳跃（含 0.12s 土狼时间与跳跃缓冲；0.0g 无地面起跳概念，统一交由 360° 水母推进处理）
 	var jumped_this_frame: bool = false
-	if _jump_buffer_timer > 0.0 and _coyote_timer > 0.0:
+	if not is_zero_g and _jump_buffer_timer > 0.0 and _coyote_timer > 0.0:
 		velocity.y = jump_speed
 		_coyote_timer = 0.0
 		_jump_buffer_timer = 0.0
@@ -1001,18 +1025,27 @@ func _process_normal_air_ground(delta: float, move_x: float, just_jump: bool, ho
 		_was_gliding = false
 		current_state = MoveState.NORMAL
 
-	# 松开跳跃键提前截断上升（变高跳！）
-	if released_jump and velocity.y > 5.0:
+	# 松开跳跃键提前截断上升（变高跳，仅在有重力态生效）
+	if not is_zero_g and released_jump and velocity.y > 5.0:
 		velocity.y *= 0.52
 
-	# 空中再次点按 jump_glide → 水母上冲！（含 0.12~0.35s 节奏窗口奖励！）
+	# 空中再次点按 jump_glide（或 0.0g 下任意时刻按 A）→ 水母推进！（含 0.12~0.35s 节奏窗口奖励！）
 	var is_gliding: bool = false
-	if not is_on_floor() and not jumped_this_frame and just_jump and _has_any_energy():
+	var can_trigger_jelly: bool = (is_zero_g or not is_on_floor()) and not jumped_this_frame and just_jump and _has_any_energy()
+	if can_trigger_jelly:
 		var perfect: bool = _jelly_rhythm_timer >= 0.12 and _jelly_rhythm_timer <= 0.35
 		var cost: float = jelly_cost * (0.5 if perfect else 1.0)
 		var boost: float = jelly_boost * (1.20 if perfect else 1.0)
 		if _spend_energy(cost):
-			velocity.y = maxf(velocity.y * 0.25, boost)
+			if is_zero_g:
+				# D-76：0.0g 下直接沿瓷铃铛当前朝向 360° 喷射推进（松摇杆仍沿最后朝向巡航！）
+				var thrust_dir := Vector3(_zero_g_aim_dir.x, _zero_g_aim_dir.y, 0.0).normalized()
+				velocity = thrust_dir * boost
+				_jump_buffer_timer = 0.0
+				_coyote_timer = 0.0
+				floor_snap_length = 0.0
+			else:
+				velocity.y = maxf(velocity.y * 0.25, boost)
 			_jelly_pulse_timer = 0.18
 			_jelly_rhythm_timer = 0.0 # 重新计时，下一拍 0.12~0.35s 可继续卡节奏！
 			_was_gliding = false
@@ -1020,13 +1053,18 @@ func _process_normal_air_ground(delta: float, move_x: float, just_jump: bool, ho
 			_flash_jelly_ring(perfect)
 			if audio_chime != null:
 				audio_chime.play_jelly_pulse(perfect)
-			if perfect:
+			if is_zero_g:
+				if perfect:
+					state_feedback.emit("0g 水母推进 · 节奏完美！+20% / 省一半蓝", Color(0.88, 0.96, 1.0))
+				else:
+					state_feedback.emit("0g 水母推进！沿铃铛朝向 360° 喷游", Color(0.54, 0.88, 0.95))
+			elif perfect:
 				state_feedback.emit("水母上冲 · 节奏完美！+20% / 省一半蓝", Color(0.88, 0.96, 1.0))
 			else:
 				state_feedback.emit("水母上冲！收翅后 0.12~0.35s 再按更省蓝", Color(0.54, 0.88, 0.95))
 
-	# 空中下落按住 jump_glide → 开伞漂浮！
-	if not is_on_floor() and holding_jump and velocity.y < 0.0 and _jelly_pulse_timer <= 0.0 and _has_any_energy():
+	# 空中下落按住 jump_glide → 开伞漂浮！（0.0g 无下坠重力，跳过开伞以免打断向下 360° 喷游）
+	if not is_zero_g and not is_on_floor() and holding_jump and velocity.y < 0.0 and _jelly_pulse_timer <= 0.0 and _has_any_energy():
 		if _spend_energy(glide_drain * delta) and not energy_exhausted:
 			is_gliding = true
 			current_state = MoveState.GLIDE
@@ -1034,9 +1072,10 @@ func _process_normal_air_ground(delta: float, move_x: float, just_jump: bool, ho
 		elif not energy_exhausted:
 			state_feedback.emit("能量耗尽，开伞自动收拢", Color(0.65, 0.85, 0.90))
 	if not is_gliding:
-		# 自定义重力
-		velocity += gravity_dir * gravity_strength * delta
-		velocity.y = maxf(velocity.y, -26.0)
+		if not is_zero_g:
+			# 自定义重力
+			velocity += gravity_dir * gravity_strength * delta
+			velocity.y = maxf(velocity.y, -26.0)
 		if _jelly_pulse_timer > 0.0:
 			current_state = MoveState.JELLY
 		else:
@@ -1564,6 +1603,29 @@ func _process_iron_ball(delta: float, move_x: float) -> void:
 ## 读取完整二维方向输入（支持左摇杆 360° 与键盘 8 向）
 func get_dash_aim_vector() -> Vector2:
 	return Input.get_vector(&"move_left", &"move_right", &"move_down", &"move_up")
+
+
+func _is_zero_g() -> bool:
+	return gravity_strength <= 0.01
+
+
+## D-76：查询 0.0g 下瓷铃铛当前的指向单位向量（有重力时固定为 3D XY 正上方 (0, +1)）
+func get_zero_g_aim_dir() -> Vector2:
+	return _zero_g_aim_dir
+
+
+## D-76：0.0g 时让瓷铃铛平滑转向摇杆/方向键方向，松开后保留最后指向方便连按 A 巡航
+func _update_zero_g_aim(delta: float, aim_input: Vector2) -> void:
+	if not _is_zero_g():
+		_zero_g_aim_dir = ZERO_G_UP
+		return
+	if aim_input.length_squared() <= 0.04:
+		return
+	var cur_ang: float = _zero_g_aim_dir.angle()
+	var tgt_ang: float = aim_input.normalized().angle()
+	var max_step: float = ZERO_G_AIM_TURN_SPEED * delta
+	var next_ang: float = cur_ang + clampf(angle_difference(cur_ang, tgt_ang), -max_step, max_step)
+	_zero_g_aim_dir = Vector2(cos(next_ang), sin(next_ang)).normalized()
 
 
 ## 将二维方向输入解析为单位三维冲刺向量（未推方向时沿当前水平朝向 facing 冲出）
@@ -3159,6 +3221,7 @@ func reset_for_playground(start_pos: Vector3) -> void:
 	_jelly_pulse_timer = 0.0
 	_jelly_rhythm_timer = 9.0
 	_was_gliding = false
+	_zero_g_aim_dir = ZERO_G_UP
 	_dash_was_pressed = false
 	_iron_ball_was_pressed = false
 	_tuck_was_pressed = false
@@ -3204,6 +3267,12 @@ func reset_for_playground(start_pos: Vector3) -> void:
 		_scarf_tether.visible = false
 	if _normal_rig != null:
 		_normal_rig.rotation.z = 0.0
+	if _jelly_ring_tween != null and _jelly_ring_tween.is_valid():
+		_jelly_ring_tween.kill()
+	if _jelly_ring != null:
+		_jelly_ring.visible = false
+		_jelly_ring.position = Vector3.ZERO
+		_jelly_ring.rotation = Vector3(PI * 0.5, 0.0, 0.0)
 	stop_chime(false)
 	_clear_swallow_state()
 	_apply_collider_mode(false)
@@ -3438,10 +3507,14 @@ func _update_visuals(delta: float) -> void:
 	else:
 		if _heavy_bell_shield != null:
 			_heavy_bell_shield.visible = false
-		# 磁吸时整个立绘骨架对齐贴面法线（墙面横贴、天花板倒挂）；松手后平滑回正
+		# 磁吸对齐贴面法线；0.0g 常态/水母态让瓷铃铛平滑朝向摇杆（UP=0, RIGHT=-PI/2, LEFT=+PI/2, DOWN=PI）；有重力立正
 		if _normal_rig != null:
-			var target_rig_rot: float = atan2(-_magnet_normal.x, _magnet_normal.y) if current_state == MoveState.MAGNET else 0.0
-			_normal_rig.rotation.z = lerp_angle(_normal_rig.rotation.z, target_rig_rot, minf(1.0, delta * 14.0))
+			var target_rig_rot: float = 0.0
+			if current_state == MoveState.MAGNET:
+				target_rig_rot = atan2(-_magnet_normal.x, _magnet_normal.y)
+			elif _is_zero_g() and (current_state == MoveState.NORMAL or current_state == MoveState.JELLY):
+				target_rig_rot = atan2(-_zero_g_aim_dir.x, _zero_g_aim_dir.y)
+			_normal_rig.rotation.z = lerp_angle(_normal_rig.rotation.z, target_rig_rot, minf(1.0, delta * 18.0))
 
 		# 瓷钟罩变形：开伞向下外展成伞灯、缩钟压低护身(不变成黑球！)、空挥后摇微歪收拢晃一下、常态饱满
 		if _bell_head != null:
@@ -3617,18 +3690,32 @@ func _flash_parry_ring(success: bool = false, tier: StringName = &"light") -> vo
 func _flash_jelly_ring(perfect: bool) -> void:
 	if _jelly_ring == null:
 		return
+	if _jelly_ring_tween != null and _jelly_ring_tween.is_valid():
+		_jelly_ring_tween.kill()
 	_jelly_ring.visible = true
-	_jelly_ring.scale = Vector3(0.55, 0.55, 1.0)
 	var mat := _jelly_ring.get_surface_override_material(0) as StandardMaterial3D
 	if mat != null:
 		mat.albedo_color = Color(0.95, 0.98, 1.0, 0.95) if perfect else Color(0.65, 0.92, 0.96, 0.55)
 	var target_s: float = 2.8 if perfect else 1.7
-	var tw := create_tween()
-	tw.set_parallel(true)
-	tw.tween_property(_jelly_ring, "scale", Vector3(target_s, target_s, 1.0), 0.28).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+	_jelly_ring_tween = create_tween()
+	_jelly_ring_tween.set_parallel(true)
+	if _is_zero_g():
+		# D-76：0.0g 下水母光环沿推进反方向垂直展开并向后喷散，一眼看懂推进方向
+		var back_dir := Vector3(-_zero_g_aim_dir.x, -_zero_g_aim_dir.y, 0.0).normalized()
+		var align_z: float = atan2(-_zero_g_aim_dir.x, _zero_g_aim_dir.y)
+		_jelly_ring.position = back_dir * 0.45
+		_jelly_ring.basis = Basis(Vector3.BACK, align_z) * Basis(Vector3.RIGHT, PI * 0.5)
+		_jelly_ring.scale = Vector3(0.55, 0.55, 0.30)
+		_jelly_ring_tween.tween_property(_jelly_ring, "position", back_dir * 0.95, 0.28).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+		_jelly_ring_tween.tween_property(_jelly_ring, "scale", Vector3(target_s, 1.0, 0.42 * target_s), 0.28).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+	else:
+		_jelly_ring.position = Vector3.ZERO
+		_jelly_ring.rotation = Vector3(PI * 0.5, 0.0, 0.0)
+		_jelly_ring.scale = Vector3(0.55, 0.55, 1.0)
+		_jelly_ring_tween.tween_property(_jelly_ring, "scale", Vector3(target_s, target_s, 1.0), 0.28).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
 	if mat != null:
-		tw.tween_property(mat, "albedo_color:a", 0.0, 0.28)
-	tw.chain().tween_callback(func() -> void: _jelly_ring.visible = false)
+		_jelly_ring_tween.tween_property(mat, "albedo_color:a", 0.0, 0.28)
+	_jelly_ring_tween.chain().tween_callback(func() -> void: _jelly_ring.visible = false)
 
 
 func _spawn_afterimage(is_jet: bool) -> void:

@@ -33,6 +33,10 @@ const MAX_NORMAL_ENERGY: float = 100.0
 @export var zero_g_accel: float = 26.0
 @export var zero_g_decel: float = 18.0
 @export var zero_g_boost_speed: float = 18.5
+# D-76：0.0g 铃铛平滑转向与水母脉冲柔和空间阻尼（3D XY 平面正上方为 (0, +1)，注意勿用 2D 的 Vector2.UP=(0,-1)！）
+const ZERO_G_UP := Vector2(0.0, 1.0)
+const ZERO_G_AIM_TURN_SPEED: float = 16.0
+const ZERO_G_JELLY_DAMP: float = 5.0
 
 # D-36：百分比静止回能（默认 5.0s 从 0% 回满 100%，即 20%/s）
 @export var max_normal_energy: float = MAX_NORMAL_ENERGY
@@ -70,10 +74,12 @@ var _dash_dir: Vector3 = Vector3.RIGHT
 var _dash_was_pressed: bool = false
 var _iron_ball_was_pressed: bool = false
 var _tuck_was_pressed: bool = false
+var _jump_was_pressed: bool = false
 var _chime_was_pressed: bool = false
 var _attack_was_pressed: bool = false
 var _attack_cooldown: float = 0.0
 var _jelly_pulse_timer: float = 0.0
+var _zero_g_aim_dir: Vector2 = ZERO_G_UP # D-76：0.0g 屏幕坐标系下瓷铃铛朝向单位向量
 var _chime_timer: float = 0.0
 var _chime_ring_progress: float = 0.0
 var _anim_time: float = 0.0
@@ -457,6 +463,7 @@ func _physics_process(delta: float) -> void:
 
 	var move_x: float = Input.get_axis(&"move_left", &"move_right")
 	var raw_aim: Vector2 = Input.get_vector(&"move_left", &"move_right", &"move_down", &"move_up")
+	_update_zero_g_aim(delta, raw_aim)
 	var aim_world: Vector3 = screen_right * raw_aim.x + screen_up * raw_aim.y
 	if aim_world.length_squared() > 1.0:
 		aim_world = aim_world.normalized()
@@ -473,8 +480,10 @@ func _physics_process(delta: float) -> void:
 	var just_dash: bool = Input.is_action_just_pressed(&"dash_jet") or (holding_dash and not _dash_was_pressed)
 	_dash_was_pressed = holding_dash
 
-	var just_jump: bool = Input.is_action_just_pressed(&"jump_glide")
 	var holding_jump: bool = Input.is_action_pressed(&"jump_glide")
+	# 严格单边沿检测：避免无头测试/高帧率下跨帧重复触发水母推进
+	var just_jump: bool = (not _jump_was_pressed) and (holding_jump or Input.is_action_just_pressed(&"jump_glide"))
+	_jump_was_pressed = holding_jump
 	var released_jump: bool = Input.is_action_just_released(&"jump_glide")
 
 	var holding_attack: bool = Input.is_action_pressed(&"attack")
@@ -533,7 +542,7 @@ func _physics_process(delta: float) -> void:
 		if _dash_timer <= 0.0:
 			velocity *= 0.58 if not is_in_zero_g else 0.72
 	elif is_in_zero_g:
-		_process_zero_g(delta, aim_world, just_jump, can_use_energy)
+		_process_zero_g(delta, aim_world, screen_right, screen_up, just_jump, can_use_energy)
 	elif want_iron_ball:
 		if current_state != MoveState.IRON_BALL:
 			_enter_iron_ball()
@@ -586,10 +595,12 @@ func _physics_process(delta: float) -> void:
 	# 6. D-35 / D-36 静止回能（0g 空中无输入且静止悬停也可自动恢复！）
 	_handle_energy_regen(delta, move_x, raw_aim)
 
-	# 7. 平滑旋转 eevo 朝向（有重力时双脚垂直贴向圆环内壁；0g 时保持自由姿态）
-	var target_body_rot: float = atan2(-local_up.x, local_up.y)
+	# 7. 平滑旋转 eevo 朝向（有重力时双脚垂直贴向圆环内壁；0g 时机身对齐当前冻住的屏幕坐标，使 _normal_rig 朝向严格匹配屏幕摇杆！）
 	if not is_in_zero_g:
+		var target_body_rot: float = atan2(-local_up.x, local_up.y)
 		rotation.z = lerp_angle(rotation.z, target_body_rot, minf(1.0, delta * 14.0))
+	elif camera_ref != null:
+		rotation.z = lerp_angle(rotation.z, camera_ref.rotation.z, minf(1.0, delta * 14.0))
 
 	_update_visuals(delta)
 	stats_changed.emit()
@@ -643,27 +654,54 @@ func _get_screen_axes() -> Dictionary:
 	return {"right": rx, "up": ry}
 
 
-func _process_zero_g(delta: float, aim_world: Vector3, just_jump: bool, can_use_energy: bool) -> void:
+## D-76：查询 0.0g 下瓷铃铛当前朝向单位向量（有重力时固定为 3D XY 正上方 (0, +1)）
+func get_zero_g_aim_dir() -> Vector2:
+	return _zero_g_aim_dir
+
+
+## D-76：0.0g 时平滑转向摇杆/方向键方向（松开保留最后所指方向方便连按 A 巡航）；有重力归 (0, +1)
+func _update_zero_g_aim(delta: float, raw_aim: Vector2) -> void:
+	if not is_in_zero_g:
+		_zero_g_aim_dir = ZERO_G_UP
+		return
+	if raw_aim.length_squared() <= 0.04:
+		return
+	var cur_ang: float = _zero_g_aim_dir.angle()
+	var tgt_ang: float = raw_aim.normalized().angle()
+	var max_step: float = ZERO_G_AIM_TURN_SPEED * delta
+	var next_ang: float = cur_ang + clampf(angle_difference(cur_ang, tgt_ang), -max_step, max_step)
+	_zero_g_aim_dir = Vector2(cos(next_ang), sin(next_ang)).normalized()
+
+
+func _process_zero_g(delta: float, aim_world: Vector3, screen_right: Vector3, screen_up: Vector3, just_jump: bool, can_use_energy: bool) -> void:
 	_apply_collider_mode(false)
-	current_state = MoveState.ZERO_G_DRIFT
 	floor_snap_length = 0.0
 
+	# D-76：0.0g 下按 A/Space 沿瓷铃铛当前朝向 360° 注入水母推进速度（耗能与常态水母一致）
+	if just_jump and can_use_energy:
+		if _spend_energy(jelly_cost):
+			var thrust_world: Vector3 = (screen_right * _zero_g_aim_dir.x + screen_up * _zero_g_aim_dir.y).normalized()
+			velocity = thrust_world * jelly_boost
+			_jelly_pulse_timer = 0.18
+			current_state = MoveState.JELLY
+			if _jelly_ring != null:
+				_jelly_ring.visible = true
+			state_feedback.emit("0g 水母推进！随铃铛指向 360° 喷游", Color(0.54, 0.92, 0.96))
+			return
+
+	# 水母推进脉冲期间保留完整 360° 喷游初速，仅施加柔和空间阻尼
+	if _jelly_pulse_timer > 0.0:
+		current_state = MoveState.JELLY
+		velocity = velocity.move_toward(Vector3.ZERO, ZERO_G_JELLY_DAMP * delta)
+		return
+
+	current_state = MoveState.ZERO_G_DRIFT
 	if aim_world.length_squared() > 0.01:
 		var target_vel: Vector3 = aim_world.normalized() * zero_g_drift_speed
 		velocity = velocity.move_toward(target_vel, zero_g_accel * delta)
 	else:
 		# 松键后平滑减速停稳，方便玩家在 0g 空中触发静止回蓝（D-35）
 		velocity = velocity.move_toward(Vector3.ZERO, zero_g_decel * delta)
-
-	# 0g 中轻点 A/Space 可刹车停稳或消耗少量能量微冲
-	if just_jump and can_use_energy:
-		if aim_world.length_squared() > 0.04:
-			if _spend_energy(8.0):
-				velocity = aim_world.normalized() * (zero_g_drift_speed * 1.45)
-				_jelly_pulse_timer = 0.16
-		else:
-			velocity = Vector3.ZERO
-			state_feedback.emit("0g 姿态悬停制动（静止自动回能）", Color(0.54, 0.92, 0.96))
 
 
 func _process_gravity_normal(
@@ -964,9 +1002,13 @@ func reset_player(start_pos: Vector3) -> void:
 	_dash_was_pressed = false
 	_iron_ball_was_pressed = false
 	_tuck_was_pressed = false
+	_jump_was_pressed = false
 	_chime_was_pressed = false
 	_attack_was_pressed = false
 	_attack_cooldown = 0.0
+	_zero_g_aim_dir = ZERO_G_UP
+	if _normal_rig != null:
+		_normal_rig.rotation.z = 0.0
 	current_state = MoveState.NORMAL
 	_apply_collider_mode(false)
 	stop_chime(false)
@@ -1064,10 +1106,14 @@ func _update_visuals(delta: float) -> void:
 			_scarf_wing_l.scale = Vector3.ONE
 			_scarf_wing_r.scale = Vector3.ONE
 
-	# 缩钟压低护身 + 弹反窗内隐藏双腿/围巾（绝不变黑铁球！）
+	# 缩钟压低护身 + 0.0g 下瓷铃铛平滑朝向摇杆（UP=0, RIGHT=-PI/2, LEFT=+PI/2, DOWN=PI）；有重力平滑立正
 	if _normal_rig != null:
 		var target_scale_y: float = 0.72 if is_tuck_only else (0.78 if dash_parry_glow else 1.0)
 		_normal_rig.scale.y = move_toward(_normal_rig.scale.y, target_scale_y, delta * 9.0)
+		var target_rig_rot: float = 0.0
+		if is_in_zero_g and (current_state == MoveState.NORMAL or current_state == MoveState.ZERO_G_DRIFT or current_state == MoveState.JELLY):
+			target_rig_rot = atan2(-_zero_g_aim_dir.x, _zero_g_aim_dir.y)
+		_normal_rig.rotation.z = lerp_angle(_normal_rig.rotation.z, target_rig_rot, minf(1.0, delta * 18.0))
 	var hide_limbs_in_tuck: bool = is_tuck_only and in_parry_tuck
 	if _left_leg != null:
 		_left_leg.visible = not hide_limbs_in_tuck
@@ -1116,8 +1162,19 @@ func _update_visuals(delta: float) -> void:
 	if _jelly_ring != null:
 		_jelly_ring.visible = _jelly_pulse_timer > 0.0
 		if _jelly_ring.visible:
+			var jp: float = clampf((0.18 - _jelly_pulse_timer) / 0.18, 0.0, 1.0)
 			var js: float = 0.7 + (0.18 - _jelly_pulse_timer) * 4.5
-			_jelly_ring.scale = Vector3(js, js, js)
+			if is_in_zero_g:
+				# D-76：0.0g 下水母光环沿铃铛反方向垂直展开并向后喷射
+				var back_dir := Vector3(-_zero_g_aim_dir.x, -_zero_g_aim_dir.y, 0.0).normalized()
+				var align_z: float = atan2(-_zero_g_aim_dir.x, _zero_g_aim_dir.y)
+				_jelly_ring.position = back_dir * lerpf(0.42, 0.92, jp)
+				_jelly_ring.basis = Basis(Vector3.BACK, align_z) * Basis(Vector3.RIGHT, PI * 0.5)
+				_jelly_ring.scale = Vector3(js, 1.0, 0.42 * js)
+			else:
+				_jelly_ring.position = Vector3.ZERO
+				_jelly_ring.rotation = Vector3(PI * 0.5, 0.0, 0.0)
+				_jelly_ring.scale = Vector3(js, js, js)
 
 	if _chime_ring != null and _chime_ring_2 != null:
 		_chime_ring.visible = is_chiming
