@@ -1,17 +1,28 @@
 class_name BossPinballBeetle
 extends CharacterBody3D
 
-## #1 Boss「铆钉滚筒兽 · 双向弹球狂欢白盒版」（F6 独立原型）
+## #1 Boss「铆钉滚筒兽 · 全方向高机动弹球猛兽」（F6 独立原型）
 ## 与 F5 的 BossRollerBeetle 完全解耦，严禁 extends TestEnemy 或改动旧脚本！
 ##
-## Critic 定案数值：
-## - 48 HP（24 + 24 硬锁转阶段）
-## - 高速重冲（&"heavy"）：P1 17 m/s / P2 20 m/s，前摇 0.85s / 0.70s（叮铃 + 红金冲刺线预警）
-## - 前 2 次重冲撞击前最后 0.35s 给 0.35x 慢镜 + 头顶 [B+LB] 闪烁（成功重弹 1 次后自动关）
-## - 附带 1 招轻火星铆钉弹（&"light", can_swallow = true）方便同场测 0 耗蓝轻 LB + D-60 吞弹反吐
-## - 光滑弧形铜笠防跳背无脑下砸：纯 B/F 砸背 0 伤敲锣弹飞（vx=±10.0, vy=11.0）；翻肚皮可吃 1 次 B/F 4 伤
-## - B+LB 对撞爆飞：主角 26~28 m/s、Boss 25~28 m/s；Boss 狂欢限速 [12.0, 30.0] m/s（6 子步防穿墙）
-## - 击败设 permanently_defeated = true，翻白格合格旗 + 闪灯 + 飘字，支持 R 秒重打
+## 核心升级数值（60 HP = 30 + 30 硬锁转阶段）：
+## 1. 贴地火箭蓄力冲（GROUND_DASH）：
+##    - 前摇 0.95s (P1) / 0.80s (P2)：后蹲退 0.9m + 轮子狂转冒白烟 + 铜壳烧到亮橙白 + 双层红金激光瞄准 + 最后 0.25s 叮铃！
+##    - 速度 24.0 m/s (P1) / 28.5 m/s (P2)，撞墙带弹性反弹回半场收势
+## 2. 空中斜向俯冲重撞（AERIAL_DIVE_CHARGE）：
+##    - 高机动跃至左上/右上/中上高空锚点，悬停蓄力 1.05s (P1) / 0.88s (P2)
+##    - 斜向激光实时瞄准玩家，最后 0.35s 锁定方向不再追瞄（留足躲避/B+LB 反弹窗口）
+##    - 沿真实 2D 斜向量以 26.0 m/s (P1) / 30.0 m/s (P2) 俯冲猛扑
+## 3. 斜上蹿射弹跳冲（UPWARD_RICOCHET_CHARGE）：
+##    - 贴地蹲低朝斜上方 35°~55° 蓄力 0.90s (P1) / 0.78s (P2)
+##    - 以 25.0 m/s (P1) / 28.5 m/s (P2) 蹿射撞入顶部撞柱/导流板堆，真实反弹 1 次后再高速折冲回场内
+## 4. 机动大跳换位（LEAP_REPOSITION）：
+##    - 出招间隙用高抛物线大跳（vy = 14~16）在左右半场之间干脆蹿跃，不再贴地慢爬
+##
+## 保留特征：
+## - 轻火星铆钉弹（&"light", can_swallow = true），供 0 耗蓝单按 LB 吞弹 360° 反吐
+## - 光滑弧形铜笠防无脑跳背砸：直立纯 B/F 0 伤敲锣弹飞 (±10, 11)；翻肚皮吃 1 次 4 伤
+## - 前 2 次重冲末尾 0.35s 触发 0.35x 慢镜 + 头顶 [B+LB] 闪烁教学（成功重弹 1 次后关闭）
+## - B+LB 重钟对撞按真实 2D 斜角爆飞双方（Boss 25~28 / 主角 26~28），狂欢限速 [12, 30] 6 子步防穿墙
 
 signal hp_changed(hp_left: int, max_hp_val: int, phase_val: int)
 signal phase_changed(new_phase: int)
@@ -24,8 +35,14 @@ signal hitstop_requested(duration: float)
 enum BossState {
 	DORMANT,
 	PATROL,
+	LEAP_REPOSITION,
 	HEAVY_TELEGRAPH,
 	HEAVY_CHARGE,
+	AERIAL_LEAP,
+	AERIAL_TELEGRAPH,
+	AERIAL_DIVE,
+	UPWARD_TELEGRAPH,
+	UPWARD_RICOCHET,
 	RIVET_TELEGRAPH,
 	RIVET_FIRE,
 	PINBALL_FLIGHT,
@@ -34,16 +51,47 @@ enum BossState {
 	DEFEATED,
 }
 
-const MAX_HP: int = 48
-const PHASE_2_THRESHOLD: int = 24
-const HEAVY_CHARGE_SPEED_P1: float = 17.0
-const HEAVY_CHARGE_SPEED_P2: float = 20.0
-const HEAVY_TELEGRAPH_P1: float = 0.85
-const HEAVY_TELEGRAPH_P2: float = 0.70
+const MAX_HP: int = 60
+const PHASE_2_THRESHOLD: int = 30
+
+# 1) 贴地火箭蓄力冲
+const GROUND_TELEGRAPH_P1: float = 0.95
+const GROUND_TELEGRAPH_P2: float = 0.80
+const GROUND_DASH_SPEED_P1: float = 24.0
+const GROUND_DASH_SPEED_P2: float = 28.5
+const GROUND_COIL_BACK_DIST: float = 0.90
+
+# 兼容旧引用别名
+const HEAVY_CHARGE_SPEED_P1: float = GROUND_DASH_SPEED_P1
+const HEAVY_CHARGE_SPEED_P2: float = GROUND_DASH_SPEED_P2
+const HEAVY_TELEGRAPH_P1: float = GROUND_TELEGRAPH_P1
+const HEAVY_TELEGRAPH_P2: float = GROUND_TELEGRAPH_P2
+
+# 2) 空中斜向俯冲重撞
+const AERIAL_TELEGRAPH_P1: float = 1.05
+const AERIAL_TELEGRAPH_P2: float = 0.88
+const AERIAL_DIVE_SPEED_P1: float = 26.0
+const AERIAL_DIVE_SPEED_P2: float = 30.0
+const AERIAL_LOCK_LEAD: float = 0.35
+
+# 3) 斜上蹿射弹跳冲
+const UPWARD_TELEGRAPH_P1: float = 0.90
+const UPWARD_TELEGRAPH_P2: float = 0.78
+const UPWARD_RICOCHET_SPEED_P1: float = 25.0
+const UPWARD_RICOCHET_SPEED_P2: float = 28.5
+
+# 4) 机动大跳换位
+const LEAP_VY_MIN: float = 14.0
+const LEAP_VY_MAX: float = 16.0
+const LEAP_GRAVITY: float = 30.0
+
+# 教学慢镜与铃声提示窗口
 const SLOWMO_LEAD_SEC: float = 0.35
 const SLOWMO_SCALE: float = 0.35
 const SLOWMO_MAX_REAL_SEC: float = 1.25
+const FINAL_BELL_LEAD_SEC: float = 0.25
 
+# 弹球狂欢飞行护栏
 const PINBALL_NO_DAMP_UNTIL: float = 2.2
 const PINBALL_LINEAR_DAMP: float = 1.6
 const PINBALL_DEFAULT_DURATION: float = 3.4
@@ -51,15 +99,23 @@ const PINBALL_MAX_DURATION: float = 5.0
 const PINBALL_MIN_SPEED: float = 12.0
 const PINBALL_MAX_SPEED: float = 30.0
 
-# 24m x 12.8m 厅内安全物理内界（Boss 底座 y=0，碰撞中心 y=+0.92，半径约 1.15m）
+# 24m x 12.8m 厅内安全物理内界（Boss 底座 y=0，碰撞中心 y=+0.92，半径约 1.12m）
 const ARENA_MIN_X: float = -10.85
 const ARENA_MAX_X: float = 10.85
 const ARENA_MIN_Y: float = 0.0
-const ARENA_MAX_Y: float = 10.95
+const ARENA_MAX_Y: float = 10.55
 const HIT_CENTER_OFFSET_Y: float = 0.92
 const PINBALL_RADIUS: float = 1.12
 
-# 对外鸭子类型契约（供 EevoPlayer 与控制器查询）
+# 高空悬停锚点（按碰撞中心坐标计算，避开两侧红靶 (-9.2,8.9)/(9.2,8.9) 与撞柱）
+const AERIAL_ANCHOR_CENTERS: Array[Vector3] = [
+	Vector3(-7.4, 10.1, 0.0),
+	Vector3(7.4, 10.1, 0.0),
+	Vector3(-3.0, 9.9, 0.0),
+	Vector3(3.0, 9.9, 0.0),
+]
+
+# 对外鸭子类型契约（供 EevoPlayer 与场景控制器查询）
 var hp: int = MAX_HP
 var max_hp: int = MAX_HP
 var phase: int = 1
@@ -82,10 +138,28 @@ var is_tutorial_slowmo_active: bool = false
 var pinball_timer: float = 0.0
 var pinball_duration: float = PINBALL_DEFAULT_DURATION
 
+# 高机动动作与冒烟测试遥测字段
+var current_charge_dir: Vector3 = Vector3.LEFT
+var ricochet_bounces_left: int = 0
+var last_ground_dash_speed: float = 0.0
+var last_aerial_dive_speed: float = 0.0
+var last_upward_ricochet_speed: float = 0.0
+var last_ground_telegraph_dur: float = 0.0
+var last_aerial_telegraph_dur: float = 0.0
+var last_upward_telegraph_dur: float = 0.0
+var ground_dash_count: int = 0
+var aerial_dive_count: int = 0
+var upward_ricochet_count: int = 0
+var leap_reposition_count: int = 0
+var last_parry_boss_dir: Vector3 = Vector3.ZERO
+var last_parry_player_dir: Vector3 = Vector3.ZERO
+
 var _player_ref: Node3D = null
+var _arena_deflectors: Array[Dictionary] = []
 var _home_pos: Vector3 = Vector3(5.2, 0.0, 0.0)
 var _facing: float = -1.0
 var _state_timer: float = 0.0
+var _state_duration: float = 1.0
 var _anim_time: float = 0.0
 var _hit_cooldown: float = 0.0
 var _hurt_flash_timer: float = 0.0
@@ -93,15 +167,23 @@ var _popup_cd: float = 0.0
 var _next_action_idx: int = 0
 var _slowmo_real_elapsed: float = 0.0
 var _slowmo_applied_this_charge: bool = false
+var _bell_rang_this_charge: bool = false
+var _mid_whistle_played: bool = false
+var _telegraph_start_x: float = 0.0
+var _steam_timer: float = 0.0
+var _aerial_start_pos: Vector3 = Vector3.ZERO
+var _aerial_target_pos: Vector3 = Vector3.ZERO
+var _aerial_leap_dur: float = 0.52
+var _aerial_dir_locked: bool = false
+var _wall_recover_active: bool = false
 var _belly_slam_used: bool = false
 var _rejected_heavy_vel: Vector3 = Vector3.ZERO
 var _trail_timer: float = 0.0
 var _stuck_timer: float = 0.0
 var _stuck_anchor: Vector3 = Vector3.ZERO
-var _lamp_blink_timer: float = 0.0
 var _last_heavy_response: Dictionary = {"preserve_vx": false, "bounce_vy": 11.0, "grant_overcharge": true}
 
-# 10 块几何外壳节点（暖赤铜 + #FF5420 橙红火星拖尾强区分）
+# 几何外壳与超明显蓄力特效节点
 var _visual_root: Node3D = null
 var _body_pivot: Node3D = null
 var _chassis_mat: StandardMaterial3D = null
@@ -116,8 +198,15 @@ var _aux_wheel_l: Node3D = null
 var _aux_wheel_r: Node3D = null
 var _claw_l: Node3D = null
 var _claw_r: Node3D = null
-var _dash_line: MeshInstance3D = null
+var _laser_root: Node3D = null
+var _laser_outer: MeshInstance3D = null
+var _laser_outer_mat: StandardMaterial3D = null
+var _laser_inner: MeshInstance3D = null
+var _laser_inner_mat: StandardMaterial3D = null
 var _heavy_ring: MeshInstance3D = null
+var _rocket_flame: MeshInstance3D = null
+var _hover_flame_l: MeshInstance3D = null
+var _hover_flame_r: MeshInstance3D = null
 var _prompt_label: Label3D = null
 var _defeat_label: Label3D = null
 var _sys_font: SystemFont = null
@@ -132,7 +221,7 @@ func _ready() -> void:
 	_ensure_collider()
 	_build_visual_rig()
 	_apply_flag_visuals()
-	_enter_state(BossState.PATROL, 0.95)
+	_enter_state(BossState.PATROL, 0.55)
 
 
 func _exit_tree() -> void:
@@ -141,6 +230,11 @@ func _exit_tree() -> void:
 
 func set_player_ref(player: Node3D) -> void:
 	_player_ref = player
+
+
+## 注册大厅 4 块斜角导流板碰撞参数，让 Boss 在高速弹飞/斜上蹿射/俯冲时真实按法线折射
+func set_arena_deflectors(deflectors: Array[Dictionary]) -> void:
+	_arena_deflectors = deflectors
 
 
 func _init_font() -> void:
@@ -167,7 +261,7 @@ func _ensure_collider() -> void:
 		add_child(col)
 
 
-## 组装 10 块几何外壳（暖赤铜底盘 + 光滑弧形铜笠 + 木辐车轮 + 尾旗 + 车灯 + 冲刺红金导轨）
+## 组装赤铜滚筒兽 + 双层红金激光瞄准线 + 火箭尾焰 + 空中悬停喷火器
 func _build_visual_rig() -> void:
 	if _visual_root != null:
 		return
@@ -181,12 +275,12 @@ func _build_visual_rig() -> void:
 	_visual_root.add_child(_body_pivot)
 
 	_chassis_mat = StandardMaterial3D.new()
-	_chassis_mat.albedo_color = Color(0.76, 0.31, 0.16) # 暖赤铜底色
+	_chassis_mat.albedo_color = Color(0.76, 0.31, 0.16)
 	_chassis_mat.metallic = 0.58
-	_chassis_mat.roughness = 0.38
+	_chassis_mat.roughness = 0.36
 
 	_dome_mat = StandardMaterial3D.new()
-	_dome_mat.albedo_color = Color(0.92, 0.42, 0.18) # 亮光光滑弧形铜笠
+	_dome_mat.albedo_color = Color(0.92, 0.42, 0.18)
 	_dome_mat.metallic = 0.72
 	_dome_mat.roughness = 0.18
 
@@ -242,7 +336,7 @@ func _build_visual_rig() -> void:
 	belt.set_surface_override_material(0, brass_mat)
 	_body_pivot.add_child(belt)
 
-	# 3. 光滑弧形铜笠（无平顶，视觉明示 B/F 砸背会滑开弹飞）
+	# 3. 光滑弧形铜笠（视觉明示纯 B/F 砸背会滑开）
 	var cap := MeshInstance3D.new()
 	cap.name = "SmoothCopperCap"
 	var cap_sph := SphereMesh.new()
@@ -292,7 +386,7 @@ func _build_visual_rig() -> void:
 	_aux_wheel_r.position = Vector3(0.0, -0.64, -0.82)
 	_body_pivot.add_child(_aux_wheel_r)
 
-	# 7. 背侧短铜烟囱（喷火星铆钉弹）
+	# 7. 背侧短铜烟囱
 	var chim := MeshInstance3D.new()
 	var cc := CylinderMesh.new()
 	cc.top_radius = 0.19
@@ -376,27 +470,81 @@ func _build_visual_rig() -> void:
 	_claw_r.position = Vector3(0.95, -0.56, -0.80)
 	_body_pivot.add_child(_claw_r)
 
-	# 红金冲刺预警导轨（重冲前摇显示）
-	_dash_line = MeshInstance3D.new()
-	_dash_line.name = "HeavyDashTelegraphLine"
-	_dash_line.top_level = true
-	var dl_mesh := BoxMesh.new()
-	dl_mesh.size = Vector3(14.0, 0.14, 0.12)
-	_dash_line.mesh = dl_mesh
-	var dl_mat := StandardMaterial3D.new()
-	dl_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	dl_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	dl_mat.albedo_color = Color(1.0, 0.329, 0.125, 0.82) # #FF5420
-	_dash_line.set_surface_override_material(0, dl_mat)
-	_dash_line.visible = false
-	add_child(_dash_line)
+	# 11. 橙红火箭推进尾焰（高速冲刺/俯冲/蹿射时喷出）
+	var flame_mat := StandardMaterial3D.new()
+	flame_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	flame_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	flame_mat.albedo_color = Color(1.0, 0.56, 0.14, 0.90)
 
-	# 重袭红金警示环
+	_rocket_flame = MeshInstance3D.new()
+	var rf_cone := CylinderMesh.new()
+	rf_cone.top_radius = 0.0
+	rf_cone.bottom_radius = 0.56
+	rf_cone.height = 1.95
+	rf_cone.radial_segments = 16
+	_rocket_flame.mesh = rf_cone
+	_rocket_flame.rotation.z = deg_to_rad(90.0)
+	_rocket_flame.position = Vector3(-2.1, -0.08, 0.0)
+	_rocket_flame.set_surface_override_material(0, flame_mat)
+	_rocket_flame.visible = false
+	_body_pivot.add_child(_rocket_flame)
+
+	# 12. 空中悬停托举推进火焰（AERIAL_TELEGRAPH 时朝下喷射）
+	var hover_cone := CylinderMesh.new()
+	hover_cone.top_radius = 0.34
+	hover_cone.bottom_radius = 0.0
+	hover_cone.height = 1.25
+	hover_cone.radial_segments = 12
+	_hover_flame_l = MeshInstance3D.new()
+	_hover_flame_l.mesh = hover_cone
+	_hover_flame_l.position = Vector3(-0.68, -1.25, 0.0)
+	_hover_flame_l.set_surface_override_material(0, flame_mat)
+	_hover_flame_l.visible = false
+	_body_pivot.add_child(_hover_flame_l)
+	_hover_flame_r = MeshInstance3D.new()
+	_hover_flame_r.mesh = hover_cone
+	_hover_flame_r.position = Vector3(0.68, -1.25, 0.0)
+	_hover_flame_r.set_surface_override_material(0, flame_mat)
+	_hover_flame_r.visible = false
+	_body_pivot.add_child(_hover_flame_r)
+
+	# 13. 双层红金激光瞄准线（随蓄力收束闪烁，支持水平与任意斜角！）
+	_laser_root = Node3D.new()
+	_laser_root.name = "DualLaserTelegraph"
+	_laser_root.top_level = true
+	_laser_root.visible = false
+	add_child(_laser_root)
+
+	_laser_outer = MeshInstance3D.new()
+	var lo_mesh := BoxMesh.new()
+	lo_mesh.size = Vector3(18.0, 0.36, 0.08)
+	_laser_outer.mesh = lo_mesh
+	_laser_outer.position = Vector3(9.0, 0.0, 0.25)
+	_laser_outer_mat = StandardMaterial3D.new()
+	_laser_outer_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	_laser_outer_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	_laser_outer_mat.albedo_color = Color(1.0, 0.24, 0.10, 0.56)
+	_laser_outer.set_surface_override_material(0, _laser_outer_mat)
+	_laser_root.add_child(_laser_outer)
+
+	_laser_inner = MeshInstance3D.new()
+	var li_mesh := BoxMesh.new()
+	li_mesh.size = Vector3(18.0, 0.11, 0.10)
+	_laser_inner.mesh = li_mesh
+	_laser_inner.position = Vector3(9.0, 0.0, 0.32)
+	_laser_inner_mat = StandardMaterial3D.new()
+	_laser_inner_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	_laser_inner_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	_laser_inner_mat.albedo_color = Color(1.0, 0.90, 0.32, 0.96)
+	_laser_inner.set_surface_override_material(0, _laser_inner_mat)
+	_laser_root.add_child(_laser_inner)
+
+	# 14. 重袭红金警示环
 	_heavy_ring = MeshInstance3D.new()
 	_heavy_ring.name = "HeavyWarningRing"
 	var hr_mesh := TorusMesh.new()
 	hr_mesh.inner_radius = 1.48
-	hr_mesh.outer_radius = 1.72
+	hr_mesh.outer_radius = 1.76
 	hr_mesh.rings = 32
 	hr_mesh.ring_segments = 10
 	_heavy_ring.mesh = hr_mesh
@@ -404,12 +552,12 @@ func _build_visual_rig() -> void:
 	var hr_mat := StandardMaterial3D.new()
 	hr_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	hr_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	hr_mat.albedo_color = Color(1.0, 0.42, 0.14, 0.90)
+	hr_mat.albedo_color = Color(1.0, 0.42, 0.14, 0.92)
 	_heavy_ring.set_surface_override_material(0, hr_mat)
 	_heavy_ring.visible = false
 	_body_pivot.add_child(_heavy_ring)
 
-	# 头顶 [B+LB] 闪烁教学提示
+	# 15. 头顶 [B+LB] 闪烁教学提示
 	_prompt_label = Label3D.new()
 	_prompt_label.text = "[B+LB]"
 	_prompt_label.font_size = 56
@@ -421,11 +569,11 @@ func _build_visual_rig() -> void:
 	_prompt_label.modulate = Color(1.0, 0.84, 0.24)
 	if _sys_font != null:
 		_prompt_label.font = _sys_font
-	_prompt_label.position = Vector3(0.0, 2.75, 0.6)
+	_prompt_label.position = Vector3(0.0, 2.85, 0.6)
 	_prompt_label.visible = false
 	add_child(_prompt_label)
 
-	# 击败提示飘字
+	# 16. 击败提示飘字
 	_defeat_label = Label3D.new()
 	_defeat_label.text = "试航合格！按 R 秒重打"
 	_defeat_label.font_size = 48
@@ -496,6 +644,15 @@ func allows_safe_bounce() -> bool:
 	return not is_defeated
 
 
+func is_in_high_speed_attack() -> bool:
+	return (
+		state == BossState.PINBALL_FLIGHT
+		or state == BossState.HEAVY_CHARGE
+		or state == BossState.AERIAL_DIVE
+		or state == BossState.UPWARD_RICOCHET
+	)
+
+
 func get_heavy_impact_response() -> Dictionary:
 	return _last_heavy_response
 
@@ -515,14 +672,20 @@ func get_rejected_heavy_bounce_vy() -> float:
 func get_state_label() -> String:
 	match state:
 		BossState.DORMANT: return "待机测线"
-		BossState.PATROL: return "巡航蓄势"
-		BossState.HEAVY_TELEGRAPH: return "重冲前摇！准备 [B+LB]"
-		BossState.HEAVY_CHARGE: return "高速重冲！[B+LB] 对撞"
+		BossState.PATROL: return "巡航换步"
+		BossState.LEAP_REPOSITION: return "高抛大跳换位！"
+		BossState.HEAVY_TELEGRAPH: return "贴地火箭蓄力！准备 [B+LB]"
+		BossState.HEAVY_CHARGE: return "贴地火箭爆冲！[B+LB] 顶回"
+		BossState.AERIAL_LEAP: return "跃升抢制高点！"
+		BossState.AERIAL_TELEGRAPH: return "高空瞄准锁定！准备 [B+LB]"
+		BossState.AERIAL_DIVE: return "斜向俯冲重撞！[B+LB] 反炸"
+		BossState.UPWARD_TELEGRAPH: return "斜上蹿射蓄力！准备 [B+LB]"
+		BossState.UPWARD_RICOCHET: return "斜上蹿射弹跳！"
 		BossState.RIVET_TELEGRAPH: return "烟囱蓄火"
-		BossState.RIVET_FIRE: return "轻火星弹（可单按 LB 吞弹）"
+		BossState.RIVET_FIRE: return "轻火星弹（单按 LB 吞弹）"
 		BossState.PINBALL_FLIGHT: return "弹球狂欢飞行！"
 		BossState.STUN_FLIPPED: return "翻肚皮！（B/F 4 伤）"
-		BossState.PHASE_TRANSITION: return "P2 加速换旗！"
+		BossState.PHASE_TRANSITION: return "P2 暴走换旗！"
 		BossState.DEFEATED: return "试航合格（R 重打）"
 	return ""
 
@@ -532,7 +695,6 @@ func _physics_process(delta: float) -> void:
 	_hit_cooldown = maxf(0.0, _hit_cooldown - delta)
 	_hurt_flash_timer = maxf(0.0, _hurt_flash_timer - delta)
 	_popup_cd = maxf(0.0, _popup_cd - delta)
-	_lamp_blink_timer = maxf(0.0, _lamp_blink_timer - delta)
 
 	if is_tutorial_slowmo_active:
 		_slowmo_real_elapsed += delta / maxf(0.05, Engine.time_scale)
@@ -545,10 +707,22 @@ func _physics_process(delta: float) -> void:
 			velocity = Vector3.ZERO
 		BossState.PATROL:
 			_process_patrol(delta)
+		BossState.LEAP_REPOSITION:
+			_process_leap_reposition(delta)
 		BossState.HEAVY_TELEGRAPH:
 			_process_heavy_telegraph(delta)
 		BossState.HEAVY_CHARGE:
 			_process_heavy_charge(delta)
+		BossState.AERIAL_LEAP:
+			_process_aerial_leap(delta)
+		BossState.AERIAL_TELEGRAPH:
+			_process_aerial_telegraph(delta)
+		BossState.AERIAL_DIVE:
+			_process_aerial_dive(delta)
+		BossState.UPWARD_TELEGRAPH:
+			_process_upward_telegraph(delta)
+		BossState.UPWARD_RICOCHET:
+			_process_upward_ricochet(delta)
 		BossState.RIVET_TELEGRAPH:
 			_process_rivet_telegraph(delta)
 		BossState.RIVET_FIRE:
@@ -570,10 +744,20 @@ func _physics_process(delta: float) -> void:
 func _enter_state(next: BossState, timer: float = 0.0) -> void:
 	state = next
 	_state_timer = timer
+	_state_duration = maxf(0.01, timer)
 	is_telegraphing = false
 	is_parryable = false
 	attack_weight = &"light"
-	if next != BossState.HEAVY_TELEGRAPH and next != BossState.HEAVY_CHARGE:
+	_wall_recover_active = false
+	var in_any_heavy_warn: bool = (
+		next == BossState.HEAVY_TELEGRAPH
+		or next == BossState.HEAVY_CHARGE
+		or next == BossState.AERIAL_TELEGRAPH
+		or next == BossState.AERIAL_DIVE
+		or next == BossState.UPWARD_TELEGRAPH
+		or next == BossState.UPWARD_RICOCHET
+	)
+	if not in_any_heavy_warn:
 		_end_tutorial_slowmo()
 	if next == BossState.STUN_FLIPPED:
 		stun_timer = maxf(stun_timer, timer)
@@ -586,10 +770,10 @@ func _enter_state(next: BossState, timer: float = 0.0) -> void:
 
 
 func _process_patrol(delta: float) -> void:
-	global_position.y = move_toward(global_position.y, 0.0, 18.0 * delta)
+	global_position.y = move_toward(global_position.y, 0.0, 22.0 * delta)
 	_face_player()
-	var target_x: float = clampf(-_facing * 5.6, -7.8, 7.8)
-	var patrol_spd: float = 5.2 if phase == 1 else 6.6
+	var target_x: float = clampf(-_facing * 5.8, -7.8, 7.8)
+	var patrol_spd: float = 6.2 if phase == 1 else 7.8
 	var prev_x: float = global_position.x
 	global_position.x = move_toward(global_position.x, target_x, patrol_spd * delta)
 	velocity = Vector3((global_position.x - prev_x) / maxf(0.001, delta), 0.0, 0.0)
@@ -598,76 +782,394 @@ func _process_patrol(delta: float) -> void:
 		_pick_next_attack()
 
 
+## 严格全方向轮换，绝不连续重复水平冲撞！
 func _pick_next_attack() -> void:
 	_face_player()
-	# 节奏以高速重冲为主（约 2/3），穿插轻火星铆钉弹供单按 LB 吞弹体验
-	match _next_action_idx % 3:
-		0, 2:
+	var slot: int = _next_action_idx % 5
+	_next_action_idx += 1
+	match slot:
+		0:
 			_start_heavy_telegraph()
 		1:
+			_start_aerial_dive_sequence()
+		2:
 			_start_rivet_telegraph()
-	_next_action_idx += 1
+		3:
+			_start_upward_ricochet_telegraph()
+		4:
+			_start_leap_reposition()
 
 
+## ── 1) 贴地火箭蓄力冲（后蹲 0.9m + 烧烫 + 双层激光 + 最后 0.25s 叮铃）──
 func _start_heavy_telegraph() -> void:
 	_face_player()
 	heavy_charges_started += 1
+	ground_dash_count += 1
 	_slowmo_applied_this_charge = false
-	var dur: float = HEAVY_TELEGRAPH_P1 if phase == 1 else HEAVY_TELEGRAPH_P2
+	_bell_rang_this_charge = false
+	_mid_whistle_played = false
+	_telegraph_start_x = global_position.x
+	_steam_timer = 0.0
+	current_charge_dir = Vector3(_facing, 0.0, 0.0)
+	var dur: float = GROUND_TELEGRAPH_P1 if phase == 1 else GROUND_TELEGRAPH_P2
+	last_ground_telegraph_dur = dur
 	_enter_state(BossState.HEAVY_TELEGRAPH, dur)
 	attack_weight = &"heavy"
 	velocity = Vector3.ZERO
 	if audio_chime != null:
-		audio_chime.play_beetle_bell_ring()
 		audio_chime.play_beetle_steam_chug()
+	boss_feedback.emit("贴地蓄力！后蹲烧烫红线预警 → 准备 [B+LB]", Color(1.0, 0.62, 0.22))
 
 
 func _process_heavy_telegraph(delta: float) -> void:
 	_state_timer -= delta
+	var progress: float = clampf(1.0 - (_state_timer / _state_duration), 0.0, 1.0)
 	attack_weight = &"heavy"
-	global_position.y = move_toward(global_position.y, 0.0, 16.0 * delta)
-	is_parryable = _state_timer <= 0.35
-	is_telegraphing = is_parryable
-
-	# 前 2 次重冲且未成功重弹过：撞击前最后 0.35s 触发 0.35x 慢镜 + 头顶 [B+LB] 闪烁
-	if _state_timer <= SLOWMO_LEAD_SEC and not _slowmo_applied_this_charge:
-		_slowmo_applied_this_charge = true
-		if heavy_charges_started <= 2 and not has_succeeded_heavy_parry_once:
-			_begin_tutorial_slowmo()
+	global_position.y = move_toward(global_position.y, 0.0, 18.0 * delta)
+	# 车体明显向后蹲退 0.9m 蓄势！
+	var coil_x: float = _telegraph_start_x - _facing * GROUND_COIL_BACK_DIST * ease(progress, 0.55)
+	global_position.x = clampf(coil_x, ARENA_MIN_X, ARENA_MAX_X)
+	current_charge_dir = Vector3(_facing, 0.0, 0.0)
+	_tick_telegraph_cues(delta, progress)
 
 	if _state_timer <= 0.0:
-		var spd: float = HEAVY_CHARGE_SPEED_P1 if phase == 1 else HEAVY_CHARGE_SPEED_P2
-		_enter_state(BossState.HEAVY_CHARGE, 1.35)
+		var spd: float = GROUND_DASH_SPEED_P1 if phase == 1 else GROUND_DASH_SPEED_P2
+		last_ground_dash_speed = spd
+		_enter_state(BossState.HEAVY_CHARGE, 1.20)
 		attack_weight = &"heavy"
 		is_parryable = true
 		velocity = Vector3(_facing * spd, 0.0, 0.0)
 		_trail_timer = 0.0
-		# 如果仍是教学前 2 次重冲，把慢镜保持到撞击或结束
+		camera_shake_requested.emit(0.18, 0.12)
 		if heavy_charges_started <= 2 and not has_succeeded_heavy_parry_once and not is_tutorial_slowmo_active:
 			_begin_tutorial_slowmo()
 
 
 func _process_heavy_charge(delta: float) -> void:
-	var spd: float = HEAVY_CHARGE_SPEED_P1 if phase == 1 else HEAVY_CHARGE_SPEED_P2
+	if _wall_recover_active:
+		velocity.y -= LEAP_GRAVITY * delta
+		global_position += velocity * delta
+		if global_position.y <= ARENA_MIN_Y:
+			global_position.y = ARENA_MIN_Y
+			velocity = Vector3.ZERO
+			_enter_state(BossState.PATROL, 0.48 if phase == 1 else 0.36)
+		return
+
+	var spd: float = GROUND_DASH_SPEED_P1 if phase == 1 else GROUND_DASH_SPEED_P2
 	velocity = Vector3(_facing * spd, 0.0, 0.0)
 	attack_weight = &"heavy"
 	is_parryable = true
-	global_position.x += velocity.x * delta
-	global_position.y = 0.0
+	var hit_wall: bool = _move_boss_substeps(delta, false)
+	global_position.y = maxf(ARENA_MIN_Y, global_position.y)
 
 	_trail_timer -= delta
 	if _trail_timer <= 0.0:
-		_trail_timer = 0.03
-		_spawn_spark_trail()
+		_trail_timer = 0.025
+		_spawn_spark_trail(Color(1.0, 0.36, 0.12, 0.85), 0.42)
 
 	_state_timer -= delta
-	if global_position.x <= ARENA_MIN_X or global_position.x >= ARENA_MAX_X or _state_timer <= 0.0:
+	if hit_wall or global_position.x <= ARENA_MIN_X + 0.05 or global_position.x >= ARENA_MAX_X - 0.05 or _state_timer <= 0.0:
 		global_position.x = clampf(global_position.x, ARENA_MIN_X, ARENA_MAX_X)
 		_end_tutorial_slowmo()
+		# 撞墙弹性小回弹收势，更有重量感！
+		_wall_recover_active = true
+		attack_weight = &"light"
+		is_parryable = false
+		velocity = Vector3(-_facing * 9.5, 5.5, 0.0)
+		camera_shake_requested.emit(0.24, 0.14)
+		if audio_chime != null:
+			audio_chime.play_iron_clang()
+
+
+## ── 2) 空中斜向俯冲重撞（高空悬停瞄准 + 最后 0.35s 锁角 + 26/30 m/s 斜冲）──
+func _start_aerial_dive_sequence() -> void:
+	aerial_dive_count += 1
+	heavy_charges_started += 1
+	_slowmo_applied_this_charge = false
+	_bell_rang_this_charge = false
+	_mid_whistle_played = false
+	_aerial_dir_locked = false
+	_aerial_start_pos = global_position
+	var best_anchor: Vector3 = AERIAL_ANCHOR_CENTERS[0]
+	var p_pos: Vector3 = _player_ref.global_position if (_player_ref != null and is_instance_valid(_player_ref)) else Vector3.ZERO
+	# 优先挑选在玩家斜上方且距离适中的高空锚点，拉开斜俯冲张力！
+	var best_score: float = -1.0
+	for a in AERIAL_ANCHOR_CENTERS:
+		var dx: float = absf(a.x - p_pos.x)
+		var score: float = dx if dx >= 4.0 and dx <= 15.0 else (dx * 0.4)
+		if absf(a.x - global_position.x) < 1.5:
+			score *= 0.65
+		if score > best_score:
+			best_score = score
+			best_anchor = a
+	_aerial_target_pos = Vector3(best_anchor.x, best_anchor.y - HIT_CENTER_OFFSET_Y, 0.0)
+	_aerial_leap_dur = 0.50 if phase == 1 else 0.42
+	_enter_state(BossState.AERIAL_LEAP, _aerial_leap_dur)
+	if audio_chime != null:
+		audio_chime.play_beetle_steam_chug()
+	boss_feedback.emit("Boss 腾空抢制高点！留意斜向激光俯冲！", Color(1.0, 0.66, 0.24))
+
+
+func _process_aerial_leap(delta: float) -> void:
+	_state_timer -= delta
+	var t: float = clampf(1.0 - (_state_timer / _aerial_leap_dur), 0.0, 1.0)
+	var arc_y: float = sin(t * PI) * 1.4
+	var next_pos: Vector3 = _aerial_start_pos.lerp(_aerial_target_pos, ease(t, 0.65))
+	next_pos.y = clampf(next_pos.y + arc_y, ARENA_MIN_Y, ARENA_MAX_Y)
+	velocity = (next_pos - global_position) / maxf(0.001, delta)
+	global_position = next_pos
+	_face_player()
+	_trail_timer -= delta
+	if _trail_timer <= 0.0:
+		_trail_timer = 0.045
+		_spawn_steam_puff(global_position + Vector3(0.0, 0.2, 0.0))
+
+	if _state_timer <= 0.0:
+		var dur: float = AERIAL_TELEGRAPH_P1 if phase == 1 else AERIAL_TELEGRAPH_P2
+		last_aerial_telegraph_dur = dur
+		_steam_timer = 0.0
+		_aerial_dir_locked = false
+		_aim_at_player_from_air()
+		_enter_state(BossState.AERIAL_TELEGRAPH, dur)
+		attack_weight = &"heavy"
 		velocity = Vector3.ZERO
-		_enter_state(BossState.PATROL, 0.78 if phase == 1 else 0.62)
+		if audio_chime != null:
+			audio_chime.play_beetle_steam_chug()
 
 
+func _aim_at_player_from_air() -> void:
+	var target := Vector3(0.0, 0.8, 0.0)
+	if _player_ref != null and is_instance_valid(_player_ref):
+		target = _player_ref.global_position
+	var d: Vector3 = target - get_hit_center()
+	d.z = 0.0
+	if d.length_squared() < 0.04:
+		d = Vector3(-signf(global_position.x) if absf(global_position.x) > 0.5 else -1.0, -0.8, 0.0)
+	d = d.normalized()
+	# 确保斜向俯冲确实向下（y <= -0.25）
+	if d.y > -0.25:
+		d.y = -0.35
+		d = d.normalized()
+	current_charge_dir = d
+	_facing = 1.0 if d.x >= 0.0 else -1.0
+
+
+func _process_aerial_telegraph(delta: float) -> void:
+	_state_timer -= delta
+	var progress: float = clampf(1.0 - (_state_timer / _state_duration), 0.0, 1.0)
+	attack_weight = &"heavy"
+	velocity = Vector3.ZERO
+	# 轻微悬停呼吸抖动
+	global_position = _aerial_target_pos + Vector3(0.0, sin(_anim_time * 18.0) * 0.10, 0.0)
+	# 最后 0.35s 锁死方向不再追瞄！
+	if _state_timer > AERIAL_LOCK_LEAD and not _aerial_dir_locked:
+		_aim_at_player_from_air()
+	else:
+		_aerial_dir_locked = true
+	_tick_telegraph_cues(delta, progress)
+
+	if _state_timer <= 0.0:
+		var spd: float = AERIAL_DIVE_SPEED_P1 if phase == 1 else AERIAL_DIVE_SPEED_P2
+		last_aerial_dive_speed = spd
+		_enter_state(BossState.AERIAL_DIVE, 1.15)
+		attack_weight = &"heavy"
+		is_parryable = true
+		velocity = current_charge_dir.normalized() * spd
+		_trail_timer = 0.0
+		camera_shake_requested.emit(0.20, 0.12)
+		if heavy_charges_started <= 2 and not has_succeeded_heavy_parry_once and not is_tutorial_slowmo_active:
+			_begin_tutorial_slowmo()
+
+
+func _process_aerial_dive(delta: float) -> void:
+	if _wall_recover_active:
+		velocity.y -= LEAP_GRAVITY * delta
+		global_position += velocity * delta
+		global_position.x = clampf(global_position.x, ARENA_MIN_X, ARENA_MAX_X)
+		if global_position.y <= ARENA_MIN_Y:
+			global_position.y = ARENA_MIN_Y
+			velocity = Vector3.ZERO
+			_enter_state(BossState.PATROL, 0.45 if phase == 1 else 0.34)
+		return
+
+	attack_weight = &"heavy"
+	is_parryable = true
+	var hit_surface: bool = _move_boss_substeps(delta, false)
+	_trail_timer -= delta
+	if _trail_timer <= 0.0:
+		_trail_timer = 0.022
+		_spawn_spark_trail(Color(1.0, 0.46, 0.10, 0.88), 0.44)
+
+	_state_timer -= delta
+	if hit_surface or global_position.y <= ARENA_MIN_Y + 0.05 or _state_timer <= 0.0:
+		_end_tutorial_slowmo()
+		_wall_recover_active = true
+		attack_weight = &"light"
+		is_parryable = false
+		global_position.y = maxf(ARENA_MIN_Y, global_position.y)
+		velocity = Vector3(-current_charge_dir.x * 7.5, 9.5, 0.0)
+		camera_shake_requested.emit(0.30, 0.18)
+		if audio_chime != null:
+			audio_chime.play_iron_clang()
+
+
+## ── 3) 斜上蹿射弹跳冲（35°~55° 瞄准激光 + 25/28.5 m/s + 真实反弹 1 次）──
+func _start_upward_ricochet_telegraph() -> void:
+	upward_ricochet_count += 1
+	heavy_charges_started += 1
+	_slowmo_applied_this_charge = false
+	_bell_rang_this_charge = false
+	_mid_whistle_played = false
+	_telegraph_start_x = global_position.x
+	_steam_timer = 0.0
+	# 朝场地内侧斜上 35°~55° 瞄准顶部撞柱/导流板堆
+	var aim_sign: float = 1.0 if global_position.x <= 0.0 else -1.0
+	if absf(global_position.x) < 1.5 and _player_ref != null:
+		aim_sign = 1.0 if _player_ref.global_position.x >= global_position.x else -1.0
+	var elev_deg: float = randf_range(38.0, 52.0)
+	var rad: float = deg_to_rad(elev_deg)
+	current_charge_dir = Vector3(aim_sign * cos(rad), sin(rad), 0.0).normalized()
+	_facing = aim_sign
+	var dur: float = UPWARD_TELEGRAPH_P1 if phase == 1 else UPWARD_TELEGRAPH_P2
+	last_upward_telegraph_dur = dur
+	_enter_state(BossState.UPWARD_TELEGRAPH, dur)
+	attack_weight = &"heavy"
+	velocity = Vector3.ZERO
+	if audio_chime != null:
+		audio_chime.play_beetle_steam_chug()
+	boss_feedback.emit("斜上蹿射蓄力！Boss 即将轰进顶部撞柱反弹！", Color(1.0, 0.72, 0.24))
+
+
+func _process_upward_telegraph(delta: float) -> void:
+	_state_timer -= delta
+	var progress: float = clampf(1.0 - (_state_timer / _state_duration), 0.0, 1.0)
+	attack_weight = &"heavy"
+	global_position.y = move_toward(global_position.y, 0.0, 18.0 * delta)
+	# 后蹲蓄势
+	global_position.x = clampf(_telegraph_start_x - _facing * 0.65 * ease(progress, 0.55), ARENA_MIN_X, ARENA_MAX_X)
+	_tick_telegraph_cues(delta, progress)
+
+	if _state_timer <= 0.0:
+		var spd: float = UPWARD_RICOCHET_SPEED_P1 if phase == 1 else UPWARD_RICOCHET_SPEED_P2
+		last_upward_ricochet_speed = spd
+		ricochet_bounces_left = 1
+		_enter_state(BossState.UPWARD_RICOCHET, 1.45)
+		attack_weight = &"heavy"
+		is_parryable = true
+		velocity = current_charge_dir.normalized() * spd
+		_trail_timer = 0.0
+		camera_shake_requested.emit(0.20, 0.12)
+		if heavy_charges_started <= 2 and not has_succeeded_heavy_parry_once and not is_tutorial_slowmo_active:
+			_begin_tutorial_slowmo()
+
+
+func _process_upward_ricochet(delta: float) -> void:
+	if _wall_recover_active:
+		velocity.y -= LEAP_GRAVITY * delta
+		global_position += velocity * delta
+		global_position.x = clampf(global_position.x, ARENA_MIN_X, ARENA_MAX_X)
+		if global_position.y <= ARENA_MIN_Y:
+			global_position.y = ARENA_MIN_Y
+			velocity = Vector3.ZERO
+			_enter_state(BossState.PATROL, 0.45 if phase == 1 else 0.34)
+		return
+
+	attack_weight = &"heavy"
+	is_parryable = true
+	var spd: float = UPWARD_RICOCHET_SPEED_P1 if phase == 1 else UPWARD_RICOCHET_SPEED_P2
+	var hit_surface: bool = _move_boss_substeps(delta, true)
+	if hit_surface:
+		if ricochet_bounces_left > 0:
+			ricochet_bounces_left -= 1
+			velocity = velocity.normalized() * spd
+			current_charge_dir = velocity.normalized()
+			_facing = 1.0 if velocity.x >= 0.0 else -1.0
+			camera_shake_requested.emit(0.24, 0.12)
+			if audio_chime != null:
+				audio_chime.play_bounce_boing()
+		else:
+			_end_tutorial_slowmo()
+			_wall_recover_active = true
+			attack_weight = &"light"
+			is_parryable = false
+			velocity = Vector3(clampf(velocity.x * 0.4, -8.0, 8.0), maxf(4.0, velocity.y * 0.3), 0.0)
+			if audio_chime != null:
+				audio_chime.play_iron_clang()
+			return
+
+	_trail_timer -= delta
+	if _trail_timer <= 0.0:
+		_trail_timer = 0.024
+		_spawn_spark_trail(Color(1.0, 0.48, 0.12, 0.86), 0.40)
+
+	_state_timer -= delta
+	if _state_timer <= 0.0:
+		_end_tutorial_slowmo()
+		_wall_recover_active = true
+		attack_weight = &"light"
+		is_parryable = false
+		velocity = Vector3(velocity.x * 0.35, minf(velocity.y, 2.0), 0.0)
+
+
+## ── 4) 机动大跳换位（高抛物线 vy = 14~16）──
+func _start_leap_reposition() -> void:
+	leap_reposition_count += 1
+	var target_side: float = -1.0 if global_position.x >= 0.0 else 1.0
+	var dest_x: float = target_side * randf_range(5.4, 8.6)
+	var vy: float = randf_range(LEAP_VY_MIN, LEAP_VY_MAX)
+	var air_time: float = (2.0 * vy) / LEAP_GRAVITY
+	var vx: float = clampf((dest_x - global_position.x) / maxf(0.2, air_time), -15.5, 15.5)
+	_facing = 1.0 if vx >= 0.0 else -1.0
+	_enter_state(BossState.LEAP_REPOSITION, air_time + 0.35)
+	velocity = Vector3(vx, vy, 0.0)
+	if audio_chime != null:
+		audio_chime.play_bounce_boing()
+
+
+func _process_leap_reposition(delta: float) -> void:
+	velocity.y -= LEAP_GRAVITY * delta
+	global_position += velocity * delta
+	if global_position.x < ARENA_MIN_X:
+		global_position.x = ARENA_MIN_X
+		velocity.x = absf(velocity.x) * 0.7
+	elif global_position.x > ARENA_MAX_X:
+		global_position.x = ARENA_MAX_X
+		velocity.x = -absf(velocity.x) * 0.7
+	if global_position.y <= ARENA_MIN_Y and velocity.y <= 0.0:
+		global_position.y = ARENA_MIN_Y
+		velocity = Vector3.ZERO
+		camera_shake_requested.emit(0.12, 0.08)
+		_enter_state(BossState.PATROL, 0.34 if phase == 1 else 0.25)
+		return
+	_state_timer -= delta
+	if _state_timer <= 0.0:
+		global_position.y = maxf(ARENA_MIN_Y, global_position.y)
+		_enter_state(BossState.PATROL, 0.32)
+
+
+## 蓄力共用提示：白烟喷涌 + 升调紧迫感蒸汽脉冲 + 最后 0.25s 叮铃 + 前 2 次 0.35x 慢镜
+func _tick_telegraph_cues(delta: float, progress: float) -> void:
+	is_parryable = _state_timer <= 0.38
+	is_telegraphing = is_parryable
+	_steam_timer -= delta
+	if _steam_timer <= 0.0:
+		_steam_timer = lerpf(0.11, 0.045, progress)
+		_spawn_steam_puff(global_position + Vector3(-_facing * 0.7, 0.35, 0.35))
+	if not _mid_whistle_played and progress >= 0.48:
+		_mid_whistle_played = true
+		if audio_chime != null:
+			audio_chime.play_beetle_steam_chug()
+	if not _bell_rang_this_charge and _state_timer <= FINAL_BELL_LEAD_SEC:
+		_bell_rang_this_charge = true
+		if audio_chime != null:
+			audio_chime.play_beetle_bell_ring()
+	if _state_timer <= SLOWMO_LEAD_SEC and not _slowmo_applied_this_charge:
+		_slowmo_applied_this_charge = true
+		if heavy_charges_started <= 2 and not has_succeeded_heavy_parry_once:
+			_begin_tutorial_slowmo()
+
+
+## ── 轻火星铆钉弹（供单按 LB 免费吞弹反吐）──
 func _start_rivet_telegraph() -> void:
 	_face_player()
 	_enter_state(BossState.RIVET_TELEGRAPH, 0.48)
@@ -687,7 +1189,7 @@ func _process_rivet_telegraph(delta: float) -> void:
 func _process_rivet_fire(delta: float) -> void:
 	_state_timer -= delta
 	if _state_timer <= 0.0:
-		_enter_state(BossState.PATROL, 0.85 if phase == 1 else 0.68)
+		_enter_state(BossState.PATROL, 0.50 if phase == 1 else 0.38)
 
 
 func _fire_light_rivet() -> void:
@@ -721,14 +1223,14 @@ func _fire_light_rivet() -> void:
 
 	parent_node.add_child(proj)
 	proj.global_position = Vector3(global_position.x + _facing * 1.15, 1.35, 0.0)
-	proj.velocity = Vector3(_facing * 7.8, 0.0, 0.0)
-	boss_feedback.emit("轻火星弹！单按 LB 免费吞弹反吐（0 耗蓝）", Color(1.0, 0.72, 0.34))
+	proj.velocity = Vector3(_facing * 8.4, 0.0, 0.0)
+	boss_feedback.emit("轻火星弹！单按 LB 免费吞弹 360° 反吐", Color(1.0, 0.72, 0.34))
 
 
+## ── 弹球狂欢飞行（6 子步防穿墙 + 4 块斜角导流板真实法线折射）──
 func _process_pinball_flight(delta: float) -> void:
 	pinball_timer += delta
 	if pinball_timer >= pinball_duration:
-		# 狂欢硬收尾：顺势落回地面翻肚皮短暂可砸 4 伤
 		global_position.y = maxf(ARENA_MIN_Y, global_position.y)
 		velocity = Vector3.ZERO
 		_enter_state(BossState.STUN_FLIPPED, 2.0)
@@ -743,40 +1245,15 @@ func _process_pinball_flight(delta: float) -> void:
 	spd = clampf(spd, PINBALL_MIN_SPEED, PINBALL_MAX_SPEED)
 	velocity = velocity.normalized() * spd
 
-	# 强开最多 6 子步防高速穿出 24m x 12.8m 厅墙
-	var substeps: int = 1
-	if spd > 13.0:
-		substeps = clampi(int(ceilf((spd * delta) / 0.16)), 2, 6)
-	var step_dt: float = delta / float(substeps)
-	for _s in range(substeps):
-		global_position += velocity * step_dt
-		var bounced: bool = false
-		if global_position.x < ARENA_MIN_X:
-			global_position.x = ARENA_MIN_X
-			velocity.x = absf(velocity.x)
-			bounced = true
-		elif global_position.x > ARENA_MAX_X:
-			global_position.x = ARENA_MAX_X
-			velocity.x = -absf(velocity.x)
-			bounced = true
-		if global_position.y < ARENA_MIN_Y:
-			global_position.y = ARENA_MIN_Y
-			velocity.y = absf(velocity.y)
-			if absf(velocity.y) < 5.0:
-				velocity.y = 8.0
-			bounced = true
-		elif global_position.y > ARENA_MAX_Y:
-			global_position.y = ARENA_MAX_Y
-			velocity.y = -absf(velocity.y)
-			bounced = true
-		if bounced:
-			var b_spd: float = clampf(velocity.length(), PINBALL_MIN_SPEED, PINBALL_MAX_SPEED)
-			velocity = velocity.normalized() * b_spd
-			if audio_chime != null:
-				audio_chime.play_bounce_boing()
-			camera_shake_requested.emit(0.14, 0.08)
+	var bounced: bool = _move_boss_substeps(delta, true)
+	if bounced:
+		var b_spd: float = clampf(velocity.length(), PINBALL_MIN_SPEED, PINBALL_MAX_SPEED)
+		velocity = velocity.normalized() * b_spd
+		if audio_chime != null:
+			audio_chime.play_bounce_boing()
+		camera_shake_requested.emit(0.14, 0.08)
 
-	# 防卡死保底：连续 0.35s 位移 < 0.25m 强制轻弹出回厅心 (0, 5.5)
+	# 防卡死保底：连续 0.35s 位移 < 0.25m 强制弹出回厅心 (0, 5.5)
 	if global_position.distance_to(_stuck_anchor) < 0.25:
 		_stuck_timer += delta
 		if _stuck_timer >= 0.35:
@@ -788,10 +1265,86 @@ func _process_pinball_flight(delta: float) -> void:
 	_trail_timer -= delta
 	if _trail_timer <= 0.0:
 		_trail_timer = 0.025
-		_spawn_spark_trail()
+		_spawn_spark_trail(Color(1.0, 0.329, 0.125, 0.78), 0.38)
 
 
-## 防卡死救援：朝厅心 (0.0, 5.5) 以 18 m/s 弹出脱困
+## 高速 6 子步移动 + 墙体/导流板真实法线反弹（返回本帧是否发生反弹）
+func _move_boss_substeps(delta: float, bounce_on_hit: bool) -> bool:
+	var spd: float = velocity.length()
+	var substeps: int = 1
+	if spd > 13.0:
+		substeps = clampi(int(ceilf((spd * delta) / 0.16)), 2, 6)
+	var step_dt: float = delta / float(substeps)
+	var any_hit: bool = false
+
+	for _s in range(substeps):
+		global_position += velocity * step_dt
+		var hit_step: bool = false
+		if global_position.x < ARENA_MIN_X:
+			global_position.x = ARENA_MIN_X
+			if bounce_on_hit:
+				velocity.x = absf(velocity.x)
+			hit_step = true
+		elif global_position.x > ARENA_MAX_X:
+			global_position.x = ARENA_MAX_X
+			if bounce_on_hit:
+				velocity.x = -absf(velocity.x)
+			hit_step = true
+		if global_position.y < ARENA_MIN_Y:
+			global_position.y = ARENA_MIN_Y
+			if bounce_on_hit:
+				velocity.y = absf(velocity.y)
+				if absf(velocity.y) < 5.0:
+					velocity.y = 8.0
+			hit_step = true
+		elif global_position.y > ARENA_MAX_Y:
+			global_position.y = ARENA_MAX_Y
+			if bounce_on_hit:
+				velocity.y = -absf(velocity.y)
+			hit_step = true
+
+		# 真实检测 4 块斜角导流板（圆 vs 定向矩形）
+		if not _arena_deflectors.is_empty():
+			var hit_c := Vector3(global_position.x, global_position.y + HIT_CENTER_OFFSET_Y, 0.0)
+			for d in _arena_deflectors:
+				var center: Vector3 = d["center"]
+				var normal: Vector3 = d["normal"]
+				var tangent: Vector3 = d["tangent"]
+				var half_len: float = float(d["half_len"])
+				var half_thick: float = float(d["half_thick"])
+				var rel: Vector3 = hit_c - center
+				var u: float = rel.dot(tangent)
+				var v: float = rel.dot(normal)
+				var cu: float = clampf(u, -half_len, half_len)
+				var cv: float = clampf(v, -half_thick, half_thick)
+				var diff_u: float = u - cu
+				var diff_v: float = v - cv
+				var dist_sq: float = diff_u * diff_u + diff_v * diff_v
+				if dist_sq < PINBALL_RADIUS * PINBALL_RADIUS:
+					var dist: float = sqrt(dist_sq)
+					var push_n: Vector3 = normal
+					if dist > 0.001:
+						push_n = (tangent * diff_u + normal * diff_v).normalized()
+					# 只从正面推回，防止嵌入角落背后
+					if push_n.dot(normal) < -0.2:
+						push_n = normal
+					var pen: float = PINBALL_RADIUS - dist + 0.05
+					global_position += push_n * pen
+					hit_c = Vector3(global_position.x, global_position.y + HIT_CENTER_OFFSET_Y, 0.0)
+					if bounce_on_hit:
+						var reflected: Vector3 = velocity.bounce(push_n)
+						if reflected.dot(push_n) < 0.15 * reflected.length():
+							reflected = push_n * maxf(PINBALL_MIN_SPEED, velocity.length())
+						velocity = reflected
+					hit_step = true
+
+		if hit_step:
+			any_hit = true
+			if not bounce_on_hit:
+				break
+	return any_hit
+
+
 func rescue_to_center() -> void:
 	_stuck_timer = 0.0
 	_stuck_anchor = global_position
@@ -801,7 +1354,6 @@ func rescue_to_center() -> void:
 	velocity = to_center.normalized() * 18.0
 
 
-## 外部机关（撞柱 / 拨板 / 大奖钟）统一修改 Boss 弹球速度并严格钳制 [12.0, 30.0]
 func set_pinball_velocity(new_vel: Vector3, extend_sec: float = 0.0) -> void:
 	if state != BossState.PINBALL_FLIGHT:
 		_enter_state(BossState.PINBALL_FLIGHT, 0.0)
@@ -822,7 +1374,7 @@ func _process_stun_flipped(delta: float) -> void:
 	global_position.y = move_toward(global_position.y, 0.0, 18.0 * delta)
 	velocity = Vector3.ZERO
 	if _state_timer <= 0.0:
-		_enter_state(BossState.PATROL, 0.72 if phase == 1 else 0.55)
+		_enter_state(BossState.PATROL, 0.48 if phase == 1 else 0.36)
 
 
 func _process_phase_transition(delta: float) -> void:
@@ -830,21 +1382,36 @@ func _process_phase_transition(delta: float) -> void:
 	global_position.y = move_toward(global_position.y, 0.0, 16.0 * delta)
 	velocity = Vector3.ZERO
 	if _state_timer <= 0.0:
-		_enter_state(BossState.PATROL, 0.55)
+		_start_leap_reposition()
 
 
-## ★ 重钟弹反成功（B+LB 对撞高速重冲）→ 双方 25~28 / 26~28 m/s 爆飞 + 开启双向弹球狂欢！
-func on_heavy_parried(player_pos: Vector3, _aim_dir: Vector3 = Vector3.UP) -> void:
+## ★ 重钟弹反成功（B+LB 对撞任意重冲）→ 沿真实 2D 斜角爆飞双方（Boss 25~28 / 主角 26~28）！
+func on_heavy_parried(player_pos: Vector3, aim_dir: Vector3 = Vector3.UP) -> void:
 	if is_defeated or permanently_defeated:
 		return
 	has_succeeded_heavy_parry_once = true
 	_end_tutorial_slowmo()
 
-	var away_sign: float = 1.0 if global_position.x >= player_pos.x else -1.0
+	var dir := Vector3(aim_dir.x, aim_dir.y, 0.0)
+	if dir.length_squared() < 0.01:
+		var away_sign: float = 1.0 if global_position.x >= player_pos.x else -1.0
+		dir = Vector3(away_sign * 0.68, 0.73, 0.0)
+	dir = dir.normalized()
+
+	# 主角朝反斜角反飞；如果贴地且反弹向量朝下，翻转向上让玩家顺畅腾空狂欢！
+	var p_dir := Vector3(-dir.x, -dir.y, 0.0)
+	if player_pos.y < 1.8 and p_dir.y < 0.25:
+		p_dir.y = maxf(0.55, absf(dir.y))
+		if absf(p_dir.x) < 0.15:
+			p_dir.x = -1.0 if global_position.x >= player_pos.x else 1.0
+	p_dir = p_dir.normalized()
+
 	var boss_spd: float = randf_range(25.0, 28.0)
 	var player_spd: float = randf_range(26.0, 28.0)
-	var boss_launch := Vector3(away_sign * 0.68, 0.73, 0.0).normalized() * boss_spd
-	var player_launch := Vector3(-away_sign * 0.68, 0.73, 0.0).normalized() * player_spd
+	var boss_launch: Vector3 = dir * boss_spd
+	var player_launch: Vector3 = p_dir * player_spd
+	last_parry_boss_dir = dir
+	last_parry_player_dir = p_dir
 
 	pinball_timer = 0.0
 	pinball_duration = PINBALL_DEFAULT_DURATION
@@ -858,12 +1425,19 @@ func on_heavy_parried(player_pos: Vector3, _aim_dir: Vector3 = Vector3.UP) -> vo
 	heavy_clash_started.emit(boss_launch, player_launch)
 	camera_shake_requested.emit(0.42, 0.25)
 	hitstop_requested.emit(0.06)
-	boss_feedback.emit("重钟爆弹！双方弹飞狂欢 · Y 拍拨板 · 撞顶棚金钟！", Color(1.0, 0.88, 0.28))
+	boss_feedback.emit("重钟爆弹！斜角对撞飞射 · 砸红靶升金钟 14 伤！", Color(1.0, 0.88, 0.28))
 
 
-## 兼容轻弹反 / 通用弹反（不触发重钟爆飞，仅短震慑）
 func on_parried(player_pos: Vector3, parry_tier: StringName = &"light") -> void:
-	if parry_tier == &"heavy" and (state == BossState.HEAVY_TELEGRAPH or state == BossState.HEAVY_CHARGE):
+	var is_heavy_state: bool = (
+		state == BossState.HEAVY_TELEGRAPH
+		or state == BossState.HEAVY_CHARGE
+		or state == BossState.AERIAL_TELEGRAPH
+		or state == BossState.AERIAL_DIVE
+		or state == BossState.UPWARD_TELEGRAPH
+		or state == BossState.UPWARD_RICOCHET
+	)
+	if parry_tier == &"heavy" and is_heavy_state:
 		on_heavy_parried(player_pos, Vector3.UP)
 		return
 	if is_defeated or permanently_defeated:
@@ -873,7 +1447,7 @@ func on_parried(player_pos: Vector3, parry_tier: StringName = &"light") -> void:
 	_enter_state(BossState.STUN_FLIPPED, 0.75)
 
 
-## 统一伤害结算（严格执行 24 + 24 硬锁转阶段！）
+## 统一伤害结算（严格执行 30 + 30 硬锁转阶段！）
 func apply_damage_with_phase_lock(amount: int, source: StringName = &"pinball") -> int:
 	if amount <= 0 or is_defeated or permanently_defeated or state == BossState.PHASE_TRANSITION:
 		return 0
@@ -884,10 +1458,10 @@ func apply_damage_with_phase_lock(amount: int, source: StringName = &"pinball") 
 		phase = 2
 		_end_tutorial_slowmo()
 		_apply_flag_visuals()
-		_enter_state(BossState.PHASE_TRANSITION, 1.0)
+		_enter_state(BossState.PHASE_TRANSITION, 0.85)
 		hp_changed.emit(hp, max_hp, phase)
 		phase_changed.emit(phase)
-		boss_feedback.emit("P2 暴走换旗！重冲提速至 20 m/s（硬锁 24 HP）", Color(1.0, 0.42, 0.22))
+		boss_feedback.emit("P2 暴走换旗！贴地 28.5 / 俯冲 30 / 蹿射 28.5 m/s（硬锁 30 HP）", Color(1.0, 0.42, 0.22))
 		return old_hp - hp
 
 	hp = maxi(0, hp - amount)
@@ -899,7 +1473,7 @@ func apply_damage_with_phase_lock(amount: int, source: StringName = &"pinball") 
 	return old_hp - hp
 
 
-## 鸭子类型受击接口（防无脑跳背砸铜笠！）
+## 鸭子类型受击接口（光滑弧形铜笠防无脑跳背）
 func take_damage(amount: int, _hit_dir: Vector3, _cause_stun: bool = false, ignore_cooldown: bool = false, hit_source: StringName = &"") -> bool:
 	if is_defeated or permanently_defeated or state == BossState.PHASE_TRANSITION:
 		return false
@@ -913,7 +1487,6 @@ func take_damage(amount: int, _hit_dir: Vector3, _cause_stun: bool = false, igno
 		or hit_source == &"orange_parry_boost"
 	)
 
-	# 1. 光滑弧形铜笠防跳背：直立时纯 B/F 砸背 = 0 伤敲锣弹飞（vx=±10.0, vy=11.0）
 	if is_heavy_hit:
 		if state != BossState.STUN_FLIPPED:
 			var side: float = 1.0
@@ -925,7 +1498,6 @@ func take_damage(amount: int, _hit_dir: Vector3, _cause_stun: bool = false, igno
 			_spawn_boss_popup("滑溜！用 B+LB", Color(1.0, 0.80, 0.26))
 			boss_feedback.emit("光滑铜笠滑开了！重冲时按 B+LB 对撞爆飞！", Color(1.0, 0.78, 0.30))
 			return false
-		# 翻肚皮时最多吃 1 次 B/F 重砸（4 伤）
 		if _belly_slam_used:
 			var side2: float = 1.0 if (_player_ref == null or _player_ref.global_position.x >= global_position.x) else -1.0
 			_rejected_heavy_vel = Vector3(side2 * 8.0, 10.0, 0.0)
@@ -939,7 +1511,6 @@ func take_damage(amount: int, _hit_dir: Vector3, _cause_stun: bool = false, igno
 		_spawn_boss_popup("-4", Color(1.0, 0.86, 0.28))
 		return true
 
-	# 2. D-60 吞火星弹反吐（来自 0 耗蓝轻 LB）：3 伤并翻肚皮！
 	if hit_source == &"swallow_shot":
 		_hit_cooldown = 0.15
 		apply_damage_with_phase_lock(3, &"swallow_shot")
@@ -948,7 +1519,6 @@ func take_damage(amount: int, _hit_dir: Vector3, _cause_stun: bool = false, igno
 		_spawn_boss_popup("-3 掀翻!", Color(0.45, 0.98, 0.90))
 		return true
 
-	# 3. 鞭击/跳踩在铜笠上 0 伤，翻肚皮可吃正常伤害
 	if state != BossState.STUN_FLIPPED:
 		if _popup_cd <= 0.0:
 			_popup_cd = 0.65
@@ -982,7 +1552,6 @@ func _enter_defeated() -> void:
 	boss_feedback.emit("铆钉滚筒兽试航合格！按 R 秒重打 · F5/F6 对比手感", Color(0.98, 0.94, 0.72))
 
 
-## 脱战 / 存档钟调用：若已永久击败绝不复活（防误复活）
 func reset_to_full() -> void:
 	if permanently_defeated:
 		return
@@ -994,14 +1563,14 @@ func reset_to_full() -> void:
 	velocity = Vector3.ZERO
 	_next_action_idx = 0
 	_belly_slam_used = false
+	ricochet_bounces_left = 0
 	pinball_timer = 0.0
 	pinball_duration = PINBALL_DEFAULT_DURATION
 	_apply_flag_visuals()
-	_enter_state(BossState.PATROL, 0.95)
+	_enter_state(BossState.PATROL, 0.55)
 	hp_changed.emit(hp, max_hp, phase)
 
 
-## 按 R 秒重打：强制清空永久击败标记并从头开打
 func force_retry_reset() -> void:
 	_end_tutorial_slowmo()
 	hp = MAX_HP
@@ -1010,8 +1579,19 @@ func force_retry_reset() -> void:
 	permanently_defeated = false
 	has_succeeded_heavy_parry_once = false
 	heavy_charges_started = 0
+	ground_dash_count = 0
+	aerial_dive_count = 0
+	upward_ricochet_count = 0
+	leap_reposition_count = 0
+	last_ground_dash_speed = 0.0
+	last_aerial_dive_speed = 0.0
+	last_upward_ricochet_speed = 0.0
+	last_ground_telegraph_dur = 0.0
+	last_aerial_telegraph_dur = 0.0
+	last_upward_telegraph_dur = 0.0
 	_next_action_idx = 0
 	_belly_slam_used = false
+	ricochet_bounces_left = 0
 	_rejected_heavy_vel = Vector3.ZERO
 	pinball_timer = 0.0
 	pinball_duration = PINBALL_DEFAULT_DURATION
@@ -1020,7 +1600,7 @@ func force_retry_reset() -> void:
 	if _defeat_label != null:
 		_defeat_label.visible = false
 	_apply_flag_visuals()
-	_enter_state(BossState.PATROL, 0.85)
+	_enter_state(BossState.PATROL, 0.52)
 	hp_changed.emit(hp, max_hp, phase)
 
 
@@ -1047,19 +1627,19 @@ func _apply_flag_visuals() -> void:
 	if _flag_mat == null:
 		return
 	if is_defeated:
-		_flag_mat.albedo_color = Color(0.98, 0.96, 0.90) # 奶白合格旗底色
+		_flag_mat.albedo_color = Color(0.98, 0.96, 0.90)
 		if _flag_x_overlay != null:
 			_flag_x_overlay.visible = false
 		if _flag_check_overlay != null:
 			_flag_check_overlay.visible = true
 	elif phase == 2:
-		_flag_mat.albedo_color = Color(0.88, 0.22, 0.16) # 朱红暴走旗
+		_flag_mat.albedo_color = Color(0.88, 0.22, 0.16)
 		if _flag_x_overlay != null:
 			_flag_x_overlay.visible = true
 		if _flag_check_overlay != null:
 			_flag_check_overlay.visible = false
 	else:
-		_flag_mat.albedo_color = Color(0.96, 0.86, 0.44) # 淡黄测航旗
+		_flag_mat.albedo_color = Color(0.96, 0.86, 0.44)
 		if _flag_x_overlay != null:
 			_flag_x_overlay.visible = false
 		if _flag_check_overlay != null:
@@ -1069,16 +1649,40 @@ func _apply_flag_visuals() -> void:
 func _update_visuals(delta: float) -> void:
 	if _visual_root != null:
 		_visual_root.scale.x = 1.0 if _facing >= 0.0 else -1.0
+
+	var in_telegraph: bool = (
+		state == BossState.HEAVY_TELEGRAPH
+		or state == BossState.AERIAL_TELEGRAPH
+		or state == BossState.UPWARD_TELEGRAPH
+	)
+	var in_rocket_charge: bool = (
+		(state == BossState.HEAVY_CHARGE or state == BossState.AERIAL_DIVE or state == BossState.UPWARD_RICOCHET)
+		and not _wall_recover_active
+	)
+	var charge_progress: float = clampf(1.0 - (_state_timer / _state_duration), 0.0, 1.0) if in_telegraph else 0.0
+
 	if _body_pivot != null:
+		var target_scale := Vector3.ONE
+		if in_telegraph:
+			# 明显蓄势蹲低拉长
+			target_scale = Vector3(1.0 + 0.12 * charge_progress, 1.0 - 0.18 * charge_progress, 1.0)
+		_body_pivot.scale = _body_pivot.scale.lerp(target_scale, minf(1.0, delta * 18.0))
+
 		if state == BossState.PINBALL_FLIGHT:
-			_body_pivot.rotation.z += delta * 12.0 * signf(velocity.x if absf(velocity.x) > 0.2 else 1.0)
+			_body_pivot.rotation.z += delta * 13.0 * signf(velocity.x if absf(velocity.x) > 0.2 else 1.0)
 		elif state == BossState.STUN_FLIPPED:
 			_body_pivot.rotation.z = lerp_angle(_body_pivot.rotation.z, PI, minf(1.0, delta * 12.0))
+		elif in_telegraph or in_rocket_charge:
+			# 将车头真实对齐到 2D 冲撞方向（考虑 visual_root.scale.x 镜像翻转）
+			var dir_x: float = current_charge_dir.x * _facing
+			var tilt: float = atan2(current_charge_dir.y, maxf(0.15, absf(dir_x)))
+			_body_pivot.rotation.z = lerp_angle(_body_pivot.rotation.z, clampf(tilt, -1.1, 1.1), minf(1.0, delta * 18.0))
 		else:
 			_body_pivot.rotation.z = lerp_angle(_body_pivot.rotation.z, 0.0, minf(1.0, delta * 12.0))
 
+	# 轮子旋转：蓄力时原地狂转冒烟！
 	if _wheel_l != null and _wheel_r != null:
-		var spin: float = -velocity.x * 1.45 * delta
+		var spin: float = (-34.0 * delta) if (state == BossState.HEAVY_TELEGRAPH or state == BossState.UPWARD_TELEGRAPH) else (-velocity.x * 1.45 * delta)
 		_wheel_l.rotation.z += spin
 		_wheel_r.rotation.z += spin
 		if _aux_wheel_l != null:
@@ -1087,20 +1691,49 @@ func _update_visuals(delta: float) -> void:
 			_aux_wheel_r.rotation.z += spin * 1.6
 
 	if _claw_l != null and _claw_r != null:
-		var wiggle: float = sin(_anim_time * (20.0 if state == BossState.STUN_FLIPPED else 4.0)) * 0.25
+		var wiggle: float = sin(_anim_time * (22.0 if state == BossState.STUN_FLIPPED else (18.0 if in_telegraph else 4.0))) * 0.26
 		_claw_l.rotation.z = wiggle
 		_claw_r.rotation.z = -wiggle
 
-	var show_heavy_warn: bool = (state == BossState.HEAVY_TELEGRAPH or state == BossState.HEAVY_CHARGE)
+	# 火焰特效
+	if _rocket_flame != null:
+		_rocket_flame.visible = in_rocket_charge
+		if in_rocket_charge:
+			var f_pulse: float = 0.85 + 0.35 * sin(_anim_time * 48.0)
+			_rocket_flame.scale = Vector3(1.0, f_pulse, 1.0)
+	var hovering: bool = (state == BossState.AERIAL_TELEGRAPH or state == BossState.AERIAL_LEAP)
+	if _hover_flame_l != null and _hover_flame_r != null:
+		_hover_flame_l.visible = hovering
+		_hover_flame_r.visible = hovering
+		if hovering:
+			var hpulse: float = 0.82 + 0.30 * sin(_anim_time * 42.0)
+			_hover_flame_l.scale = Vector3(1.0, hpulse, 1.0)
+			_hover_flame_r.scale = Vector3(1.0, hpulse, 1.0)
+
+	# 红金警示环
+	var show_heavy_warn: bool = in_telegraph or in_rocket_charge
 	if _heavy_ring != null:
 		_heavy_ring.visible = show_heavy_warn
 		if show_heavy_warn:
-			var pulse: float = 1.0 + 0.14 * sin(_anim_time * 26.0)
+			var pulse: float = 1.0 + 0.16 * sin(_anim_time * 28.0)
 			_heavy_ring.scale = Vector3(pulse, pulse, 1.0)
-	if _dash_line != null:
-		_dash_line.visible = (state == BossState.HEAVY_TELEGRAPH)
-		if _dash_line.visible:
-			_dash_line.global_position = Vector3(global_position.x + _facing * 7.0, 0.14, 0.30)
+
+	# 双层红金激光瞄准线（随蓄力进度收束闪烁，锁定最后 0.35s 变亮金白！）
+	if _laser_root != null:
+		_laser_root.visible = in_telegraph
+		if in_telegraph:
+			var origin: Vector3 = get_hit_center() + Vector3(0.0, 0.0, 0.22)
+			_laser_root.global_position = origin
+			_laser_root.rotation = Vector3(0.0, 0.0, atan2(current_charge_dir.y, current_charge_dir.x))
+			var narrow: float = lerpf(1.65, 0.55, charge_progress)
+			var locked_flash: bool = (_state_timer <= SLOWMO_LEAD_SEC)
+			var blink_a: float = 0.65 + 0.35 * absf(sin(_anim_time * (38.0 if locked_flash else 18.0)))
+			_laser_outer.scale.y = narrow * (1.25 if locked_flash else 1.0)
+			_laser_inner.scale.y = lerpf(0.85, 1.65, charge_progress)
+			if _laser_outer_mat != null:
+				_laser_outer_mat.albedo_color = Color(1.0, 0.22, 0.08, blink_a * 0.68)
+			if _laser_inner_mat != null:
+				_laser_inner_mat.albedo_color = (Color(1.0, 0.98, 0.80, 0.98) if locked_flash else Color(1.0, 0.86, 0.26, 0.94))
 
 	if _prompt_label != null:
 		var blink_prompt: bool = show_heavy_warn and not has_succeeded_heavy_parry_once and heavy_charges_started <= 2
@@ -1108,17 +1741,33 @@ func _update_visuals(delta: float) -> void:
 		if blink_prompt:
 			_prompt_label.modulate.a = 0.55 + 0.45 * absf(sin(_anim_time * 18.0))
 
-	if _chassis_mat != null:
+	# 铜壳烧烫升温演出（赤铜 → 亮橙白烫热！）
+	if _chassis_mat != null and _dome_mat != null:
 		if _hurt_flash_timer > 0.0:
 			_chassis_mat.emission_enabled = true
-			_chassis_mat.emission = Color(1.0, 0.85, 0.35)
-			_chassis_mat.emission_energy_multiplier = 2.0
-		elif state == BossState.PINBALL_FLIGHT:
+			_chassis_mat.emission = Color(1.0, 0.88, 0.42)
+			_chassis_mat.emission_energy_multiplier = 2.4
+			_dome_mat.emission_enabled = true
+			_dome_mat.emission = Color(1.0, 0.88, 0.42)
+			_dome_mat.emission_energy_multiplier = 2.0
+		elif in_telegraph:
+			var heat_col: Color = Color(1.0, 0.34, 0.10).lerp(Color(1.0, 0.82, 0.48), charge_progress)
 			_chassis_mat.emission_enabled = true
-			_chassis_mat.emission = Color(1.0, 0.329, 0.125) # #FF5420
-			_chassis_mat.emission_energy_multiplier = 0.9
+			_chassis_mat.emission = heat_col
+			_chassis_mat.emission_energy_multiplier = lerpf(0.35, 3.6, charge_progress)
+			_dome_mat.emission_enabled = true
+			_dome_mat.emission = heat_col
+			_dome_mat.emission_energy_multiplier = lerpf(0.25, 2.8, charge_progress)
+		elif in_rocket_charge or state == BossState.PINBALL_FLIGHT:
+			_chassis_mat.emission_enabled = true
+			_chassis_mat.emission = Color(1.0, 0.38, 0.12)
+			_chassis_mat.emission_energy_multiplier = 1.6 if in_rocket_charge else 0.95
+			_dome_mat.emission_enabled = true
+			_dome_mat.emission = Color(1.0, 0.52, 0.18)
+			_dome_mat.emission_energy_multiplier = 1.2 if in_rocket_charge else 0.5
 		else:
 			_chassis_mat.emission_enabled = false
+			_dome_mat.emission_enabled = false
 
 	if _headlight_mat != null:
 		if is_defeated:
@@ -1126,35 +1775,60 @@ func _update_visuals(delta: float) -> void:
 			_headlight_mat.emission = Color(0.98, 0.94, 0.72)
 			_headlight_mat.emission_energy_multiplier = blink
 		elif show_heavy_warn:
-			_headlight_mat.emission = Color(1.0, 0.32, 0.10)
-			_headlight_mat.emission_energy_multiplier = 3.8
+			_headlight_mat.emission = Color(1.0, 0.92, 0.64) if in_telegraph and _state_timer <= FINAL_BELL_LEAD_SEC else Color(1.0, 0.32, 0.10)
+			_headlight_mat.emission_energy_multiplier = 4.2
 		else:
 			_headlight_mat.emission = Color(1.0, 0.86, 0.56)
 			_headlight_mat.emission_energy_multiplier = 2.0
 
 
-func _spawn_spark_trail() -> void:
+func _spawn_spark_trail(col: Color, radius: float = 0.36) -> void:
 	var parent_node: Node = get_parent()
 	if parent_node == null:
 		return
 	var spark := MeshInstance3D.new()
 	var sph := SphereMesh.new()
-	sph.radius = 0.36
-	sph.height = 0.72
+	sph.radius = radius
+	sph.height = radius * 2.0
 	spark.mesh = sph
 	var mat := StandardMaterial3D.new()
 	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	mat.albedo_color = Color(1.0, 0.329, 0.125, 0.76) # #FF5420 橙红火星拖尾
+	mat.albedo_color = col
 	spark.set_surface_override_material(0, mat)
 	parent_node.add_child(spark)
 	spark.global_position = Vector3(global_position.x, global_position.y + HIT_CENTER_OFFSET_Y, -0.05)
 
 	var tw := create_tween()
 	tw.set_parallel(true)
-	tw.tween_property(spark, "scale", Vector3(0.2, 0.2, 0.2), 0.22)
+	tw.tween_property(spark, "scale", Vector3(0.18, 0.18, 0.18), 0.22)
 	tw.tween_property(mat, "albedo_color:a", 0.0, 0.22)
 	tw.chain().tween_callback(spark.queue_free)
+
+
+func _spawn_steam_puff(world_pos: Vector3) -> void:
+	var parent_node: Node = get_parent()
+	if parent_node == null:
+		return
+	var puff := MeshInstance3D.new()
+	var sph := SphereMesh.new()
+	sph.radius = 0.28
+	sph.height = 0.56
+	puff.mesh = sph
+	var mat := StandardMaterial3D.new()
+	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	mat.albedo_color = Color(0.95, 0.96, 0.98, 0.72)
+	puff.set_surface_override_material(0, mat)
+	parent_node.add_child(puff)
+	puff.global_position = world_pos + Vector3(randf_range(-0.35, 0.35), randf_range(-0.1, 0.25), 0.1)
+
+	var tw := create_tween()
+	tw.set_parallel(true)
+	tw.tween_property(puff, "global_position:y", puff.global_position.y + randf_range(0.9, 1.5), 0.36)
+	tw.tween_property(puff, "scale", Vector3(1.8, 1.8, 1.8), 0.36)
+	tw.tween_property(mat, "albedo_color:a", 0.0, 0.36)
+	tw.chain().tween_callback(puff.queue_free)
 
 
 func _spawn_boss_popup(text: String, color: Color) -> void:
@@ -1174,7 +1848,7 @@ func _spawn_boss_popup(text: String, color: Color) -> void:
 		lbl.font = _sys_font
 	lbl.top_level = true
 	parent_node.add_child(lbl)
-	lbl.global_position = Vector3(global_position.x, global_position.y + 2.45, 0.65)
+	lbl.global_position = Vector3(global_position.x, global_position.y + 2.55, 0.65)
 	var tw := create_tween()
 	tw.set_parallel(true)
 	tw.tween_property(lbl, "global_position:y", lbl.global_position.y + 0.85, 0.82).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)

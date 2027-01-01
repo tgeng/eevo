@@ -1,4 +1,4 @@
-[gd_scene load_steps=48 format=3]
+[gd_scene load_steps=56 format=3]
 
 [ext_resource type="Script" path="res://scripts/proto_boss_pinball_whitebox.gd" id="1_ctrl"]
 [ext_resource type="Script" path="res://scripts/audio_chime.gd" id="2_audio"]
@@ -8,43 +8,63 @@
 
 [sub_resource type="Environment" id="Env_pinball"]
 background_mode = 1
-background_color = Color(0.055, 0.095, 0.145, 1)
+background_color = Color(0.055, 0.088, 0.132, 1)
 ambient_light_source = 2
-ambient_light_color = Color(0.30, 0.38, 0.48, 1)
-ambient_light_energy = 0.96
+ambient_light_color = Color(0.36, 0.40, 0.46, 1)
+ambient_light_energy = 1.02
 
 [sub_resource type="StandardMaterial3D" id="Mat_wall"]
-albedo_color = Color(0.14, 0.20, 0.28, 1)
-roughness = 0.78
+albedo_color = Color(0.15, 0.21, 0.29, 1)
+metallic = 0.25
+roughness = 0.68
 
 [sub_resource type="StandardMaterial3D" id="Mat_wall_trim"]
-albedo_color = Color(0.32, 0.46, 0.56, 1)
-metallic = 0.45
-roughness = 0.40
+albedo_color = Color(0.34, 0.48, 0.56, 1)
+metallic = 0.48
+roughness = 0.38
 
 [sub_resource type="StandardMaterial3D" id="Mat_backplate"]
-albedo_color = Color(0.075, 0.125, 0.185, 1)
-roughness = 0.92
+albedo_color = Color(0.068, 0.108, 0.162, 1)
+roughness = 0.90
+
+[sub_resource type="StandardMaterial3D" id="Mat_deflector_body"]
+albedo_color = Color(0.18, 0.22, 0.28, 1)
+metallic = 0.52
+roughness = 0.46
+
+[sub_resource type="StandardMaterial3D" id="Mat_orange_trim"]
+albedo_color = Color(1.0, 0.50, 0.14, 1)
+metallic = 0.30
+roughness = 0.26
+emission_enabled = true
+emission = Color(1.0, 0.46, 0.12, 1)
+emission_energy_multiplier = 1.15
 
 [sub_resource type="StandardMaterial3D" id="Mat_bumper_cap"]
 albedo_color = Color(0.86, 0.36, 0.18, 1)
-metallic = 0.55
-roughness = 0.30
+metallic = 0.58
+roughness = 0.28
 emission_enabled = true
 emission = Color(0.95, 0.42, 0.16, 1)
-emission_energy_multiplier = 0.65
+emission_energy_multiplier = 0.72
 
 [sub_resource type="StandardMaterial3D" id="Mat_brass"]
 albedo_color = Color(0.88, 0.68, 0.30, 1)
 metallic = 0.80
-roughness = 0.28
+roughness = 0.26
+
+[sub_resource type="StandardMaterial3D" id="Mat_bumper_ring"]
+albedo_color = Color(1.0, 0.82, 0.34, 1)
+emission_enabled = true
+emission = Color(1.0, 0.78, 0.26, 1)
+emission_energy_multiplier = 1.0
 
 [sub_resource type="StandardMaterial3D" id="Mat_spring_pad"]
 albedo_color = Color(0.28, 0.86, 0.82, 1)
 roughness = 0.35
 emission_enabled = true
 emission = Color(0.35, 0.95, 1.0, 1)
-emission_energy_multiplier = 0.85
+emission_energy_multiplier = 0.92
 
 [sub_resource type="StandardMaterial3D" id="Mat_jackpot"]
 albedo_color = Color(0.98, 0.80, 0.24, 1)
@@ -61,10 +81,10 @@ albedo_color = Color(1.0, 0.90, 0.34, 0.92)
 
 [sub_resource type="StandardMaterial3D" id="Mat_escape_door"]
 transparency = 1
-albedo_color = Color(0.35, 0.88, 0.94, 0.42)
+albedo_color = Color(0.35, 0.88, 0.94, 0.44)
 emission_enabled = true
 emission = Color(0.35, 0.92, 1.0, 1)
-emission_energy_multiplier = 0.9
+emission_energy_multiplier = 0.95
 
 [sub_resource type="StandardMaterial3D" id="Mat_porcelain"]
 albedo_color = Color(0.94, 0.96, 0.98, 1)
@@ -154,22 +174,52 @@ size = Vector3(1.5, 15.8, 4.0)
 size = Vector3(1.5, 15.8, 4.0)
 
 [sub_resource type="BoxMesh" id="Mesh_backplate"]
-size = Vector3(24.0, 12.8, 0.4)
+size = Vector3(32.0, 19.0, 0.4)
+
+[sub_resource type="BoxShape3D" id="Shape_deflector_top"]
+size = Vector3(3.6, 2.0, 2.4)
+
+[sub_resource type="BoxMesh" id="Mesh_deflector_top"]
+size = Vector3(3.6, 2.0, 2.2)
+
+[sub_resource type="BoxMesh" id="Mesh_deflector_trim_top"]
+size = Vector3(3.62, 0.24, 2.34)
+
+[sub_resource type="BoxShape3D" id="Shape_deflector_bot"]
+size = Vector3(3.5, 1.8, 2.4)
+
+[sub_resource type="BoxMesh" id="Mesh_deflector_bot"]
+size = Vector3(3.5, 1.8, 2.2)
+
+[sub_resource type="BoxMesh" id="Mesh_deflector_trim_bot"]
+size = Vector3(3.52, 0.24, 2.34)
 
 [sub_resource type="CylinderMesh" id="Mesh_bumper_cap"]
-top_radius = 1.05
-bottom_radius = 1.05
-height = 0.52
+top_radius = 0.92
+bottom_radius = 0.92
+height = 0.48
 radial_segments = 28
 
 [sub_resource type="CylinderMesh" id="Mesh_bumper_stem"]
-top_radius = 0.48
-bottom_radius = 0.58
+top_radius = 0.42
+bottom_radius = 0.52
 height = 0.9
 radial_segments = 20
 
+[sub_resource type="TorusMesh" id="Mesh_bumper_ring"]
+inner_radius = 0.56
+outer_radius = 0.68
+rings = 24
+ring_segments = 8
+
 [sub_resource type="BoxMesh" id="Mesh_flipper_paddle"]
 size = Vector3(2.8, 0.42, 0.72)
+
+[sub_resource type="CylinderMesh" id="Mesh_flipper_hub"]
+top_radius = 0.34
+bottom_radius = 0.34
+height = 0.84
+radial_segments = 18
 
 [sub_resource type="BoxMesh" id="Mesh_spring_pad"]
 size = Vector3(4.2, 0.34, 2.2)
@@ -187,10 +237,10 @@ rings = 36
 ring_segments = 10
 
 [sub_resource type="BoxShape3D" id="Shape_escape_zone"]
-size = Vector3(1.6, 2.2, 3.0)
+size = Vector3(1.6, 1.9, 3.0)
 
 [sub_resource type="BoxMesh" id="Mesh_escape_door"]
-size = Vector3(0.45, 2.0, 1.8)
+size = Vector3(1.3, 1.7, 0.35)
 
 [sub_resource type="CapsuleShape3D" id="Shape_player_normal"]
 radius = 0.34
@@ -306,9 +356,21 @@ environment = SubResource("Env_pinball")
 
 [node name="DirectionalLight3D" type="DirectionalLight3D" parent="."]
 transform = Transform3D(0.92, -0.22, 0.32, 0, 0.82, 0.57, -0.39, -0.52, 0.76, 0, 14, 14)
-light_color = Color(0.95, 0.96, 1.0, 1)
-light_energy = 1.18
+light_color = Color(1.0, 0.95, 0.86, 1)
+light_energy = 1.24
 shadow_enabled = true
+
+[node name="WarmFillL" type="OmniLight3D" parent="."]
+position = Vector3(-8.5, 9.8, 3.6)
+light_color = Color(1.0, 0.78, 0.44, 1)
+light_energy = 1.45
+omni_range = 16.0
+
+[node name="CoolRimR" type="OmniLight3D" parent="."]
+position = Vector3(8.5, 9.2, 3.6)
+light_color = Color(0.46, 0.88, 1.0, 1)
+light_energy = 1.25
+omni_range = 16.0
 
 [node name="Camera3D" type="Camera3D" parent="."]
 position = Vector3(0.0, 6.4, 21.5)
@@ -318,17 +380,19 @@ current = true
 [node name="AudioChime" type="Node" parent="."]
 script = ExtResource("2_audio")
 
+[node name="HallDecor" type="Node3D" parent="."]
+
 [node name="Arena" type="Node3D" parent="."]
 
 [node name="Backdrop" type="MeshInstance3D" parent="Arena"]
-position = Vector3(0.0, 6.4, -1.6)
+position = Vector3(0.0, 6.4, -5.6)
 mesh = SubResource("Mesh_backplate")
 surface_material_override/0 = SubResource("Mat_backplate")
 
 [node name="Floor" type="StaticBody3D" parent="Arena"]
 position = Vector3(0.0, -0.75, 0.0)
 script = ExtResource("4_wall")
-surface_kind = 1
+surface_kind = 0
 
 [node name="CollisionShape3D" type="CollisionShape3D" parent="Arena/Floor"]
 shape = SubResource("Shape_floor")
@@ -340,7 +404,7 @@ surface_material_override/0 = SubResource("Mat_wall")
 [node name="Ceiling" type="StaticBody3D" parent="Arena"]
 position = Vector3(0.0, 13.55, 0.0)
 script = ExtResource("4_wall")
-surface_kind = 1
+surface_kind = 0
 
 [node name="CollisionShape3D" type="CollisionShape3D" parent="Arena/Ceiling"]
 shape = SubResource("Shape_floor")
@@ -352,7 +416,7 @@ surface_material_override/0 = SubResource("Mat_wall")
 [node name="LeftWall" type="StaticBody3D" parent="Arena"]
 position = Vector3(-12.75, 6.4, 0.0)
 script = ExtResource("4_wall")
-surface_kind = 1
+surface_kind = 0
 
 [node name="CollisionShape3D" type="CollisionShape3D" parent="Arena/LeftWall"]
 shape = SubResource("Shape_side_wall")
@@ -364,7 +428,7 @@ surface_material_override/0 = SubResource("Mat_wall_trim")
 [node name="RightWall" type="StaticBody3D" parent="Arena"]
 position = Vector3(12.75, 6.4, 0.0)
 script = ExtResource("4_wall")
-surface_kind = 1
+surface_kind = 0
 
 [node name="CollisionShape3D" type="CollisionShape3D" parent="Arena/RightWall"]
 shape = SubResource("Shape_side_wall")
@@ -375,49 +439,195 @@ surface_material_override/0 = SubResource("Mat_wall_trim")
 
 [node name="PinballParts" type="Node3D" parent="."]
 
+[node name="Deflectors" type="Node3D" parent="PinballParts"]
+
+[node name="DeflectorTopL" type="StaticBody3D" parent="PinballParts/Deflectors"]
+position = Vector3(-11.507, 12.307, 0.0)
+rotation = Vector3(0.0, 0.0, 0.785398)
+script = ExtResource("4_wall")
+surface_kind = 3
+
+[node name="CollisionShape3D" type="CollisionShape3D" parent="PinballParts/Deflectors/DeflectorTopL"]
+shape = SubResource("Shape_deflector_top")
+
+[node name="VisualRoot" type="Node3D" parent="PinballParts/Deflectors/DeflectorTopL"]
+
+[node name="BodyMesh" type="MeshInstance3D" parent="PinballParts/Deflectors/DeflectorTopL/VisualRoot"]
+mesh = SubResource("Mesh_deflector_top")
+surface_material_override/0 = SubResource("Mat_deflector_body")
+
+[node name="OrangeTrim" type="MeshInstance3D" parent="PinballParts/Deflectors/DeflectorTopL/VisualRoot"]
+position = Vector3(0.0, -1.0, 0.0)
+mesh = SubResource("Mesh_deflector_trim_top")
+surface_material_override/0 = SubResource("Mat_orange_trim")
+
+[node name="DeflectorTopR" type="StaticBody3D" parent="PinballParts/Deflectors"]
+position = Vector3(11.507, 12.307, 0.0)
+rotation = Vector3(0.0, 0.0, -0.785398)
+script = ExtResource("4_wall")
+surface_kind = 3
+
+[node name="CollisionShape3D" type="CollisionShape3D" parent="PinballParts/Deflectors/DeflectorTopR"]
+shape = SubResource("Shape_deflector_top")
+
+[node name="VisualRoot" type="Node3D" parent="PinballParts/Deflectors/DeflectorTopR"]
+
+[node name="BodyMesh" type="MeshInstance3D" parent="PinballParts/Deflectors/DeflectorTopR/VisualRoot"]
+mesh = SubResource("Mesh_deflector_top")
+surface_material_override/0 = SubResource("Mat_deflector_body")
+
+[node name="OrangeTrim" type="MeshInstance3D" parent="PinballParts/Deflectors/DeflectorTopR/VisualRoot"]
+position = Vector3(0.0, -1.0, 0.0)
+mesh = SubResource("Mesh_deflector_trim_top")
+surface_material_override/0 = SubResource("Mat_orange_trim")
+
+[node name="DeflectorBotL" type="StaticBody3D" parent="PinballParts/Deflectors"]
+position = Vector3(-11.05, 1.22, 0.0)
+rotation = Vector3(0.0, 0.0, -0.523599)
+script = ExtResource("4_wall")
+surface_kind = 3
+
+[node name="CollisionShape3D" type="CollisionShape3D" parent="PinballParts/Deflectors/DeflectorBotL"]
+shape = SubResource("Shape_deflector_bot")
+
+[node name="VisualRoot" type="Node3D" parent="PinballParts/Deflectors/DeflectorBotL"]
+
+[node name="BodyMesh" type="MeshInstance3D" parent="PinballParts/Deflectors/DeflectorBotL/VisualRoot"]
+mesh = SubResource("Mesh_deflector_bot")
+surface_material_override/0 = SubResource("Mat_deflector_body")
+
+[node name="OrangeTrim" type="MeshInstance3D" parent="PinballParts/Deflectors/DeflectorBotL/VisualRoot"]
+position = Vector3(0.0, 0.9, 0.0)
+mesh = SubResource("Mesh_deflector_trim_bot")
+surface_material_override/0 = SubResource("Mat_orange_trim")
+
+[node name="DeflectorBotR" type="StaticBody3D" parent="PinballParts/Deflectors"]
+position = Vector3(11.05, 1.22, 0.0)
+rotation = Vector3(0.0, 0.0, 0.523599)
+script = ExtResource("4_wall")
+surface_kind = 3
+
+[node name="CollisionShape3D" type="CollisionShape3D" parent="PinballParts/Deflectors/DeflectorBotR"]
+shape = SubResource("Shape_deflector_bot")
+
+[node name="VisualRoot" type="Node3D" parent="PinballParts/Deflectors/DeflectorBotR"]
+
+[node name="BodyMesh" type="MeshInstance3D" parent="PinballParts/Deflectors/DeflectorBotR/VisualRoot"]
+mesh = SubResource("Mesh_deflector_bot")
+surface_material_override/0 = SubResource("Mat_deflector_body")
+
+[node name="OrangeTrim" type="MeshInstance3D" parent="PinballParts/Deflectors/DeflectorBotR/VisualRoot"]
+position = Vector3(0.0, 0.9, 0.0)
+mesh = SubResource("Mesh_deflector_trim_bot")
+surface_material_override/0 = SubResource("Mat_orange_trim")
+
 [node name="Bumpers" type="Node3D" parent="PinballParts"]
 
-[node name="BumperL" type="Node3D" parent="PinballParts/Bumpers"]
-position = Vector3(-4.8, 7.2, 0.0)
+[node name="BumperUL" type="Node3D" parent="PinballParts/Bumpers"]
+position = Vector3(-5.6, 8.2, 0.0)
 
-[node name="Stem" type="MeshInstance3D" parent="PinballParts/Bumpers/BumperL"]
+[node name="Stem" type="MeshInstance3D" parent="PinballParts/Bumpers/BumperUL"]
 position = Vector3(0.0, 0.0, -0.45)
 rotation = Vector3(1.5708, 0.0, 0.0)
 mesh = SubResource("Mesh_bumper_stem")
 surface_material_override/0 = SubResource("Mat_brass")
 
-[node name="Cap" type="MeshInstance3D" parent="PinballParts/Bumpers/BumperL"]
+[node name="Cap" type="MeshInstance3D" parent="PinballParts/Bumpers/BumperUL"]
 rotation = Vector3(1.5708, 0.0, 0.0)
 mesh = SubResource("Mesh_bumper_cap")
 surface_material_override/0 = SubResource("Mat_bumper_cap")
 
-[node name="BumperR" type="Node3D" parent="PinballParts/Bumpers"]
-position = Vector3(4.8, 7.2, 0.0)
+[node name="Halo" type="MeshInstance3D" parent="PinballParts/Bumpers/BumperUL"]
+position = Vector3(0.0, 0.0, 0.25)
+rotation = Vector3(1.5708, 0.0, 0.0)
+mesh = SubResource("Mesh_bumper_ring")
+surface_material_override/0 = SubResource("Mat_bumper_ring")
 
-[node name="Stem" type="MeshInstance3D" parent="PinballParts/Bumpers/BumperR"]
+[node name="BumperUC" type="Node3D" parent="PinballParts/Bumpers"]
+position = Vector3(0.0, 7.6, 0.0)
+
+[node name="Stem" type="MeshInstance3D" parent="PinballParts/Bumpers/BumperUC"]
 position = Vector3(0.0, 0.0, -0.45)
 rotation = Vector3(1.5708, 0.0, 0.0)
 mesh = SubResource("Mesh_bumper_stem")
 surface_material_override/0 = SubResource("Mat_brass")
 
-[node name="Cap" type="MeshInstance3D" parent="PinballParts/Bumpers/BumperR"]
+[node name="Cap" type="MeshInstance3D" parent="PinballParts/Bumpers/BumperUC"]
 rotation = Vector3(1.5708, 0.0, 0.0)
 mesh = SubResource("Mesh_bumper_cap")
 surface_material_override/0 = SubResource("Mat_bumper_cap")
 
-[node name="BumperC" type="Node3D" parent="PinballParts/Bumpers"]
-position = Vector3(0.0, 5.0, 0.0)
+[node name="Halo" type="MeshInstance3D" parent="PinballParts/Bumpers/BumperUC"]
+position = Vector3(0.0, 0.0, 0.25)
+rotation = Vector3(1.5708, 0.0, 0.0)
+mesh = SubResource("Mesh_bumper_ring")
+surface_material_override/0 = SubResource("Mat_bumper_ring")
 
-[node name="Stem" type="MeshInstance3D" parent="PinballParts/Bumpers/BumperC"]
+[node name="BumperUR" type="Node3D" parent="PinballParts/Bumpers"]
+position = Vector3(5.6, 8.2, 0.0)
+
+[node name="Stem" type="MeshInstance3D" parent="PinballParts/Bumpers/BumperUR"]
 position = Vector3(0.0, 0.0, -0.45)
 rotation = Vector3(1.5708, 0.0, 0.0)
 mesh = SubResource("Mesh_bumper_stem")
 surface_material_override/0 = SubResource("Mat_brass")
 
-[node name="Cap" type="MeshInstance3D" parent="PinballParts/Bumpers/BumperC"]
+[node name="Cap" type="MeshInstance3D" parent="PinballParts/Bumpers/BumperUR"]
 rotation = Vector3(1.5708, 0.0, 0.0)
 mesh = SubResource("Mesh_bumper_cap")
 surface_material_override/0 = SubResource("Mat_bumper_cap")
+
+[node name="Halo" type="MeshInstance3D" parent="PinballParts/Bumpers/BumperUR"]
+position = Vector3(0.0, 0.0, 0.25)
+rotation = Vector3(1.5708, 0.0, 0.0)
+mesh = SubResource("Mesh_bumper_ring")
+surface_material_override/0 = SubResource("Mat_bumper_ring")
+
+[node name="BumperML" type="Node3D" parent="PinballParts/Bumpers"]
+position = Vector3(-3.2, 5.2, 0.0)
+
+[node name="Stem" type="MeshInstance3D" parent="PinballParts/Bumpers/BumperML"]
+position = Vector3(0.0, 0.0, -0.45)
+rotation = Vector3(1.5708, 0.0, 0.0)
+mesh = SubResource("Mesh_bumper_stem")
+surface_material_override/0 = SubResource("Mat_brass")
+
+[node name="Cap" type="MeshInstance3D" parent="PinballParts/Bumpers/BumperML"]
+rotation = Vector3(1.5708, 0.0, 0.0)
+mesh = SubResource("Mesh_bumper_cap")
+surface_material_override/0 = SubResource("Mat_bumper_cap")
+
+[node name="Halo" type="MeshInstance3D" parent="PinballParts/Bumpers/BumperML"]
+position = Vector3(0.0, 0.0, 0.25)
+rotation = Vector3(1.5708, 0.0, 0.0)
+mesh = SubResource("Mesh_bumper_ring")
+surface_material_override/0 = SubResource("Mat_bumper_ring")
+
+[node name="BumperMR" type="Node3D" parent="PinballParts/Bumpers"]
+position = Vector3(3.2, 5.2, 0.0)
+
+[node name="Stem" type="MeshInstance3D" parent="PinballParts/Bumpers/BumperMR"]
+position = Vector3(0.0, 0.0, -0.45)
+rotation = Vector3(1.5708, 0.0, 0.0)
+mesh = SubResource("Mesh_bumper_stem")
+surface_material_override/0 = SubResource("Mat_brass")
+
+[node name="Cap" type="MeshInstance3D" parent="PinballParts/Bumpers/BumperMR"]
+rotation = Vector3(1.5708, 0.0, 0.0)
+mesh = SubResource("Mesh_bumper_cap")
+surface_material_override/0 = SubResource("Mat_bumper_cap")
+
+[node name="Halo" type="MeshInstance3D" parent="PinballParts/Bumpers/BumperMR"]
+position = Vector3(0.0, 0.0, 0.25)
+rotation = Vector3(1.5708, 0.0, 0.0)
+mesh = SubResource("Mesh_bumper_ring")
+surface_material_override/0 = SubResource("Mat_bumper_ring")
+
+[node name="Slingshots" type="Node3D" parent="PinballParts"]
+
+[node name="PlayerSpringWalls" type="Node3D" parent="PinballParts"]
+
+[node name="BossTargets" type="Node3D" parent="PinballParts"]
 
 [node name="FlipperL" type="Node3D" parent="PinballParts"]
 position = Vector3(-3.6, 1.35, 0.0)
@@ -427,6 +637,12 @@ rotation = Vector3(0.0, 0.0, -0.314)
 mesh = SubResource("Mesh_flipper_paddle")
 surface_material_override/0 = SubResource("Mat_brass")
 
+[node name="PivotHub" type="MeshInstance3D" parent="PinballParts/FlipperL"]
+position = Vector3(-1.25, 0.0, 0.0)
+rotation = Vector3(1.5708, 0.0, 0.0)
+mesh = SubResource("Mesh_flipper_hub")
+surface_material_override/0 = SubResource("Mat_bumper_cap")
+
 [node name="FlipperR" type="Node3D" parent="PinballParts"]
 position = Vector3(3.6, 1.35, 0.0)
 rotation = Vector3(0.0, 0.0, 0.314)
@@ -434,6 +650,12 @@ rotation = Vector3(0.0, 0.0, 0.314)
 [node name="Paddle" type="MeshInstance3D" parent="PinballParts/FlipperR"]
 mesh = SubResource("Mesh_flipper_paddle")
 surface_material_override/0 = SubResource("Mat_brass")
+
+[node name="PivotHub" type="MeshInstance3D" parent="PinballParts/FlipperR"]
+position = Vector3(1.25, 0.0, 0.0)
+rotation = Vector3(1.5708, 0.0, 0.0)
+mesh = SubResource("Mesh_flipper_hub")
+surface_material_override/0 = SubResource("Mat_bumper_cap")
 
 [node name="SpringPad" type="Node3D" parent="PinballParts"]
 position = Vector3(0.0, 0.28, 0.0)
@@ -466,18 +688,18 @@ font_size = 42
 pixel_size = 0.011
 
 [node name="EscapeZone" type="Area3D" parent="PinballParts"]
-position = Vector3(-11.2, 11.4, 0.0)
+position = Vector3(-8.2, 11.65, 0.0)
 
 [node name="CollisionShape3D" type="CollisionShape3D" parent="PinballParts/EscapeZone"]
 shape = SubResource("Shape_escape_zone")
 
 [node name="DoorGlow" type="MeshInstance3D" parent="PinballParts/EscapeZone"]
-position = Vector3(-0.62, 0.0, 0.0)
+position = Vector3(0.0, 0.0, -0.8)
 mesh = SubResource("Mesh_escape_door")
 surface_material_override/0 = SubResource("Mat_escape_door")
 
 [node name="EscapeText" type="Label3D" parent="PinballParts/EscapeZone" groups=["cjk_label3d"]]
-position = Vector3(0.85, 0.0, 0.5)
+position = Vector3(0.0, 0.0, 0.25)
 billboard = 1
 no_depth_test = true
 modulate = Color(0.42, 0.94, 1.0, 1)
@@ -694,7 +916,7 @@ grow_horizontal = 2
 grow_vertical = 0
 
 [node name="Panel" type="PanelContainer" parent="HUD/BossBarWrap"]
-custom_minimum_size = Vector2(740, 0)
+custom_minimum_size = Vector2(780, 0)
 layout_mode = 2
 theme_override_styles/panel = SubResource("Style_boss_panel")
 
@@ -710,7 +932,7 @@ layout_mode = 2
 size_flags_horizontal = 3
 theme_override_colors/font_color = Color(1.0, 0.82, 0.56, 1)
 theme_override_font_size = 16
-text = "F6 白盒 · 铆钉滚筒兽（双向弹球狂欢）"
+text = "F6 · 赤铜弹球试航大厅 · 铆钉滚筒兽"
 
 [node name="PhaseLabel" type="Label" parent="HUD/BossBarWrap/Panel/VBox/Header"]
 layout_mode = 2
@@ -723,14 +945,14 @@ layout_mode = 2
 theme_override_constants/separation = 10
 
 [node name="BossHpBar" type="ProgressBar" parent="HUD/BossBarWrap/Panel/VBox/HpBarWrap"]
-custom_minimum_size = Vector2(610, 16)
+custom_minimum_size = Vector2(640, 16)
 layout_mode = 2
 size_flags_horizontal = 3
 size_flags_vertical = 4
 theme_override_styles/background = SubResource("Style_bar_bg")
 theme_override_styles/fill = SubResource("Style_boss_fill")
-max_value = 48.0
-value = 48.0
+max_value = 60.0
+value = 60.0
 show_percentage = false
 
 [node name="BossHpText" type="Label" parent="HUD/BossBarWrap/Panel/VBox/HpBarWrap"]
@@ -738,18 +960,24 @@ custom_minimum_size = Vector2(64, 0)
 layout_mode = 2
 theme_override_colors/font_color = Color(0.98, 0.94, 0.86, 1)
 theme_override_font_size = 14
-text = "48 / 48"
+text = "60 / 60"
 horizontal_alignment = 2
 
 [node name="MetaRow" type="HBoxContainer" parent="HUD/BossBarWrap/Panel/VBox"]
 layout_mode = 2
-theme_override_constants/separation = 18
+theme_override_constants/separation = 16
 
 [node name="ComboLabel" type="Label" parent="HUD/BossBarWrap/Panel/VBox/MetaRow"]
 layout_mode = 2
 theme_override_colors/font_color = Color(0.45, 0.96, 1.0, 1)
 theme_override_font_size = 13
-text = "连撞 0 / 10"
+text = "连撞 0 / 12"
+
+[node name="TargetLabel" type="Label" parent="HUD/BossBarWrap/Panel/VBox/MetaRow"]
+layout_mode = 2
+theme_override_colors/font_color = Color(1.0, 0.68, 0.30, 1)
+theme_override_font_size = 13
+text = "灯靶 0 / 2"
 
 [node name="FeverLabel" type="Label" parent="HUD/BossBarWrap/Panel/VBox/MetaRow"]
 layout_mode = 2
@@ -768,28 +996,28 @@ layout_mode = 2
 size_flags_horizontal = 3
 theme_override_colors/font_color = Color(1.0, 0.76, 0.50, 1)
 theme_override_font_size = 13
-text = "巡航蓄势"
+text = "巡航换步"
 horizontal_alignment = 2
 
 [node name="TopRight" type="VBoxContainer" parent="HUD"]
 anchors_preset = 1
 anchor_left = 1.0
 anchor_right = 1.0
-offset_left = -350.0
+offset_left = -360.0
 offset_top = 12.0
 offset_right = -14.0
-offset_bottom = 110.0
+offset_bottom = 112.0
 grow_horizontal = 0
 theme_override_constants/separation = 6
 
 [node name="RetryButton" type="Button" parent="HUD/TopRight"]
 layout_mode = 2
-text = "R 秒重打 (48/48)"
+text = "R 秒重打 (60/60)"
 
 [node name="HintLabel" type="Label" parent="HUD/TopRight"]
 layout_mode = 2
-theme_override_colors/font_color = Color(0.80, 0.88, 0.94, 0.90)
+theme_override_colors/font_color = Color(0.80, 0.88, 0.94, 0.92)
 theme_override_font_size = 13
-text = "LB 轻弹(0耗/力竭可用) · B+LB 重钟爆飞
-Y 拍底槽拨板 · T 脱战 · F5/F6 对比 · F8 菜单"
+text = "LB 轻弹(0耗/力竭可用) · B+LB 斜向重钟爆飞
+Y 拍拨板 · 侧青板回蓝 · 红靶双亮金钟14伤/8s!"
 horizontal_alignment = 2

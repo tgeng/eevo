@@ -24,8 +24,8 @@ signal respawn_flash_requested
 
 const MAX_HP: int = 5
 const MAX_NORMAL_ENERGY: float = 100.0
-const SWALLOW_AIM_DURATION: float = 0.85
-const SWALLOW_SLOW_TIME_SCALE: float = 0.25
+const SWALLOW_AIM_DURATION: float = 1.0
+const SWALLOW_SLOW_TIME_SCALE: float = 0.0
 const SWALLOW_SPIT_SPEED: float = 17.5
 const ATTACK_COOLDOWN: float = 0.28
 const ATTACK_POGO_SPEED: float = 12.8
@@ -187,11 +187,18 @@ var _meteor_hop_timer: float = 0.0
 var _meteor_safety_timer: float = 0.0
 var _meteor_hit_solid: bool = false
 var _meteor_dir: Vector3 = Vector3.DOWN
-# D-60：吞弹慢镜 360° 瞄准反吐状态
+# D-60：吞弹真时停 360° 瞄准反吐状态（以真实墙上时钟驱动，防 time_scale=0 冻住倒计时）
 var has_swallowed_projectile: bool = false
 var _swallow_aim_timer: float = 0.0
+var _swallow_last_ticks_usec: int = 0
 var _swallow_require_tuck_release: bool = false
+var _swallow_chime_was_down: bool = false
+var _swallow_dash_was_down: bool = false
+var _swallow_suppress_chime_frame: bool = false
+var _swallow_suppress_dash_frame: bool = false
+var _swallow_last_aim_dir: Vector2 = Vector2.RIGHT
 var _swallow_aim_arrow: Node3D = null
+var _swallow_arrow_mat: StandardMaterial3D = null
 
 # 形态子部件（纯 MeshInstance3D 可变造型）
 var _normal_col: CollisionShape3D
@@ -522,6 +529,7 @@ func _setup_swallow_aim_arrow() -> void:
 	mat.emission_enabled = true
 	mat.emission = Color(0.46, 0.96, 0.90)
 	mat.emission_energy_multiplier = 2.8
+	_swallow_arrow_mat = mat
 
 	# 钟口内闪烁的吞入光弹核心
 	var core := MeshInstance3D.new()
@@ -558,6 +566,15 @@ func _setup_swallow_aim_arrow() -> void:
 	_swallow_aim_arrow.add_child(tip)
 
 
+func _process(_delta: float) -> void:
+	# D-60：time_scale == 0.0 时 delta 也是 0.0，所以必须用真实墙上时钟推进时停倒计时与箭头缩短！
+	if has_swallowed_projectile and current_state != MoveState.RESPAWN:
+		var now_usec: int = Time.get_ticks_usec()
+		var raw_dt: float = clampf(float(now_usec - _swallow_last_ticks_usec) / 1000000.0, 0.0, 0.1)
+		_swallow_last_ticks_usec = now_usec
+		_tick_swallow_freeze(raw_dt)
+
+
 func _physics_process(delta: float) -> void:
 	_anim_time += delta
 
@@ -568,6 +585,13 @@ func _physics_process(delta: float) -> void:
 			_finish_respawn()
 		_update_visuals(delta)
 		return
+
+	# 真时停期间同步采样一次方向与松键边沿（不重复扣墙上时间，确保无头测试帧内秒响应）
+	if has_swallowed_projectile:
+		_tick_swallow_freeze(0.0)
+		if has_swallowed_projectile:
+			_update_visuals(0.0)
+			return
 
 	_tick_timers(delta)
 
@@ -611,23 +635,11 @@ func _physics_process(delta: float) -> void:
 	if not holding_tether_magnet:
 		_tether_lock_until_release = false
 
-	# D-60：吞弹慢镜瞄准计时（使用还原后的真实 dt，避免低 time_scale 下卡死）
-	var suppress_chime: bool = false
-	var suppress_dash: bool = false
-	if has_swallowed_projectile:
-		var raw_dt: float = delta / maxf(0.05, Engine.time_scale)
-		_swallow_aim_timer -= raw_dt
-		if holding_tuck:
-			_swallow_require_tuck_release = true
-		var released_tuck_fire: bool = _swallow_require_tuck_release and not holding_tuck
-		if released_tuck_fire or just_chime or just_dash or _swallow_aim_timer <= 0.0:
-			if just_chime:
-				suppress_chime = true
-			if just_dash:
-				suppress_dash = true
-				if holding_dash:
-					_jet_lock_until_release = true
-			_fire_swallowed_projectile(aim_input)
+	# D-60：消费由真时停结束瞬时触发的单帧按键屏蔽标记
+	var suppress_chime: bool = _swallow_suppress_chime_frame
+	var suppress_dash: bool = _swallow_suppress_dash_frame
+	_swallow_suppress_chime_frame = false
+	_swallow_suppress_dash_frame = false
 
 	if not suppress_chime:
 		_handle_chime_input(just_chime)
@@ -2586,10 +2598,17 @@ func _trigger_parry_success(enemy: Node3D = null, emit_hitstop: bool = true, par
 			var aim_2d: Vector2 = get_dash_aim_vector()
 			var aim_dir := Vector3(aim_2d.x, aim_2d.y, 0.0)
 			if aim_dir.length_squared() < 0.04:
-				var away_x: float = signf(enemy.global_position.x - global_position.x)
-				if absf(away_x) < 0.1:
-					away_x = facing
-				aim_dir = Vector3(away_x, 0.72, 0.0)
+				var to_enemy: Vector3 = _enemy_hit_center(enemy) - global_position
+				to_enemy.z = 0.0
+				if to_enemy.length_squared() < 0.04:
+					to_enemy = Vector3(facing if absf(facing) > 0.1 else 1.0, 0.72, 0.0)
+				elif absf(to_enemy.y) < 0.35:
+					# 水平贴地重冲未推方向时，微抬向上斜角，方便轰向顶棚撞柱与金钟
+					var away_x: float = signf(to_enemy.x)
+					if absf(away_x) < 0.1:
+						away_x = facing if absf(facing) > 0.1 else 1.0
+					to_enemy = Vector3(away_x * 0.68, 0.73, 0.0)
+				aim_dir = to_enemy
 			enemy.call("on_heavy_parried", global_position, aim_dir.normalized())
 		elif enemy.has_method("on_parried"):
 			custom_parried = true
@@ -2675,33 +2694,107 @@ func _deal_enemy_damage(enemy: Node, amount: int, hit_dir: Vector3, cause_stun: 
 	return bool(enemy.call("take_damage", amount, hit_dir, cause_stun, ignore_cooldown))
 
 
-## D-60：将弹反到的光弹吞入瓷钟内，开启慢镜 360° 选向反吐窗口
+## D-60：将弹反到的光弹吞入瓷钟内，开启真正时间静止（time_scale = 0.0）与 360° 缩短箭头瞄准
 func _begin_projectile_swallow() -> void:
 	has_swallowed_projectile = true
 	_swallow_aim_timer = SWALLOW_AIM_DURATION
+	_swallow_last_ticks_usec = Time.get_ticks_usec()
 	_swallow_require_tuck_release = Input.is_action_pressed(&"bell_tuck")
+	_swallow_chime_was_down = Input.is_action_pressed(&"chime")
+	_swallow_dash_was_down = Input.is_action_pressed(&"dash_jet")
+	_swallow_suppress_chime_frame = false
+	_swallow_suppress_dash_frame = false
+	var init_dir: Vector3 = _get_swallow_aim_dir()
+	_swallow_last_aim_dir = Vector2(init_dir.x, init_dir.y)
 	Engine.time_scale = SWALLOW_SLOW_TIME_SCALE
-	if _swallow_aim_arrow != null:
-		var aim_dir: Vector3 = _get_swallow_aim_dir()
-		_swallow_aim_arrow.rotation = Vector3(0.0, 0.0, atan2(aim_dir.y, aim_dir.x))
-		_swallow_aim_arrow.visible = true
-	state_feedback.emit("铛！吞弹入钟！拨方向瞄准，松 LB / 按 Y·RB 发射！", Color(0.54, 0.98, 0.92))
+	_update_swallow_arrow_visual()
+	state_feedback.emit("铛！吞弹时停！摇杆 360° 瞄准，松 LB / 按 Y·RB 或箭头缩没自动发射！", Color(0.54, 0.98, 0.92))
+
+
+## 用真实墙上时间推进吞弹时停（支持松 LB / 按 Y·RB 提前发射；箭头缩到 0 立刻解冻发射！）
+func _tick_swallow_freeze(raw_dt: float) -> void:
+	if not has_swallowed_projectile:
+		return
+	var aim_2d: Vector2 = get_dash_aim_vector()
+	if aim_2d.length_squared() > 0.0225:
+		_swallow_last_aim_dir = aim_2d.normalized()
+
+	var holding_tuck: bool = Input.is_action_pressed(&"bell_tuck")
+	if holding_tuck:
+		_swallow_require_tuck_release = true
+	var released_tuck_fire: bool = _swallow_require_tuck_release and not holding_tuck
+
+	var holding_chime: bool = Input.is_action_pressed(&"chime")
+	var just_chime: bool = holding_chime and not _swallow_chime_was_down
+	_swallow_chime_was_down = holding_chime
+
+	var holding_dash: bool = Input.is_action_pressed(&"dash_jet")
+	var just_dash: bool = holding_dash and not _swallow_dash_was_down
+	_swallow_dash_was_down = holding_dash
+	if not holding_dash and _continuous_jet_active:
+		_stop_continuous_jet(false, Input.is_action_pressed(&"iron_ball"), holding_tuck)
+
+	if raw_dt > 0.0:
+		_swallow_aim_timer = maxf(0.0, _swallow_aim_timer - raw_dt)
+
+	_update_swallow_arrow_visual()
+
+	if released_tuck_fire or just_chime or just_dash or _swallow_aim_timer <= 0.0:
+		if just_chime:
+			_swallow_suppress_chime_frame = true
+		if just_dash:
+			_swallow_suppress_dash_frame = true
+			if holding_dash:
+				_jet_lock_until_release = true
+		_fire_swallowed_projectile(_swallow_last_aim_dir)
+
+
+## 箭头随剩余时停比例线性缩短（1.0 满长亮金 → 0.0 消失橙红，一眼看懂剩余出手时间！）
+func get_swallow_arrow_ratio() -> float:
+	if not has_swallowed_projectile:
+		return 0.0
+	return clampf(_swallow_aim_timer / maxf(0.01, SWALLOW_AIM_DURATION), 0.0, 1.0)
+
+
+func _update_swallow_arrow_visual() -> void:
+	if _swallow_aim_arrow == null:
+		return
+	var show_arrow: bool = has_swallowed_projectile and current_state != MoveState.RESPAWN
+	_swallow_aim_arrow.visible = show_arrow
+	if not show_arrow:
+		return
+	var ratio: float = get_swallow_arrow_ratio()
+	var aim_dir: Vector3 = _get_swallow_aim_dir()
+	_swallow_aim_arrow.rotation = Vector3(0.0, 0.0, atan2(aim_dir.y, aim_dir.x))
+	# 箭头长度沿 X 轴随剩余时间线性缩短直到 0，颜色从亮金渐变至橙红提醒即将射出
+	_swallow_aim_arrow.scale = Vector3(ratio, lerpf(0.68, 1.0, ratio), 1.0)
+	if _swallow_arrow_mat != null:
+		var col: Color = Color(1.0, 0.30, 0.14, 0.98).lerp(Color(1.0, 0.92, 0.34, 0.95), ratio)
+		_swallow_arrow_mat.albedo_color = col
+		_swallow_arrow_mat.emission = Color(1.0, 0.42, 0.16).lerp(Color(0.46, 0.96, 0.90), ratio)
+		_swallow_arrow_mat.emission_energy_multiplier = lerpf(3.8, 2.6, ratio)
 
 
 func _clear_swallow_state() -> void:
 	if has_swallowed_projectile:
 		has_swallowed_projectile = false
 		_swallow_aim_timer = 0.0
+		_swallow_last_ticks_usec = 0
 		_swallow_require_tuck_release = false
+		_swallow_chime_was_down = false
+		_swallow_dash_was_down = false
 		Engine.time_scale = 1.0
 	if _swallow_aim_arrow != null:
 		_swallow_aim_arrow.visible = false
+		_swallow_aim_arrow.scale = Vector3.ONE
 
 
 func _get_swallow_aim_dir() -> Vector3:
 	var aim_2d: Vector2 = get_dash_aim_vector()
 	if aim_2d.length_squared() > 0.0225:
 		return Vector3(aim_2d.x, aim_2d.y, 0.0).normalized()
+	if has_swallowed_projectile and _swallow_last_aim_dir.length_squared() > 0.0225:
+		return Vector3(_swallow_last_aim_dir.x, _swallow_last_aim_dir.y, 0.0).normalized()
 	return Vector3(facing if absf(facing) > 0.05 else 1.0, 0.0, 0.0)
 
 
@@ -3338,13 +3431,7 @@ func _update_visuals(delta: float) -> void:
 
 	_update_scarf_tether()
 
-	if _swallow_aim_arrow != null:
-		_swallow_aim_arrow.visible = has_swallowed_projectile and current_state != MoveState.RESPAWN
-		if _swallow_aim_arrow.visible:
-			var aim_dir: Vector3 = _get_swallow_aim_dir()
-			_swallow_aim_arrow.rotation = Vector3(0.0, 0.0, atan2(aim_dir.y, aim_dir.x))
-			var arrow_pulse: float = 1.0 + 0.08 * sin(_anim_time * 24.0)
-			_swallow_aim_arrow.scale = Vector3(arrow_pulse, arrow_pulse, 1.0)
+	_update_swallow_arrow_visual()
 
 
 func _flash_parry_ring(success: bool = false) -> void:

@@ -1154,7 +1154,15 @@ func _run_checks() -> void:
 	_assert(is_equal_approx(player.overcharge_energy, 100.0), "20a: Projectile parry must grant +1 overcharge slot")
 	_assert(player.has_swallowed_projectile, "20a: Projectile parry must set has_swallowed_projectile == true")
 	_assert(player._swallow_aim_arrow != null and player._swallow_aim_arrow.visible, "20a: _swallow_aim_arrow must be visible while swallowing projectile")
-	_assert(is_equal_approx(Engine.time_scale, 0.25), "20a: Swallowing projectile must slow Engine.time_scale to 0.25")
+	_assert(is_equal_approx(Engine.time_scale, 0.0), "20a: Swallowing projectile must truly freeze Engine.time_scale to 0.0")
+	_assert(is_equal_approx(player.get_swallow_arrow_ratio(), 1.0) or player.get_swallow_arrow_ratio() >= 0.85, "20a: Arrow must start near 100% length")
+
+	# 20a2. 剩余时间减半时，箭头长度比例明显缩短（0.4~0.6），仍处于真时停；超时归零自动发射并恢复 time_scale=1.0
+	player._tick_swallow_freeze(EevoPlayer.SWALLOW_AIM_DURATION * 0.5)
+	var half_ratio: float = player.get_swallow_arrow_ratio()
+	_assert(half_ratio >= 0.40 and half_ratio <= 0.60, "20a2: Halfway through swallow freeze arrow ratio must be 0.4~0.6 (got %.2f)" % half_ratio)
+	_assert(player._swallow_aim_arrow.scale.x >= 0.40 and player._swallow_aim_arrow.scale.x <= 0.60, "20a2: Arrow scale.x must visually shrink to 0.4~0.6 (got %.2f)" % player._swallow_aim_arrow.scale.x)
+	_assert(is_equal_approx(Engine.time_scale, 0.0), "20a2: Time must stay frozen at 0.0 while arrow remains")
 
 	# 20b. 按住 move_up + move_right 对角瞄准并松开 LB 发射 -> 生成 is_player_reflected 光弹斜右上飞出并恢复 time_scale=1.0
 	Input.action_press(&"move_up")

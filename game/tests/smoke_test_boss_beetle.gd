@@ -214,7 +214,7 @@ func _run_checks() -> void:
 	wave.setup_wave(-1.0, 8.5, boss, -10.2, 10.2)
 	var wave_res: String = player.receive_projectile(wave)
 	_assert(wave_res == "parried", "Ground wave parry must return parried")
-	_assert(not player.has_swallowed_projectile and not is_equal_approx(Engine.time_scale, 0.25), "Ground wave (can_swallow=false) must NOT trigger D-60 swallow slow-mo")
+	_assert(not player.has_swallowed_projectile and not is_equal_approx(Engine.time_scale, 0.0), "Ground wave (can_swallow=false) must NOT trigger D-60 swallow time-freeze")
 	_assert(is_equal_approx(player.normal_energy, 100.0) and is_equal_approx(player.overcharge_energy, 100.0), "Ground wave parry must refill blue + 1 overcharge")
 	wave.queue_free()
 	await create_timer(0.12, true, false, true).timeout
@@ -231,7 +231,7 @@ func _run_checks() -> void:
 	rivet.velocity = Vector3(-6.4, 0.0, 0.0)
 	var rivet_res: String = player.receive_projectile(rivet)
 	rivet.free()
-	_assert(rivet_res == "parried" and player.has_swallowed_projectile and is_equal_approx(Engine.time_scale, 0.25), "Rivet spark (can_swallow=true) must trigger D-60 swallow slow-mo")
+	_assert(rivet_res == "parried" and player.has_swallowed_projectile and is_equal_approx(Engine.time_scale, 0.0), "Rivet spark (can_swallow=true) must trigger D-60 swallow true time-freeze (0.0)")
 	player._clear_swallow_state()
 	_assert(is_equal_approx(Engine.time_scale, 1.0), "Clearing swallow state must restore time_scale=1.0")
 	var spit_hit: bool = boss.take_damage(2, Vector3.RIGHT, true, true, &"swallow_shot")
