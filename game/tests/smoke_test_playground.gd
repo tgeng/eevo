@@ -311,9 +311,7 @@ func _run_checks() -> void:
 	await physics_frame
 
 	# 12f. A / Space 100% 纯净：地面起跳 / 下落按住开伞漂浮 / 空中再按水母上冲
-	player.global_position = Vector3(-18.5, 0.7, 0.0)
-	player.velocity = Vector3.ZERO
-	player.normal_energy = 100.0
+	player.reset_for_playground(Vector3(-18.5, 0.7, 0.0))
 	for _f in range(5):
 		await physics_frame
 	Input.action_press(&"jump_glide")

@@ -177,7 +177,7 @@ func _run_checks() -> void:
 	boss._enter_state(BossPinballBeetle.BossState.COOLING_VENT, 2.0)
 	_assert(boss.take_damage(2, Vector3.DOWN, true, true, &"iron_ball") and not boss.take_damage(2, Vector3.DOWN, true, true, &"iron_ball") and boss.hp == 90, "COOLING_VENT accepts exactly 1 B/F slam for 5 HP (95->90)")
 
-	# 4. ★ TAIL_SWEEP_LIGHT 可被 0 耗蓝轻 LB 弹反震晕 1.1s！
+	# 4. ★ TAIL_SWEEP_LIGHT 闪黄光第 1 帧就全程可被 0 耗蓝轻 LB 弹反震晕 1.1s！
 	boss.force_retry_reset()
 	player.reset_for_playground(Vector3(1.5, 0.85, 0.0))
 	player.normal_energy = 0.0
@@ -186,25 +186,110 @@ func _run_checks() -> void:
 	boss.global_position = Vector3(3.2, 0.0, 0.0)
 	boss._start_tail_sweep_telegraph()
 	_assert(boss.attack_weight == &"light", "TAIL_SWEEP_LIGHT must be &'light'")
-	boss._state_timer = 0.20
-	boss._process_tail_sweep_telegraph(0.016)
-	_assert(boss.is_parryable, "TAIL_SWEEP_LIGHT final 0.36s must be parryable")
+	_assert(boss.is_parryable and boss.is_telegraphing, "TAIL_SWEEP_LIGHT must be parryable & telegraphing on frame 1")
 	Input.action_press(&"bell_tuck")
 	await physics_frame
 	Input.action_release(&"bell_tuck")
-	_assert(boss.state == BossPinballBeetle.BossState.STUN_FLIPPED and boss.stun_timer >= 1.0, "0-energy light LB must parry TAIL_SWEEP_LIGHT and stun >= 1.0s (got state=%s, stun=%.2f)" % [str(boss.state), boss.stun_timer])
+	_assert(boss.state == BossPinballBeetle.BossState.STUN_FLIPPED and boss.stun_timer >= 1.0, "0-energy light LB on frame 1 must parry TAIL_SWEEP_LIGHT and stun >= 1.0s (got state=%s, stun=%.2f)" % [str(boss.state), boss.stun_timer])
 	_assert(is_equal_approx(player.normal_energy, 100.0) and not player.energy_exhausted, "Light LB parry success must refill energy and clear exhaustion")
+	_assert(is_zero_approx(player._parry_whiff_recovery_timer) and is_zero_approx(player._parry_cooldown_timer), "Exact light parry success must have ZERO whiff recovery and cooldown")
 
-	# 5. RIVET_BARRAGE (3/4 可吞火星弹) & HOP_SHOCKWAVE (2 条不可吞贴地金波)
+	# 4b. ★ 弹反失败短后摇验证（轻 0.16s / 重 0.24s 禁攻/禁再弹反/禁跳/禁冲；点按早松也要走完 0.28s 窗再进后摇！）
+	_clear_inputs()
+	boss._enter_state(BossPinballBeetle.BossState.DORMANT, 0.0)
+	boss.global_position = Vector3(14.0, 0.0, 0.0)
+	player.reset_for_playground(Vector3(-8.4, 0.65, 0.0))
+	player.normal_energy = 100.0
+	player.energy_exhausted = false
+	for _f in range(4):
+		await physics_frame
+	Input.action_press(&"bell_tuck")
+	await physics_frame
+	Input.action_release(&"bell_tuck")
+	await physics_frame
+	_assert(player._parry_window_timer > 0.0 and is_zero_approx(player._parry_whiff_recovery_timer), "Early release of light LB must finish 0.28s window before whiff recovery")
+	for _f in range(20):
+		await physics_frame
+		if player._parry_whiff_recovery_timer > 0.0:
+			break
+	_assert(player._parry_whiff_recovery_timer > 0.10 and player._parry_whiff_recovery_timer <= EevoPlayer.LIGHT_PARRY_WHIFF_RECOVERY + 0.01, "Light parry whiff must enter ~0.16s recovery (got %.3f)" % player._parry_whiff_recovery_timer)
+	# 后摇期间按 LB / X / A / RB 全部被拦截
+	player._attack_cooldown = 0.0
+	Input.action_press(&"bell_tuck")
+	Input.action_press(&"attack")
+	Input.action_press(&"jump_glide")
+	Input.action_press(&"dash_jet")
+	await physics_frame
+	_assert(player._parry_window_timer <= 0.0, "Whiff recovery must block re-opening parry window")
+	_assert(is_zero_approx(player._attack_cooldown), "Whiff recovery must block X/J whip attack")
+	_assert(player.velocity.y <= 0.1, "Whiff recovery must block jumping")
+	_assert(not player._continuous_jet_active and player._dash_timer <= 0.0, "Whiff recovery must block dash/jet")
+	_clear_inputs()
+	for _f in range(16):
+		await physics_frame
+	_assert(is_zero_approx(player._parry_whiff_recovery_timer), "Light parry whiff recovery must expire cleanly")
+	# 后摇结束后立即恢复进攻与再弹反能力
+	Input.action_press(&"attack")
+	await physics_frame
+	Input.action_release(&"attack")
+	_assert(player._attack_cooldown > 0.0, "X/J whip must work again right after whiff recovery ends")
+
+	# 重钟 B+LB 空挥失败 → 0.24s 后摇
+	player.reset_for_playground(Vector3(-8.4, 0.65, 0.0))
+	player.normal_energy = 100.0
+	Input.action_press(&"iron_ball")
+	Input.action_press(&"bell_tuck")
+	await physics_frame
+	Input.action_release(&"bell_tuck")
+	for _f in range(22):
+		await physics_frame
+		if player._parry_whiff_recovery_timer > 0.0:
+			break
+	Input.action_release(&"iron_ball")
+	_assert(player._parry_whiff_recovery_timer > 0.18 and player._parry_whiff_recovery_timer <= EevoPlayer.HEAVY_PARRY_WHIFF_RECOVERY + 0.01, "Heavy parry whiff must enter ~0.24s recovery (got %.3f)" % player._parry_whiff_recovery_timer)
+	_clear_inputs()
+	for _f in range(20):
+		await physics_frame
+	_assert(is_zero_approx(player._parry_whiff_recovery_timer), "Heavy parry whiff recovery must expire cleanly")
+
+	# 5. RIVET_BARRAGE (3/4 颗水平错层 y∈[0.90,1.25] 可吞火星弹) & 站立 y=0.85 轻 LB 稳吞进真时停 & HOP_SHOCKWAVE (2 条贴地金波)
 	for p in get_nodes_in_group(&"enemy_projectiles"):
 		p.queue_free()
 	boss.force_retry_reset()
+	boss.global_position = Vector3(4.0, 0.0, 0.0)
+	player.reset_for_playground(Vector3(1.5, 0.85, 0.0))
 	boss._start_rivet_telegraph()
 	boss._state_timer = 0.01
 	boss._process_rivet_telegraph(0.02)
 	for _s in range(6):
 		boss._process_rivet_fire(0.24)
 	_assert(boss.last_rivets_fired == 3, "P1 RIVET_BARRAGE must fire 3 swallowable rivets (got %d)" % boss.last_rivets_fired)
+	for p in get_nodes_in_group(&"enemy_projectiles"):
+		var py: float = (p as Node3D).global_position.y
+		var pvy: float = float(p.get("velocity").y)
+		_assert(bool(p.get("can_swallow")) == true, "All P1 barrage rivets must have can_swallow == true")
+		_assert(py >= 0.89 and py <= 1.26 and absf(pvy) <= 0.01, "P1 rivet must fly flat at y∈[0.90,1.25] (got y=%.2f, vy=%.2f)" % [py, pvy])
+
+	# 用刚发出的真实 P1 火星弹测站立 y=0.85 轻 LB 稳吞进真时停！
+	var real_rivets := get_nodes_in_group(&"enemy_projectiles")
+	_assert(not real_rivets.is_empty(), "Expected live P1 barrage rivets for swallow check")
+	if not real_rivets.is_empty():
+		var sample_rivet := real_rivets[0] as EnemyProjectile
+		Engine.time_scale = 1.0
+		_clear_inputs()
+		player.reset_for_playground(Vector3(sample_rivet.global_position.x - 0.5, 0.85, 0.0))
+		Input.action_press(&"bell_tuck")
+		await physics_frame
+		sample_rivet.global_position = Vector3(player.global_position.x + 0.15, sample_rivet.global_position.y, 0.0)
+		await physics_frame
+		await physics_frame
+		Input.action_release(&"bell_tuck")
+		_assert(player.has_swallowed_projectile and is_equal_approx(Engine.time_scale, 0.0), "Standing player (y=0.85) light LB must stably swallow live P1 rivet into true time-freeze")
+		player._clear_swallow_state()
+		Engine.time_scale = 1.0
+	for p in get_nodes_in_group(&"enemy_projectiles"):
+		p.queue_free()
+
 	boss.phase = 2
 	boss._start_rivet_telegraph()
 	boss._state_timer = 0.01
@@ -213,7 +298,10 @@ func _run_checks() -> void:
 		boss._process_rivet_fire(0.24)
 	_assert(boss.last_rivets_fired == 4, "P2 RIVET_BARRAGE must fire 4 swallowable rivets (got %d)" % boss.last_rivets_fired)
 	for p in get_nodes_in_group(&"enemy_projectiles"):
-		_assert(bool(p.get("can_swallow")) == true, "All barrage rivets must have can_swallow == true")
+		var py2: float = (p as Node3D).global_position.y
+		var pvy2: float = float(p.get("velocity").y)
+		_assert(bool(p.get("can_swallow")) == true, "All P2 barrage rivets must have can_swallow == true")
+		_assert(py2 >= 0.89 and py2 <= 1.26 and absf(pvy2) <= 0.01, "P2 rivet must fly flat at y∈[0.90,1.25] (got y=%.2f, vy=%.2f)" % [py2, pvy2])
 		p.queue_free()
 
 	boss.force_retry_reset()
@@ -314,6 +402,38 @@ func _run_checks() -> void:
 	for _f in range(110):
 		scene.call("_update_camera", 0.016)
 	_assert(not scene.cam_panorama_active and cam.position.z <= 25.5, "Camera must smoothly return near battle z=24.5 (got %.2f)" % cam.position.z)
+
+	# 8a. ★ B+LB 进入狂欢态：按住 B 撞墙正常弹性反弹；松开 B 仅 1 物理帧立刻停弹且撞墙不再反弹，同时 Boss 仍保持可弹射态！
+	_clear_inputs()
+	boss.force_retry_reset()
+	player.reset_for_playground(Vector3(-17.8, 3.0, 0.0))
+	player.normal_energy = 100.0
+	player.energy_exhausted = false
+	boss.global_position = Vector3(2.0, 4.0, 0.0)
+	boss._enter_state(BossPinballBeetle.BossState.AERIAL_DIVE, 1.0)
+	Input.action_press(&"iron_ball")
+	boss.on_heavy_parried(player.global_position, Vector3(0.6, 0.8, 0.0).normalized())
+	_assert(player.is_pinball_rally_active() and boss.is_pinball_vulnerable(), "B+LB while holding B must activate both player rally and boss pinball_vulnerable")
+	_assert(is_zero_approx(player._parry_whiff_recovery_timer) and is_zero_approx(player._parry_cooldown_timer), "Exact heavy parry success must have ZERO whiff recovery and cooldown")
+	player.velocity = Vector3(-24.0, 0.0, 0.0)
+	var left_wall := scene.get_node("Arena/LeftWall") as WallSurface
+	player._last_bounce_wall = null
+	player._bounce_same_wall_cd = 0.0
+	var bounced_while_held: bool = player._resolve_single_collision(left_wall, Vector3(1.0, 0.0, 0.0), Vector3(-19.0, 3.0, 0.0), Vector3(-24.0, 0.0, 0.0), 0.0)
+	_assert(bounced_while_held and player.velocity.x >= 12.0, "Holding B during rally must bounce elastically off LeftWall (got vx=%.2f)" % player.velocity.x)
+
+	# 松开 B 仅 1 物理帧 → 立刻退出 _pinball_rally_active、速率压回 <= 10.5、撞墙不再高速反弹、Boss 仍继续乱弹！
+	Input.action_release(&"iron_ball")
+	await physics_frame
+	_assert(not player.is_pinball_rally_active(), "Releasing B must exit pinball rally in 1 physics frame")
+	_assert(player.velocity.length() <= 11.2, "Exiting rally must clamp speed smoothly near <= 10.5 (got %.2f)" % player.velocity.length())
+	_assert(not bool(scene.call("is_player_bounceable")), "is_player_bounceable must immediately become false when B is released")
+	_assert(boss.is_pinball_vulnerable(), "Boss MUST remain pinball_vulnerable when player releases B")
+	player._last_bounce_wall = null
+	player._bounce_same_wall_cd = 0.0
+	player.velocity = Vector3(-10.0, 0.0, 0.0)
+	var bounced_after_release: bool = player._resolve_single_collision(left_wall, Vector3(1.0, 0.0, 0.0), Vector3(-19.0, 3.0, 0.0), Vector3(-10.0, 0.0, 0.0), 0.0)
+	_assert(not bounced_after_release and player.velocity.x <= 0.0, "After releasing B, player must NOT bounce elastically off walls")
 
 	# 8b. 4 灯靶分级升倍 + 伴鸣小钟 4 HP + 单波 18 HP 封顶硬锁！
 	boss.force_retry_reset()

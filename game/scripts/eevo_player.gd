@@ -9,8 +9,8 @@ extends CharacterBody3D
 ## - RT / U：智能情景二合一（拉环 / 磁吸）——瞄准或在抓钩范围内拉黄铜把手（28/s 耗蓝直拉飞近）；贴近铁墙/导磁面时脚踝磁力环吸附攀爬倒走
 ## - Y / K：免费敲钟（0 耗蓝），发出扩散金色声波环与程序化合成小铜钟音！
 ## - LT / Q：爆槽大招（每次耗 1 格 100.0 爆槽，按 N 切换 4 种：洪钟震波 / 裂空鸣炮 / 金钟回春 / 千钧流星！）
-## - LB / L：纯缩钟 / 轻弹反（0 耗蓝！力竭可用，成功回满蓝并解除力竭！0.24s 窗 / 0.42s 固定冷却；按住停在 BELL_TUCK 禁静止回蓝；橙墙卡点超速+24蓝，棘刺墙必按！）
-## - B + LB：重钟弹反（0.28s 窗 / 0.55s 冷却，支持先按 LB 后 0.12s 内补按 B 升格，总窗封顶 0.32s；专接 heavy 重冲触发双向爆弹；过窗回无盾黑铁球 D-60！）
+## - LB / L：纯缩钟 / 轻弹反（0 耗蓝！力竭可用，成功零后摇回满蓝并解除力竭！0.28s 窗；空挥失败进入 0.16s 短后摇，总间隔 0.44s）
+## - B + LB：重钟弹反（0.28s 窗；空挥失败进入 0.24s 后摇，总间隔 0.52s；成功零后摇！支持先按 LB 后 0.12s 内补按 B 升格，总窗封顶 0.32s）
 ## - RB / Shift：前期短距水平冲刺；后期（默认开启，V 键可切对比）全向冲刺 + 按住持续喷气；LB+RB = 缩钟弹反冲刺；B+RB = 黑铁球全向持续喷气重撞（D-39）！
 
 signal stats_changed
@@ -32,11 +32,13 @@ const ATTACK_POGO_SPEED: float = 12.8
 const ULTIMATE_COST: float = 100.0
 const ULTIMATE_NAMES: Array[String] = ["洪钟震波", "裂空鸣炮", "金钟回春", "千钧流星"]
 
-# 双层弹反固定数值（Critic 定案）
-const LIGHT_PARRY_WINDOW: float = 0.24
-const LIGHT_PARRY_COOLDOWN: float = 0.42
+# 双层弹反固定数值（轻弹反按 Ori 友好标尺放宽至 0.28s；失败带短后摇，精确成功绝对零后摇！）
+const LIGHT_PARRY_WINDOW: float = 0.28
+const LIGHT_PARRY_WHIFF_RECOVERY: float = 0.16
+const LIGHT_PARRY_COOLDOWN: float = LIGHT_PARRY_WINDOW + LIGHT_PARRY_WHIFF_RECOVERY
 const HEAVY_PARRY_WINDOW: float = 0.28
-const HEAVY_PARRY_COOLDOWN: float = 0.55
+const HEAVY_PARRY_WHIFF_RECOVERY: float = 0.24
+const HEAVY_PARRY_COOLDOWN: float = HEAVY_PARRY_WINDOW + HEAVY_PARRY_WHIFF_RECOVERY
 const HEAVY_UPGRADE_GRACE: float = 0.12
 const HEAVY_UPGRADE_TOTAL_CAP: float = 0.32
 const LIGHT_VS_HEAVY_DRAIN_RATIO: float = 0.40
@@ -129,6 +131,8 @@ var _energy_regen_delay: float = 0.0
 var _parry_window_timer: float = 0.0
 var _parry_tier: StringName = &""
 var _parry_cooldown_timer: float = 0.0
+var _parry_whiff_recovery_timer: float = 0.0
+var _parry_hit_success: bool = false
 var _parry_elapsed: float = 0.0
 var _heavy_upgrade_grace_timer: float = 0.0
 var _guard_break_knock_timer: float = 0.0
@@ -221,6 +225,7 @@ var _iron_bell_cap: Node3D
 var _heavy_bell_shield: Node3D = null
 var _popup_font: SystemFont = null
 var _parry_ring: MeshInstance3D
+var _parry_ring_tween: Tween = null
 var _jelly_ring: MeshInstance3D
 var _chime_ring: MeshInstance3D
 var _chime_ring_2: MeshInstance3D
@@ -641,18 +646,20 @@ func _physics_process(delta: float) -> void:
 	_swallow_suppress_chime_frame = false
 	_swallow_suppress_dash_frame = false
 
+	var in_whiff_recovery: bool = _parry_whiff_recovery_timer > 0.0
+
 	if not suppress_chime:
 		_handle_chime_input(just_chime)
 
-	if absf(move_x) > 0.1 and current_state != MoveState.IRON_BALL and current_state != MoveState.BELL_TUCK and current_state != MoveState.MAGNET:
+	if absf(move_x) > 0.1 and not in_whiff_recovery and current_state != MoveState.IRON_BALL and current_state != MoveState.BELL_TUCK and current_state != MoveState.MAGNET:
 		facing = 1.0 if move_x > 0.0 else -1.0
 
-	# D-62：X / J 专用朱砂红围巾三向鞭击（0 耗蓝，力竭亦可随时挥鞭 & 空中下劈弹跳！）
-	if just_attack and _attack_cooldown <= 0.0:
+	# D-62：X / J 专用朱砂红围巾三向鞭击（0 耗蓝，力竭亦可随时挥鞭；弹反空挥后摇期间禁止出招！）
+	if just_attack and _attack_cooldown <= 0.0 and not in_whiff_recovery:
 		_perform_whip_attack(aim_input)
 
 	# D-62：LT / Q 爆槽大招（每次耗 1 格 100.0 爆槽，按 N 切换 4 种！）
-	if just_ultimate:
+	if just_ultimate and not in_whiff_recovery:
 		trigger_ultimate(aim_input)
 
 	# 每帧刷新黄铜把手锁定准星（与 RT/U 智能二合一判定保持 100% 一致）
@@ -661,7 +668,7 @@ func _physics_process(delta: float) -> void:
 
 	# 1.5 D-62：RT / U 智能二合一（优先瞄准/空中的黄铜把手拉扯，否则贴墙吸附导磁/铁墙）
 	var can_use_energy: bool = _has_any_energy()
-	if just_tether_magnet and not _tether_lock_until_release and current_state != MoveState.SWING and current_state != MoveState.MAGNET:
+	if just_tether_magnet and not in_whiff_recovery and not _tether_lock_until_release and current_state != MoveState.SWING and current_state != MoveState.MAGNET:
 		if not can_use_energy:
 			if not tether_choice.is_empty():
 				state_feedback.emit("能量耗尽中，需完全静止回满才可拉环或磁吸", Color(0.95, 0.42, 0.36))
@@ -670,8 +677,8 @@ func _physics_process(delta: float) -> void:
 		elif tether_choice.get("mode", "") == "magnet":
 			_enter_magnet(tether_choice.get("hit") as Dictionary)
 
-	# 记录土狼时间 & 跳跃缓冲（D-57：有能量时 B/LB/磁吸/拉环禁跳；力竭时 LB 不锁跳跃，防卡坑）
-	var allow_tuck_block_jump: bool = ((holding_iron_ball or holding_tuck) and can_use_energy) or (current_state == MoveState.MAGNET and holding_tether_magnet and can_use_energy) or current_state == MoveState.SWING
+	# 记录土狼时间 & 跳跃缓冲（D-57：有能量时 B/LB/磁吸/拉环禁跳；力竭时 LB 不锁跳跃；空挥后摇期间禁跳）
+	var allow_tuck_block_jump: bool = in_whiff_recovery or ((holding_iron_ball or holding_tuck) and can_use_energy) or (current_state == MoveState.MAGNET and holding_tether_magnet and can_use_energy) or current_state == MoveState.SWING
 	if is_on_floor():
 		_coyote_timer = coyote_time
 		_air_dash_available = true
@@ -684,42 +691,50 @@ func _physics_process(delta: float) -> void:
 	# 轻弹反（单按 LB）0 耗蓝且力竭时仍可用！但力竭时按住 B+LB 依然禁用重铁球/重钟
 	var want_bell_tuck: bool = holding_tuck and not holding_iron_ball
 
-	# 1. 按下 LB / L：永远免费掐停 Y/K 钟声；受固定按压起算冷却约束（轻 0.42s / 重 0.55s，成功立刻清 0）
+	# 1. 按下 LB / L：永远免费掐停 Y/K 钟声；精确成功零后摇，空挥失败进入短后摇期间禁止再开弹反窗
 	if just_tuck:
 		stop_chime(true)
-		if current_state != MoveState.MAGNET and _parry_cooldown_timer <= 0.0:
-			if holding_iron_ball:
-				if can_use_energy:
-					_open_parry_window(&"heavy")
-					_check_melee_parry_enemy()
+		if current_state != MoveState.MAGNET:
+			if not in_whiff_recovery and _parry_cooldown_timer <= 0.0:
+				if holding_iron_ball:
+					if can_use_energy:
+						_open_parry_window(&"heavy")
+						_check_melee_parry_enemy()
+					else:
+						state_feedback.emit("能量耗尽中，无法开启 B+LB 重钟弹反（单按 LB 轻弹反仍可用）", Color(0.95, 0.42, 0.36))
 				else:
-					state_feedback.emit("能量耗尽中，无法开启 B+LB 重钟弹反（单按 LB 轻弹反仍可用）", Color(0.95, 0.42, 0.36))
-			else:
-				_open_parry_window(&"light")
-				_check_melee_parry_enemy()
+					_open_parry_window(&"light")
+					_check_melee_parry_enemy()
+			elif in_whiff_recovery or _parry_window_timer <= 0.0:
+				_flash_parry_ring(false, &"cooldown")
+				state_feedback.emit("弹反空挥后摇中，稍等再按 LB", Color(0.74, 0.80, 0.88))
 
-	# 1.2. 双向升格宽容窗：先按 LB 后 0.12s 内补按 B（有能量时），自动升格为重钟窗（总有效窗封顶 0.32s）
-	if _heavy_upgrade_grace_timer > 0.0 and _parry_window_timer > 0.0 and _parry_tier == &"light" and holding_iron_ball and can_use_energy:
+	# 1.2. 双向升格宽容窗：仍按住 LB 且 0.12s 内补按 B（有能量时），自动升格为重钟窗（总有效窗封顶 0.32s）
+	if _heavy_upgrade_grace_timer > 0.0 and _parry_window_timer > 0.0 and _parry_tier == &"light" and holding_tuck and holding_iron_ball and can_use_energy:
 		_upgrade_light_to_heavy_parry()
 		_check_melee_parry_enemy()
 
-	# 2. 冲刺 / 喷气触发（D-33 / D-57：B+RB = 黑铁球全向持续喷气；LB+RB = 缩钟弹反冲刺/喷气）
+	# 1.5 弹球狂欢态仅在按住 B（iron_ball）时维持：一松开 B 立刻退出并恢复自由跑跳/追砍！
+	if _pinball_rally_active and not holding_iron_ball:
+		exit_pinball_rally(true)
+
+	# 2. 冲刺 / 喷气触发（D-33 / D-57：空挥后摇期间禁止起冲/喷气！）
 	var combo_jet: bool = (not suppress_dash) and ((holding_iron_ball and just_dash) or (holding_dash and just_iron_ball))
 	if not _pinball_rally_active:
 		if jet_mode_unlocked:
 			if not holding_dash:
 				if _continuous_jet_active:
 					_stop_continuous_jet(false, holding_iron_ball, holding_tuck)
-			elif not suppress_dash and not _jet_lock_until_release and not _continuous_jet_active and _has_any_energy():
+			elif not in_whiff_recovery and not suppress_dash and not _jet_lock_until_release and not _continuous_jet_active and _has_any_energy():
 				_start_continuous_jet(aim_input, holding_iron_ball)
-			elif not suppress_dash and just_dash and not _has_any_energy():
+			elif not in_whiff_recovery and not suppress_dash and just_dash and not _has_any_energy():
 				state_feedback.emit("能量耗尽中，需完全静止回满才可喷气", Color(0.95, 0.42, 0.36))
 		else:
-			if combo_jet and _dash_cooldown <= 0.0 and _has_any_energy():
+			if not in_whiff_recovery and combo_jet and _dash_cooldown <= 0.0 and _has_any_energy():
 				_start_iron_jet(move_x, holding_down)
-			elif not suppress_dash and just_dash and _dash_cooldown <= 0.0 and (_air_dash_available or is_on_floor()) and _has_any_energy() and not holding_iron_ball:
+			elif not in_whiff_recovery and not suppress_dash and just_dash and _dash_cooldown <= 0.0 and (_air_dash_available or is_on_floor()) and _has_any_energy() and not holding_iron_ball:
 				_start_dash(move_x)
-			elif not suppress_dash and just_dash and not _has_any_energy():
+			elif not in_whiff_recovery and not suppress_dash and just_dash and not _has_any_energy():
 				state_feedback.emit("能量耗尽中，需完全静止回满才可冲刺", Color(0.95, 0.42, 0.36))
 
 	# 3. 执行当前状态机与物理运动
@@ -729,6 +744,8 @@ func _physics_process(delta: float) -> void:
 		_process_pinball_rally(delta, aim_input)
 	elif _guard_break_knock_timer > 0.0:
 		_process_guard_break_knockback(delta, want_bell_tuck)
+	elif in_whiff_recovery:
+		_process_parry_whiff_recovery(delta, want_iron_ball)
 	elif _continuous_jet_active and jet_mode_unlocked:
 		var is_iron_jet: bool = holding_iron_ball
 		_continuous_jet_is_iron = is_iron_jet
@@ -851,10 +868,21 @@ func _tick_timers(delta: float) -> void:
 		_parry_elapsed += delta
 		_parry_window_timer = maxf(0.0, _parry_window_timer - delta)
 		if _parry_window_timer <= 0.0:
+			var ended_tier: StringName = _parry_tier
+			var hit_ok: bool = _parry_hit_success
 			# D-60：弹反窗到期瞬间立刻清空 tier，哪怕死按 B+LB 也回到无盾黑铁球！
 			_parry_tier = &""
+			_parry_hit_success = false
 			_heavy_upgrade_grace_timer = 0.0
+			# 弹反失败（窗口走完仍未弹中任何攻击/抛射物）→ 进入短后摇！成功绝不会进这里（零后摇）
+			if not hit_ok and current_state != MoveState.RESPAWN and current_state != MoveState.MAGNET and current_state != MoveState.SWING and not _pinball_rally_active:
+				var recovery: float = HEAVY_PARRY_WHIFF_RECOVERY if ended_tier == &"heavy" else LIGHT_PARRY_WHIFF_RECOVERY
+				_parry_whiff_recovery_timer = recovery
+				_parry_cooldown_timer = maxf(_parry_cooldown_timer, recovery)
+				_flash_parry_ring(false, &"cooldown")
+				state_feedback.emit("弹反空挥 · 小破绽（%.2fs 后摇）" % recovery, Color(0.76, 0.78, 0.86))
 	_parry_cooldown_timer = maxf(0.0, _parry_cooldown_timer - delta)
+	_parry_whiff_recovery_timer = maxf(0.0, _parry_whiff_recovery_timer - delta)
 	_heavy_upgrade_grace_timer = maxf(0.0, _heavy_upgrade_grace_timer - delta)
 	_guard_break_knock_timer = maxf(0.0, _guard_break_knock_timer - delta)
 	_dash_cooldown = maxf(0.0, _dash_cooldown - delta)
@@ -1049,20 +1077,22 @@ func _process_bell_tuck(delta: float, allow_exhausted_jump: bool = false) -> voi
 		velocity.y = 0.0
 
 
-## 开启轻/重双层弹反窗口，并从按键瞬间起算固定冷却（松键也走完冷却！）
+## 开启轻/重双层弹反窗口，并从按键瞬间起算固定冷却（松键也走完窗口再判空挥后摇，精确成功零后摇！）
 func _open_parry_window(tier: StringName) -> void:
 	_parry_tier = tier
 	_parry_elapsed = 0.0
+	_parry_hit_success = false
+	_parry_whiff_recovery_timer = 0.0
 	if tier == &"heavy":
 		_parry_window_timer = HEAVY_PARRY_WINDOW
 		_parry_cooldown_timer = HEAVY_PARRY_COOLDOWN
 		_heavy_upgrade_grace_timer = 0.0
-		_flash_parry_ring(true)
+		_flash_parry_ring(false, &"heavy")
 	else:
 		_parry_window_timer = LIGHT_PARRY_WINDOW
 		_parry_cooldown_timer = LIGHT_PARRY_COOLDOWN
 		_heavy_upgrade_grace_timer = HEAVY_UPGRADE_GRACE
-		_flash_parry_ring(false)
+		_flash_parry_ring(false, &"light")
 
 
 ## 先按 LB 后 0.12s 内补按 B → 升格为重钟弹反（总有效窗封顶 0.32s 防叠窗白嫖）
@@ -1071,7 +1101,7 @@ func _upgrade_light_to_heavy_parry() -> void:
 	_parry_window_timer = minf(HEAVY_PARRY_WINDOW, maxf(0.0, HEAVY_UPGRADE_TOTAL_CAP - _parry_elapsed))
 	_parry_cooldown_timer = maxf(_parry_cooldown_timer, maxf(0.0, HEAVY_PARRY_COOLDOWN - _parry_elapsed))
 	_heavy_upgrade_grace_timer = 0.0
-	_flash_parry_ring(true)
+	_flash_parry_ring(false, &"heavy")
 	state_feedback.emit("重钟升格！（B+LB 熔金厚钟罩）", Color(1.0, 0.80, 0.24))
 
 
@@ -1082,6 +1112,29 @@ func get_active_parry_tier() -> StringName:
 	if _parry_tier == &"heavy":
 		return &"heavy"
 	return &"light"
+
+
+## 弹反失败（空挥）后的短后摇：水平急刹，空中仍受正常重力下落不浮空僵死，期间禁止攻击/再弹反/冲刺/起跳
+## 若玩家仍按住 B（黑铁球），保持 IRON_BALL 实体不误松开通风口/中断滚球，仅让头顶瓷钟歪斜暗灰提示小破绽
+func _process_parry_whiff_recovery(delta: float, keep_iron_ball: bool = false) -> void:
+	if keep_iron_ball:
+		if current_state != MoveState.IRON_BALL:
+			_enter_iron_ball()
+		if not _spend_energy(iron_drain * delta) or energy_exhausted:
+			_exit_iron_ball()
+		else:
+			_apply_collider_mode(true)
+			current_state = MoveState.IRON_BALL
+	else:
+		_apply_collider_mode(false)
+		current_state = MoveState.NORMAL
+	velocity.x = move_toward(velocity.x, 0.0, 36.0 * delta)
+	if not is_on_floor():
+		var fall_mult: float = iron_fall_mult if keep_iron_ball else 1.0
+		velocity += gravity_dir * gravity_strength * fall_mult * delta
+		velocity.y = maxf(velocity.y, -34.0 if keep_iron_ball else -26.0)
+	elif velocity.y < 0.0:
+		velocity.y = 0.0
 
 
 ## 轻 LB 接重冲失败后的短暂击退控制（确保稳定震飞约 4.0m）
@@ -1124,15 +1177,20 @@ func extend_pinball_rally(extra_sec: float = 1.0) -> void:
 		_pinball_rally_duration = minf(PINBALL_MAX_DURATION, _pinball_rally_duration + extra_sec)
 
 
-## 强制退出双向弹球狂欢态，平滑压回可操控速率
-func exit_pinball_rally() -> void:
+## 退出双向弹球狂欢态，平滑压回可操控速率并恢复 NORMAL 控制
+func exit_pinball_rally(by_release: bool = false) -> void:
 	if not _pinball_rally_active:
 		return
 	_pinball_rally_active = false
 	_pinball_rally_timer = 0.0
 	_rally_trail_timer = 0.0
-	if velocity.length() > 14.0:
-		velocity = velocity.normalized() * 14.0
+	if velocity.length() > 10.5:
+		velocity = velocity.normalized() * 10.5
+	_apply_collider_mode(false)
+	if current_state != MoveState.RESPAWN:
+		current_state = MoveState.NORMAL
+	if by_release:
+		state_feedback.emit("已松开 B，立刻停止弹球（Boss 继续乱弹！）", Color(0.76, 0.92, 0.98))
 
 
 func is_pinball_rally_active() -> bool:
@@ -1140,6 +1198,10 @@ func is_pinball_rally_active() -> bool:
 
 
 func _process_pinball_rally(delta: float, aim_input: Vector2) -> void:
+	# 双保险：哪怕外部直接调用，只要松开 B 就立刻停弹
+	if not Input.is_action_pressed(&"iron_ball"):
+		exit_pinball_rally(true)
+		return
 	_pinball_rally_timer += delta
 	if _pinball_rally_timer >= _pinball_rally_duration:
 		exit_pinball_rally()
@@ -1298,6 +1360,9 @@ func _enter_magnet(hit: Dictionary) -> void:
 	_jump_buffer_timer = 0.0
 	_coyote_timer = 0.0
 	_parry_window_timer = 0.0
+	_parry_tier = &""
+	_parry_hit_success = false
+	_parry_whiff_recovery_timer = 0.0
 	velocity = Vector3.ZERO
 	_apply_collider_mode(false)
 	floor_snap_length = 0.0
@@ -2175,8 +2240,8 @@ func _resolve_single_collision(collider_obj: Object, raw_normal: Vector3, contac
 					velocity.y = maxf(velocity.y, rej_vy)
 		return false
 
-	# 狂欢态撞任何实体墙体都保持高速弹性反弹（速率钳死 [12.0, 32.0]），不贴墙滑停
-	if _pinball_rally_active and (collider_obj is StaticBody3D) and not (collider_obj is WallSurface and (collider_obj as WallSurface).surface_kind == WallSurface.SurfaceKind.BRITTLE):
+	# 狂欢态仅在按住 B 时撞实体墙体保持高速弹性反弹（速率钳死 [12.0, 32.0]），松 B 绝不反弹
+	if _pinball_rally_active and Input.is_action_pressed(&"iron_ball") and (collider_obj is StaticBody3D) and not (collider_obj is WallSurface and (collider_obj as WallSurface).surface_kind == WallSurface.SurfaceKind.BRITTLE):
 		if _last_bounce_wall == collider_obj and _bounce_same_wall_cd > 0.0:
 			return true
 		var r_dir: Vector3 = pre_vel.bounce(n)
@@ -2207,6 +2272,11 @@ func _resolve_single_collision(collider_obj: Object, raw_normal: Vector3, contac
 			global_position += n * 0.08
 			if _parry_window_timer > 0.0:
 				_parry_window_timer = 0.0
+				_parry_tier = &""
+				_parry_hit_success = true
+				_parry_cooldown_timer = 0.0
+				_parry_whiff_recovery_timer = 0.0
+				_heavy_upgrade_grace_timer = 0.0
 				var reflected: Vector3 = pre_vel.bounce(n)
 				if reflected.length_squared() < 1.0 or reflected.dot(n) < 0.2 * reflected.length():
 					reflected = n
@@ -2332,6 +2402,11 @@ func _resolve_single_collision(collider_obj: Object, raw_normal: Vector3, contac
 			var is_perfect_bounce: bool = _parry_window_timer > 0.0
 			if is_perfect_bounce:
 				_parry_window_timer = 0.0
+				_parry_tier = &""
+				_parry_hit_success = true
+				_parry_cooldown_timer = 0.0
+				_parry_whiff_recovery_timer = 0.0
+				_heavy_upgrade_grace_timer = 0.0
 				clamped_speed = minf(clamped_speed * 1.20, wall.bounce_speed_max * 1.25)
 				_refill_normal_energy(24.0)
 				_flash_parry_ring(true)
@@ -2583,10 +2658,12 @@ func _trigger_light_vs_heavy_guard_break(enemy: Node3D) -> void:
 
 
 func _trigger_parry_success(enemy: Node3D = null, emit_hitstop: bool = true, parry_tier: StringName = &"light") -> void:
-	# 任一弹反成功：立刻清空窗口与冷却（0.0s）、回满 100% 蓝、解除力竭并 +1 爆槽！
+	# 任一弹反成功：绝对零后摇！立刻清空窗口、冷却、后摇（0.0s），回满 100% 蓝、解除力竭并 +1 爆槽！
 	_parry_window_timer = 0.0
 	_parry_tier = &""
 	_parry_cooldown_timer = 0.0
+	_parry_whiff_recovery_timer = 0.0
+	_parry_hit_success = true
 	_heavy_upgrade_grace_timer = 0.0
 	_air_dash_available = true
 	gain_overcharge(1)
@@ -2937,6 +3014,8 @@ func _start_respawn(msg: String) -> void:
 	_parry_window_timer = 0.0
 	_parry_tier = &""
 	_parry_cooldown_timer = 0.0
+	_parry_whiff_recovery_timer = 0.0
+	_parry_hit_success = false
 	_parry_elapsed = 0.0
 	_heavy_upgrade_grace_timer = 0.0
 	_guard_break_knock_timer = 0.0
@@ -3055,6 +3134,8 @@ func reset_for_playground(start_pos: Vector3) -> void:
 	_parry_window_timer = 0.0
 	_parry_tier = &""
 	_parry_cooldown_timer = 0.0
+	_parry_whiff_recovery_timer = 0.0
+	_parry_hit_success = false
 	_parry_elapsed = 0.0
 	_heavy_upgrade_grace_timer = 0.0
 	_guard_break_knock_timer = 0.0
@@ -3219,6 +3300,8 @@ func get_state_label_text() -> String:
 				base_text = "常态 · 待机"
 	if has_swallowed_projectile:
 		base_text += " · 吞弹瞄准中（松 LB / 按 Y·RB 反吐）"
+	if _parry_whiff_recovery_timer > 0.0:
+		base_text += " · 弹反空挥后摇"
 	if energy_exhausted:
 		base_text += " (力竭·静止回满)"
 	if is_regenerating:
@@ -3249,12 +3332,16 @@ func _update_visuals(delta: float) -> void:
 	if _magnet_ankle_arc_r != null:
 		_magnet_ankle_arc_r.visible = current_state == MoveState.MAGNET
 
-	# 身体金缮细腰环直接显示能量高低（常态与顶钟共用同一材质；弹反窗/缩钟弹反冲刺内亮金！）
+	# 身体金缮细腰环直接显示能量高低（常态与顶钟共用同一材质；整个弹反窗内都保持亮金，轻点 LB 也清晰可见！）
 	if _waist_ring_mat != null:
 		var ratio: float = clampf(normal_energy / maxf(1.0, max_normal_energy), 0.0, 1.0)
-		if in_parry_tuck or dash_parry_glow:
-			_waist_ring_mat.emission = Color(1.0, 0.90, 0.28)
-			_waist_ring_mat.emission_energy_multiplier = 3.2
+		if in_parry_tuck or dash_parry_glow or _parry_window_timer > 0.0:
+			_waist_ring_mat.emission = Color(1.0, 0.96, 0.72) if get_active_parry_tier() != &"heavy" else Color(1.0, 0.84, 0.22)
+			_waist_ring_mat.emission_energy_multiplier = 3.4
+		elif _parry_whiff_recovery_timer > 0.0:
+			# 弹反空挥后摇：金缮环短暂暗灰，提示小破绽
+			_waist_ring_mat.emission = Color(0.46, 0.44, 0.42)
+			_waist_ring_mat.emission_energy_multiplier = 0.25
 		elif energy_exhausted:
 			var pulse: float = 0.55 + 0.35 * sin(_anim_time * 6.0)
 			_waist_ring_mat.emission = Color(0.88, 0.30, 0.22)
@@ -3296,12 +3383,13 @@ func _update_visuals(delta: float) -> void:
 			else:
 				_iron_wobble_pivot.rotation.z -= (velocity.x * 1.65) * delta
 		if _iron_bell_cap != null:
-			# B+LB 重窗：钟沿位置压在 0.16（露出下方半颗黑铁球），同时亮出宽一圈熔金厚钟罩
-			var target_cap_y: float = 0.16 if in_heavy_shield else (-0.04 if in_parry_tuck else 0.36)
-			var target_cap_scale: Vector3 = Vector3(1.24, 1.18, 1.24) if in_parry_tuck else Vector3.ONE
+			# B+LB 重窗：钟沿位置压在 0.16（露出下方半颗黑铁球），同时亮出宽一圈熔金厚钟罩；空挥后摇则歪斜微晃
+			var whiff_iron: bool = _parry_whiff_recovery_timer > 0.0
+			var target_cap_y: float = 0.16 if in_heavy_shield else (-0.04 if in_parry_tuck else (0.30 if whiff_iron else 0.36))
+			var target_cap_scale: Vector3 = Vector3(1.24, 1.18, 1.24) if in_parry_tuck else (Vector3(1.06, 0.88, 1.06) if whiff_iron else Vector3.ONE)
 			_iron_bell_cap.position.y = lerpf(_iron_bell_cap.position.y, target_cap_y, minf(1.0, delta * 24.0))
 			_iron_bell_cap.scale = _iron_bell_cap.scale.lerp(target_cap_scale, minf(1.0, delta * 24.0))
-			var target_cap_tilt: float = 0.0 if in_parry_tuck else (sin(_wobble_time) * 0.14 if _wobble_time > 0.0 else clampf(-velocity.x * 0.012, -0.14, 0.14))
+			var target_cap_tilt: float = 0.0 if in_parry_tuck else ((-facing * 0.24 + sin(_anim_time * 32.0) * 0.12) if whiff_iron else (sin(_wobble_time) * 0.14 if _wobble_time > 0.0 else clampf(-velocity.x * 0.012, -0.14, 0.14)))
 			_iron_bell_cap.rotation.z = lerp_angle(_iron_bell_cap.rotation.z, target_cap_tilt, minf(1.0, delta * 16.0))
 	else:
 		if _heavy_bell_shield != null:
@@ -3311,16 +3399,21 @@ func _update_visuals(delta: float) -> void:
 			var target_rig_rot: float = atan2(-_magnet_normal.x, _magnet_normal.y) if current_state == MoveState.MAGNET else 0.0
 			_normal_rig.rotation.z = lerp_angle(_normal_rig.rotation.z, target_rig_rot, minf(1.0, delta * 14.0))
 
-		# 瓷钟罩变形：开伞向下外展成伞灯、缩钟压低护身(不变成黑球！)、常态饱满
+		# 瓷钟罩变形：开伞向下外展成伞灯、缩钟压低护身(不变成黑球！)、空挥后摇微歪收拢晃一下、常态饱满
 		if _bell_head != null:
 			var target_scale := Vector3.ONE
 			var target_y: float = 0.26
+			var target_rot_z: float = 0.0
 			if current_state == MoveState.GLIDE:
 				target_scale = Vector3(1.52, 0.70, 1.52)
 				target_y = 0.14
 			elif current_state == MoveState.JELLY:
 				target_scale = Vector3(1.36, 0.84, 1.36)
 				target_y = 0.30
+			elif _parry_whiff_recovery_timer > 0.0:
+				target_scale = Vector3(1.08, 0.86, 1.08)
+				target_y = 0.18
+				target_rot_z = -facing * 0.24 + sin(_anim_time * 32.0) * 0.12
 			elif is_tuck_only:
 				if in_parry_tuck:
 					target_scale = Vector3(1.26, 1.12, 1.26)
@@ -3333,6 +3426,7 @@ func _update_visuals(delta: float) -> void:
 				target_y = 0.08
 			_bell_head.scale = _bell_head.scale.lerp(target_scale, minf(1.0, delta * 18.0))
 			_bell_head.position.y = lerpf(_bell_head.position.y, target_y, minf(1.0, delta * 18.0))
+			_bell_head.rotation.z = lerp_angle(_bell_head.rotation.z, target_rot_z, minf(1.0, delta * 20.0))
 
 		# 纯缩钟(BELL_TUCK)弹反窗内把身体与双腿缩藏进瓷铃铛里；窗过后微微露出身子（绝不变黑铁球！）
 		var hide_limbs_in_tuck: bool = is_tuck_only and in_parry_tuck
@@ -3434,22 +3528,46 @@ func _update_visuals(delta: float) -> void:
 	_update_swallow_arrow_visual()
 
 
-func _flash_parry_ring(success: bool = false) -> void:
+func _flash_parry_ring(success: bool = false, tier: StringName = &"light") -> void:
 	if _parry_ring == null:
 		return
+	if _parry_ring_tween != null and _parry_ring_tween.is_valid():
+		_parry_ring_tween.kill()
 	_parry_ring.visible = true
-	_parry_ring.scale = Vector3.ONE * (0.7 if not success else 0.9)
 	var mat := _parry_ring.get_surface_override_material(0) as StandardMaterial3D
+	var target_s: float = 2.25
+	var dur: float = LIGHT_PARRY_WINDOW
+	if success:
+		_parry_ring.scale = Vector3.ONE * 0.9
+		if mat != null:
+			mat.albedo_color = Color(1.0, 0.92, 0.35, 0.96)
+		target_s = 3.4
+		dur = 0.34
+	elif tier == &"heavy":
+		_parry_ring.scale = Vector3.ONE * 0.8
+		if mat != null:
+			mat.albedo_color = Color(1.0, 0.78, 0.22, 0.94)
+		target_s = 2.55
+		dur = HEAVY_PARRY_WINDOW
+	elif tier == &"cooldown":
+		_parry_ring.scale = Vector3.ONE * 0.7
+		if mat != null:
+			mat.albedo_color = Color(0.72, 0.78, 0.88, 0.45)
+		target_s = 1.25
+		dur = 0.12
+	else:
+		# 轻弹反窗：醒目瓷白金光环，拉远全景镜头也一眼看清
+		_parry_ring.scale = Vector3.ONE * 0.78
+		if mat != null:
+			mat.albedo_color = Color(1.0, 0.96, 0.76, 0.94)
+		target_s = 2.25
+		dur = LIGHT_PARRY_WINDOW
+	_parry_ring_tween = create_tween()
+	_parry_ring_tween.set_parallel(true)
+	_parry_ring_tween.tween_property(_parry_ring, "scale", Vector3(target_s, target_s, 1.0), dur).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
 	if mat != null:
-		mat.albedo_color = Color(1.0, 0.92, 0.35, 0.95) if success else Color(1.0, 0.80, 0.25, 0.80)
-	var target_s: float = 3.2 if success else 1.85
-	var dur: float = 0.34 if success else 0.24
-	var tw := create_tween()
-	tw.set_parallel(true)
-	tw.tween_property(_parry_ring, "scale", Vector3(target_s, target_s, 1.0), dur).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
-	if mat != null:
-		tw.tween_property(mat, "albedo_color:a", 0.0, dur)
-	tw.chain().tween_callback(func() -> void: _parry_ring.visible = false)
+		_parry_ring_tween.tween_property(mat, "albedo_color:a", 0.0, dur)
+	_parry_ring_tween.chain().tween_callback(func() -> void: _parry_ring.visible = false)
 
 
 func _flash_jelly_ring(perfect: bool) -> void:

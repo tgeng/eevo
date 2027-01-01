@@ -612,13 +612,13 @@ func _build_visual_rig() -> void:
 	_hover_flame_r.visible = false
 	_body_pivot.add_child(_hover_flame_r)
 
-	# 13. 轻型甩尾/前铲扫击黄光警示弧（明示可被 0 耗蓝轻 LB 弹反！）
+	# 13. 轻型甩尾/前铲扫击黄光警示弧（长度对齐 3.21m 轻弹反判定半径，看见黄光就能稳弹反！）
 	_sweep_warn_arc = MeshInstance3D.new()
 	_sweep_warn_arc.name = "LightSweepWarnArc"
 	var sw_box := BoxMesh.new()
-	sw_box.size = Vector3(2.8, 0.85, 0.14)
+	sw_box.size = Vector3(2.4, 0.85, 0.14)
 	_sweep_warn_arc.mesh = sw_box
-	_sweep_warn_arc.position = Vector3(2.15, -0.10, 0.35)
+	_sweep_warn_arc.position = Vector3(1.85, -0.10, 0.35)
 	_sweep_warn_mat = StandardMaterial3D.new()
 	_sweep_warn_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	_sweep_warn_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
@@ -1001,13 +1001,15 @@ func _pick_next_attack() -> StringName:
 	return move_name
 
 
-## ── 1) 轻型前铲/甩尾横扫（&"light"，0 耗蓝轻 LB 直接弹反震晕 1.1s！）──
+## ── 1) 轻型前铲/甩尾横扫（&"light"，整个黄光预警 + 横扫全程可被 0 耗蓝轻 LB 弹反震晕 1.1s！）──
 func _start_tail_sweep_telegraph() -> void:
 	_face_player()
 	tail_sweep_count += 1
 	var dur: float = TAIL_SWEEP_TELEGRAPH_P1 if phase == 1 else TAIL_SWEEP_TELEGRAPH_P2
 	_enter_state(BossState.TAIL_SWEEP_TELEGRAPH, dur)
 	attack_weight = &"light"
+	is_parryable = true
+	is_telegraphing = true
 	velocity = Vector3.ZERO
 	if audio_chime != null:
 		audio_chime.play_beetle_steam_chug()
@@ -1017,14 +1019,15 @@ func _start_tail_sweep_telegraph() -> void:
 func _process_tail_sweep_telegraph(delta: float) -> void:
 	_state_timer -= delta
 	attack_weight = &"light"
+	is_parryable = true
+	is_telegraphing = true
 	global_position.y = move_toward(global_position.y, 0.0, 18.0 * delta)
 	velocity = Vector3.ZERO
-	is_parryable = _state_timer <= 0.36
-	is_telegraphing = is_parryable
 	if _state_timer <= 0.0:
 		_enter_state(BossState.TAIL_SWEEP_ACTIVE, TAIL_SWEEP_ACTIVE_DUR)
 		attack_weight = &"light"
 		is_parryable = true
+		is_telegraphing = true
 		velocity = Vector3(_facing * TAIL_SWEEP_SPEED, 0.0, 0.0)
 		if audio_chime != null:
 			audio_chime.play_whip_slash()
@@ -1034,6 +1037,7 @@ func _process_tail_sweep_active(delta: float) -> void:
 	_state_timer -= delta
 	attack_weight = &"light"
 	is_parryable = true
+	is_telegraphing = true
 	global_position.x = clampf(global_position.x + velocity.x * delta, ARENA_MIN_X, ARENA_MAX_X)
 	global_position.y = move_toward(global_position.y, 0.0, 18.0 * delta)
 	if _state_timer <= 0.0:
@@ -1110,17 +1114,13 @@ func _fire_barrage_rivet(idx: int, total: int) -> void:
 	orb.set_surface_override_material(0, mat)
 	proj.add_child(orb)
 
-	var spread_deg: float = 0.0
-	if total > 1:
-		var mid: float = float(total - 1) * 0.5
-		spread_deg = (float(idx) - mid) * 7.5
-	var dir := Vector3(_facing, 0.0, 0.0).rotated(Vector3.BACK, deg_to_rad(spread_deg * _facing))
-	if dir.y < -0.05:
-		dir.y = 0.0
-	dir = dir.normalized()
+	# 水平平飞且错层分布在 y = 0.90 ~ 1.25（站立/略跳高度），任何距离都能稳稳按 LB 吞弹真时停！
+	var height_t: float = 0.5 if total <= 1 else float(idx) / float(total - 1)
+	var spawn_y: float = global_position.y + lerpf(0.90, 1.25, height_t)
+	var dir := Vector3(_facing, 0.0, 0.0)
 
 	parent_node.add_child(proj)
-	proj.global_position = Vector3(global_position.x + _facing * 1.25, 1.38 + absf(float(idx) - 1.0) * 0.18, 0.0)
+	proj.global_position = Vector3(global_position.x + _facing * 1.25, spawn_y, 0.0)
 	proj.velocity = dir * RIVET_SPEED
 	if audio_chime != null:
 		audio_chime.play_beetle_steam_chug()
@@ -2137,7 +2137,7 @@ func _update_visuals(delta: float) -> void:
 		_sweep_warn_arc.visible = in_sweep_warn
 		if in_sweep_warn:
 			var pulse_s: float = 1.0 + 0.18 * sin(_anim_time * 28.0)
-			_sweep_warn_arc.scale = Vector3(1.15 if state == BossState.TAIL_SWEEP_ACTIVE else pulse_s, pulse_s, 1.0)
+			_sweep_warn_arc.scale = Vector3(1.08 if state == BossState.TAIL_SWEEP_ACTIVE else pulse_s, pulse_s, 1.0)
 			if _sweep_warn_mat != null:
 				_sweep_warn_mat.albedo_color = Color(1.0, 0.95, 0.36, 0.92 if state == BossState.TAIL_SWEEP_ACTIVE else 0.65)
 

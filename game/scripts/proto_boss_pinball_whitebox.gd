@@ -528,15 +528,11 @@ func _on_heavy_clash_started(_b_vel: Vector3, _p_vel: Vector3) -> void:
 	_refresh_meta_hud()
 
 
-## 主角对称弹射规则：仅按住 B（IRON_BALL / IRON_JET）才会被弹球机关弹射！
+## 主角对称弹射规则：仅按住 B（iron_ball）才会被弹球机关弹射，松 B 瞬间即停（防父节点先跑导致的 1 帧多弹）
 func is_player_bounceable() -> bool:
 	if player == null or player.current_state == EevoPlayer.MoveState.RESPAWN:
 		return false
-	return (
-		Input.is_action_pressed(&"iron_ball")
-		or player.current_state == EevoPlayer.MoveState.IRON_BALL
-		or player.current_state == EevoPlayer.MoveState.IRON_JET
-	)
+	return Input.is_action_pressed(&"iron_ball")
 
 
 ## ── 1. 构建 10 颗赤铜圆蘑菇撞柱（3 + 4 + 3）──
@@ -2543,7 +2539,7 @@ func _refresh_player_hud() -> void:
 	var oc_float: float = player.overcharge_energy / 100.0
 	overcharge_text.text = "爆槽 %.1f / %d" % [oc_float, player.overcharge_max]
 	if player.is_pinball_rally_active():
-		state_label.text = "状态：全景弹球狂欢！（按住 B 吃弹射）"
+		state_label.text = "状态：全景弹球狂欢！（松开 B 立刻停弹！）"
 	elif is_player_bounceable():
 		state_label.text = "状态：" + player.get_state_label_text() + "（可被弹射）"
 	else:
