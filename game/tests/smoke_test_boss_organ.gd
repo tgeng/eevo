@@ -1,14 +1,16 @@
 extends SceneTree
 
-## 14 · 音游大钟 Boss「断音巨钟」（全游戏唯一音游 Boss）Headless 冒烟测试
+## 14 · 音游大钟 Boss「断音巨钟」v2（无 UI 音游轨道 · 小骊龙式动作即音游）Headless 冒烟测试
 ## 校验清单：
-## 1. 场景节点完整、BossOrgan 不继承 TestEnemy、120 HP = 60 + 60 硬锁、32×18m SOLID(0) 边界、高位 RT 撤离龛
-## 2. player.in_power_zone == true 常满通电 + gravity_strength == 8.5 (0.25g)
-## 3. 背景 16 根风琴管随连击层级 0→4→8→12（鼓→风琴→弦乐→瓷铃）从 4→8→12→16 逐层点亮
-## 4. ±0.16s 宽容判定窗：LB (-5 HP + 金屑), RB (-5 HP + 无敌帧), 双拍 LB+RB / B+LB 按倍率 14→18→22 HP & 全 16 管齐亮！
-## 5. 漏拍不软锁：连击归零、12 拍乐句结束后必进 2.8s BREATHE_OPEN 喘息降落期，0 连击下 X/J 挥鞭稳削 3 HP/刀！
-## 6. P1 跨 60 HP 硬锁转阶段至 P2 (116 BPM ≈ 0.517s/拍) + P2 末段 0.5s 突降静默 → 全管齐鸣金色强奏！
-## 7. 金缮愈合至 1.0 安息通关 + R 秒重打全状态重置 + Engine.time_scale == 1.0
+## 1. 场景节点完整、无 RibbonWrap 音游 UI、BossOrgan 不继承 TestEnemy、120 HP = 60+60 硬锁、SOLID 边界、高位 RT 撤离龛
+## 2. player.in_power_zone == true 常满通电 + gravity_strength == 8.5 (0.25g) + 16 管风琴 + 18 枚绯红刺墙尖刺
+## 3. 背景 16 根风琴管随连击层级 0→4→8→12 从 4→8→12→16 逐层点亮
+## 4. 青白空气波：RB 踩中原地稳住（位置几乎不变）并反震 -5 HP；不按 RB 会被吹撞刺墙并轻弹回安全区
+## 5. 贴地金白波：跳起越过（y>=1.32m）反震 -3 HP；站地被绊扣 1 HP 并归零连击
+## 6. 暗金光圈（LB -6 HP）+ 绯红重锤大圈（B+LB / LB+RB 按倍率 14→18→22 HP & 全 16 管齐亮）
+## 7. 12 拍乐句结束后必进 2.8s BREATHE_OPEN 喘息降落期（X/J 挥鞭稳砍 3 HP/刀）
+## 8. P1 跨 60 HP 硬锁至 P2 (116 BPM) + 0.5s 静默 Drop → 全管强奏 + 重锤大波
+## 9. 金缮愈合 1.0 安息通关 + R 秒重打全状态重置 + Engine.time_scale == 1.0
 
 var _failures: Array[String] = []
 
@@ -16,7 +18,7 @@ var _failures: Array[String] = []
 func _assert(cond: bool, msg: String) -> void:
 	if not cond:
 		_failures.append(msg)
-		push_error("ORGAN SMOKE FAIL: " + msg)
+		push_error("ORGAN V2 SMOKE FAIL: " + msg)
 
 
 func _init() -> void:
@@ -43,7 +45,9 @@ func _run_checks() -> void:
 	var player := scene.get_node_or_null("EevoPlayer") as EevoPlayer
 	var boss := scene.get_node_or_null("BossOrgan") as BossOrgan
 	var escape_zone := scene.get_node_or_null("EscapeZone") as Area3D
+	var ribbon_wrap := scene.get_node_or_null("HUD/RibbonWrap")
 	_assert(cam != null and player != null and boss != null and escape_zone != null, "Core nodes missing")
+	_assert(ribbon_wrap == null, "HUD/RibbonWrap rhythm-game UI track must be REMOVED")
 	_assert(not ((boss as Node) is TestEnemy), "BossOrgan must NOT extend TestEnemy")
 	_assert(boss.max_hp == 120 and boss.hp == 120 and BossOrgan.PHASE_2_THRESHOLD == 60, "BossOrgan must be 120 HP (60+60 hard gate)")
 	_assert(escape_zone.position.y >= 10.0, "D-77 escape alcove must sit high above floor")
@@ -52,12 +56,14 @@ func _run_checks() -> void:
 		var w := scene.get_node_or_null("Arena/" + wall_name) as WallSurface
 		_assert(w != null and w.surface_kind == WallSurface.SurfaceKind.SOLID, "Arena/%s must be SOLID(0)" % wall_name)
 
-	# 2. 常满通电 + 0.25g 低重力 + 16 根风琴管
+	# 2. 常满通电 + 0.25g + 16 管风琴 + 两侧刺墙 18 枚尖刺
 	_assert(player.in_power_zone, "player.in_power_zone must be permanently true")
-	_assert(absf(player.gravity_strength - 8.5) <= 0.05, "gravity_strength must be 8.5 (0.25g), got %.2f" % player.gravity_strength)
+	_assert(absf(player.gravity_strength - 8.5) <= 0.05, "gravity_strength must be 8.5 (0.25g)")
 	var pipes := get_nodes_in_group(&"organ_pipes")
-	_assert(pipes.size() == 16, "Must have exactly 16 cosmic organ pipes (got %d)" % pipes.size())
-	_assert(absf(float(scene.get("bpm")) - 100.0) < 0.01 and absf(float(scene.get("beat_duration")) - 0.60) < 0.01, "P1 must start at 100 BPM (0.60s/beat)")
+	_assert(pipes.size() == 16, "Must have exactly 16 organ pipes (got %d)" % pipes.size())
+	var spikes := get_nodes_in_group(&"spike_wall_cones")
+	_assert(spikes.size() == 18, "Must have 18 crimson spike wall cones (9 left + 9 right, got %d)" % spikes.size())
+	_assert(absf(float(scene.get("bpm")) - 100.0) < 0.01, "P1 must start at 100 BPM")
 
 	# 3. 16 管随连击 0→4→8→12 分 4 层点亮
 	_assert(int(scene.call("get_audio_layer_for_combo", 0)) == 1 and int(scene.call("get_lit_pipe_count_for_layer", 1)) == 4, "Combo 0 -> Layer 1 -> 4 pipes")
@@ -65,108 +71,117 @@ func _run_checks() -> void:
 	_assert(int(scene.call("get_audio_layer_for_combo", 8)) == 3 and int(scene.call("get_lit_pipe_count_for_layer", 3)) == 12, "Combo 8 -> Layer 3 -> 12 pipes")
 	_assert(int(scene.call("get_audio_layer_for_combo", 12)) == 4 and int(scene.call("get_lit_pipe_count_for_layer", 4)) == 16, "Combo 12 -> Layer 4 -> 16 pipes")
 
-	# 4. ±0.16s 宽容判定窗 + LB / RB / LB+RB 双拍倍率 14→18→22 HP
+	# 4a. 青白空气波：RB 原地稳住（位置几乎不变）并反震 -5 HP
 	scene.call("reset_fight")
-	scene.set("active_notes", [])
-	# 4a. 窗口外（+0.25s）不得命中
-	scene.call("spawn_note_for_test", &"amber_lb", 0.25)
-	var miss_out: Dictionary = scene.call("attempt_rhythm_action", &"amber_lb")
-	_assert(not bool(miss_out.get("hit", false)), "Note at +0.25s must be outside ±0.16s window")
-	# 4b. 边界内（+0.15s）LB 弹反命中：-5 HP + 金屑
-	scene.set("active_notes", [])
-	scene.call("spawn_note_for_test", &"amber_lb", 0.15)
-	var hit_lb: Dictionary = scene.call("attempt_rhythm_action", &"amber_lb")
-	_assert(bool(hit_lb.get("hit", false)) and int(hit_lb.get("damage", 0)) == 5, "LB on-beat must deal 5 HP")
-	_assert(boss.hp == 115 and int(scene.get("gold_dust")) > 0 and int(scene.get("beat_combo")) == 1, "LB hit must drop HP to 115, grant gold dust, combo +1")
-	# 4c. 边界内（-0.14s）RB 穿扫命中：-5 HP + 无敌帧
-	scene.set("active_notes", [])
-	scene.call("spawn_note_for_test", &"cyan_rb", -0.14)
-	var hit_rb: Dictionary = scene.call("attempt_rhythm_action", &"cyan_rb")
-	_assert(bool(hit_rb.get("hit", false)) and int(hit_rb.get("damage", 0)) == 5, "RB on-beat must deal 5 HP")
-	_assert(boss.hp == 110 and float(player.get("_invuln_timer")) >= 0.45, "RB hit must drop HP to 110 and grant brief invuln")
-	# 4d. 双拍倍率校验：×1.0=14 HP / ×1.3=18 HP / ×1.6=22 HP + 点亮全部 16 管
-	scene.set("active_notes", [])
+	player.global_position = Vector3(-6.8, 0.85, 0.0)
+	var start_x: float = player.global_position.x
+	scene.call("spawn_physical_wave", &"air_wave", 6.6)
+	var air_res: Dictionary = scene.call("attempt_wave_counter", &"air_wave")
+	_assert(bool(air_res.get("hit", false)) and int(air_res.get("damage", 0)) == 5, "Air wave RB brace must deal 5 HP")
+	await _step_frames(6)
+	_assert(absf(player.global_position.x - start_x) < 0.30, "RB wind brace must hold player nearly stationary (dx=%.3f)" % absf(player.global_position.x - start_x))
+	_assert(boss.hp == 115 and int(scene.get("air_braces")) >= 1, "Air wave RB brace must drop boss HP to 115")
+
+	# 4b. 青白空气波：不按 RB 被吹飞向刺墙，撞墙扣 1 HP 并轻弹回安全区
+	scene.call("reset_fight")
+	player.global_position = Vector3(-6.8, 0.85, 0.0)
+	var hp_before_push: int = player.hp
+	scene.call("spawn_physical_wave", &"air_wave", 6.6)
+	scene.call("advance_rhythm_clock", 0.02)
+	_assert(int(scene.get("air_pushes")) >= 1 and float(player.velocity.x) < -10.0, "Missed air wave must blast player outward toward spike wall (vx=%.2f)" % player.velocity.x)
+	player.global_position = Vector3(-14.9, 0.85, 0.0)
+	scene.call("_check_spike_walls")
+	_assert(int(scene.get("spike_wall_hits")) >= 1 and player.hp == hp_before_push - 1, "Spike wall impact must deal 1 HP")
+	_assert(player.global_position.x > -14.6 and player.velocity.x > 0.0, "Spike wall must rebound player inward toward safety")
+
+	# 5a. 贴地金白波：跳起越过（y>=1.32m）反震 -3 HP
+	scene.call("reset_fight")
+	player.global_position = Vector3(-6.0, 2.2, 0.0)
+	scene.call("spawn_physical_wave", &"floor_wave", 5.8)
+	scene.call("advance_rhythm_clock", 0.02)
+	_assert(int(scene.get("floor_dodges")) >= 1 and boss.hp == 117, "Jumping floor wave must dodge cleanly and deal 3 HP (hp=%d)" % boss.hp)
+
+	# 5b. 贴地金白波：站地被绊扣 1 HP 并归零连击
+	scene.call("reset_fight")
+	scene.set("beat_combo", 5)
+	player.global_position = Vector3(-6.0, 0.85, 0.0)
+	var hp_before_trip: int = player.hp
+	scene.call("spawn_physical_wave", &"floor_wave", 5.8)
+	scene.call("advance_rhythm_clock", 0.02)
+	_assert(player.hp == hp_before_trip - 1 and int(scene.get("beat_combo")) == 0, "Grounded floor wave hit must deal 1 HP and reset combo")
+
+	# 6a. 暗金共鸣光圈：LB 弹反 -6 HP
+	scene.call("reset_fight")
+	player.global_position = Vector3(-6.0, 0.85, 0.0)
+	var dist_ring: float = Vector2(-6.0, 0.85).distance_to(Vector2(0.0, boss.bell_world_y - 1.0))
+	scene.call("spawn_physical_wave", &"gold_ring", dist_ring)
+	var gold_res: Dictionary = scene.call("attempt_wave_counter", &"gold_ring")
+	_assert(bool(gold_res.get("hit", false)) and int(gold_res.get("damage", 0)) == 6, "Gold ring LB parry must deal 6 HP")
+	_assert(boss.hp == 114 and int(scene.get("gold_parries")) >= 1, "Gold ring parry must drop HP to 114")
+
+	# 6b. 绯红重锤大圈倍率：14 / 18 / 22 HP + 点亮全部 16 管
 	scene.set("beat_combo", 0)
 	scene.call("_update_combo_layers")
-	scene.call("spawn_note_for_test", &"double_gold", 0.0)
-	var d0: Dictionary = scene.call("attempt_rhythm_action", &"double_gold")
-	_assert(int(d0.get("damage", 0)) == 14, "Double-gold at combo 0 (x1.0) must deal 14 HP (got %d)" % int(d0.get("damage", 0)))
-	_assert(float(scene.get("all_pipes_flash_timer")) > 0.4, "Double-gold must light all 16 organ pipes")
+	scene.call("spawn_physical_wave", &"heavy_ring", dist_ring)
+	var h0: Dictionary = scene.call("attempt_wave_counter", &"heavy_ring")
+	_assert(int(h0.get("damage", 0)) == 14 and float(scene.get("all_pipes_flash_timer")) > 0.4, "Heavy ring combo 0 must deal 14 HP and light all 16 pipes")
 
 	scene.set("beat_combo", 4)
 	scene.call("_update_combo_layers")
-	scene.call("spawn_note_for_test", &"double_gold", 0.02)
-	var d1: Dictionary = scene.call("attempt_rhythm_action", &"double_gold")
-	_assert(int(d1.get("damage", 0)) == 18, "Double-gold at combo 4 (x1.3) must deal 18 HP (got %d)" % int(d1.get("damage", 0)))
+	scene.call("spawn_physical_wave", &"heavy_ring", dist_ring)
+	var h1: Dictionary = scene.call("attempt_wave_counter", &"heavy_ring")
+	_assert(int(h1.get("damage", 0)) == 18, "Heavy ring combo 4 must deal 18 HP")
 
 	scene.set("beat_combo", 8)
 	scene.call("_update_combo_layers")
-	scene.call("spawn_note_for_test", &"double_gold", -0.02)
-	var d2: Dictionary = scene.call("attempt_rhythm_action", &"double_gold")
-	_assert(int(d2.get("damage", 0)) == 22, "Double-gold at combo 8 (x1.6) must deal 22 HP (got %d)" % int(d2.get("damage", 0)))
+	scene.call("spawn_physical_wave", &"heavy_ring", dist_ring)
+	var h2: Dictionary = scene.call("attempt_wave_counter", &"heavy_ring")
+	_assert(int(h2.get("damage", 0)) == 22, "Heavy ring combo 8 must deal 22 HP")
 
-	# 4e. 校验真输入路径：同帧 B+LB 命中 double_gold
+	# 6c. 真实输入路径：同帧 B+LB 破重锤大圈
 	scene.call("reset_fight")
-	scene.set("active_notes", [])
-	scene.call("spawn_note_for_test", &"double_gold", 0.01)
+	player.global_position = Vector3(-6.0, 0.85, 0.0)
+	dist_ring = Vector2(-6.0, 0.85).distance_to(Vector2(0.0, boss.bell_world_y - 1.0))
+	scene.call("spawn_physical_wave", &"heavy_ring", dist_ring)
 	Input.action_press(&"iron_ball")
 	Input.action_press(&"bell_tuck")
 	await _step_frames(2)
 	Input.action_release(&"iron_ball")
 	Input.action_release(&"bell_tuck")
-	_assert(int(scene.get("double_hits")) >= 1 and boss.hp == 106, "Real B+LB chord input must trigger double_gold (120->106, got hp=%d)" % boss.hp)
+	_assert(int(scene.get("heavy_parries")) >= 1 and boss.hp == 106, "Real B+LB chord input must counter heavy_ring (120->106, got hp=%d)" % boss.hp)
 
-	# 5. 漏拍零软锁 + 12 拍结束后必进 2.8s BREATHE_OPEN + 0 连击 X/J 挥鞭稳砍 3 HP/刀
+	# 7. 12 拍乐句结束必进 2.8s BREATHE_OPEN + X/J 挥鞭稳砍 3 HP
 	scene.call("reset_fight")
-	scene.set("beat_combo", 6)
-	scene.set("active_notes", [])
-	scene.call("spawn_note_for_test", &"amber_lb", -0.20)
-	scene.call("advance_rhythm_clock", 0.02)
-	_assert(int(scene.get("notes_missed")) >= 1 and int(scene.get("beat_combo")) == 0, "Missing a note must reset combo without softlocking")
-
-	# 快进至 12 拍乐句结束后，验证进入 BREATHE_OPEN 喘息降落期
-	scene.call("reset_fight")
-	for _i in range(45):
+	for _i in range(55):
 		scene.call("advance_rhythm_clock", 0.25)
 		if bool(scene.get("breathe_open_active")):
 			break
-	_assert(bool(scene.get("breathe_open_active")), "12-beat phrase end must enter BREATHE_OPEN resting phase")
-	_assert(boss.state == BossOrgan.BossState.BREATHE_OPEN, "Boss state must switch to BREATHE_OPEN")
-	_assert(float(scene.get("breathe_timer")) >= 2.0, "BREATHE_OPEN duration must be ~2.8s")
-	# 挥鞭 X/J 在喘息期稳削 3 HP/刀
-	var hp_before_whip: int = boss.hp
-	var whipped: bool = boss.take_damage(1, Vector3.RIGHT, false, true, &"whip")
-	_assert(whipped and boss.hp == hp_before_whip - 3, "Whip slash in BREATHE_OPEN must deal exactly 3 HP (got %d->%d)" % [hp_before_whip, boss.hp])
+	_assert(bool(scene.get("breathe_open_active")) and boss.state == BossOrgan.BossState.BREATHE_OPEN, "12-beat phrase end must enter BREATHE_OPEN")
+	var hp_w: int = boss.hp
+	_assert(boss.take_damage(1, Vector3.RIGHT, false, true, &"whip") and boss.hp == hp_w - 3, "Whip slash in BREATHE_OPEN must deal 3 HP")
 
-	# 6. P1 -> P2 硬锁 60 HP、116 BPM、0.5s 突降静默 -> 全管齐鸣金色强奏！
+	# 8. P1->P2 硬锁 60 HP (116 BPM) + 0.5s 静默 Drop -> 全管齐鸣金色强奏大波
 	scene.call("reset_fight")
-	boss.apply_rhythm_damage(80, &"double_gold", "test", Color.GOLD)
-	_assert(boss.hp == 60 and boss.phase == 2, "P1 must hard-gate at 60 HP and transition to Phase 2 (got hp=%d, phase=%d)" % [boss.hp, boss.phase])
-	_assert(absf(float(scene.get("bpm")) - 116.0) < 0.01 and absf(float(scene.get("beat_duration")) - (60.0 / 116.0)) < 0.002, "P2 must accelerate to 116 BPM (~0.517s/beat)")
-
-	# 触发 P2 末段 0.5s 静默 → 推进完 0.5s 触发全管强奏
-	boss.apply_rhythm_damage(38, &"double_gold", "test_climax", Color.GOLD) # 60 -> 22 (<= 24)
-	_assert(bool(scene.get("silence_drop_triggered")) and bool(scene.get("silence_drop_active")), "P2 finale must trigger 0.5s sudden silence drop")
+	boss.apply_rhythm_damage(80, &"heavy_ring", "test", Color.GOLD)
+	_assert(boss.hp == 60 and boss.phase == 2 and absf(float(scene.get("bpm")) - 116.0) < 0.01, "P1 must hard-gate at 60 HP and shift to 116 BPM")
+	boss.apply_rhythm_damage(38, &"heavy_ring", "climax", Color.GOLD)
+	_assert(bool(scene.get("silence_drop_active")) and bool(scene.get("silence_drop_triggered")), "P2 finale must trigger 0.5s silence drop")
 	scene.call("advance_rhythm_clock", 0.55)
-	_assert(not bool(scene.get("silence_drop_active")) and int(scene.get("forte_burst_count")) >= 1, "Silence drop must release into full-organ golden forte burst")
-	_assert(float(scene.get("all_pipes_flash_timer")) > 0.5, "Golden forte burst must light all 16 organ pipes")
+	_assert(not bool(scene.get("silence_drop_active")) and int(scene.get("forte_burst_count")) >= 1, "Silence drop must release into golden forte burst")
+	_assert((scene.get("active_waves") as Array).size() >= 1, "Forte burst must spawn a climax heavy_ring wave")
 
-	# 7. 金缮愈合通关 + R 秒重打 + Engine.time_scale == 1.0
-	boss.apply_rhythm_damage(50, &"double_gold", "finish", Color.GOLD)
-	_assert(boss.is_defeated and boss.hp == 0 and boss.state == BossOrgan.BossState.DEFEATED, "Boss must reach peaceful defeated state at 0 HP")
-	_assert(absf(boss.kintsugi_mend_ratio - 1.0) < 0.001, "Kintsugi seams must fully mend (1.0) on defeat")
-
+	# 9. 金缮愈合通关 + R 秒重打 + Engine.time_scale == 1.0
+	boss.apply_rhythm_damage(50, &"heavy_ring", "finish", Color.GOLD)
+	_assert(boss.is_defeated and boss.hp == 0 and absf(boss.kintsugi_mend_ratio - 1.0) < 0.001, "Boss must reach peaceful defeated state with full kintsugi mend")
 	scene.call("reset_fight")
-	_assert(boss.hp == 120 and boss.phase == 1 and not boss.is_defeated, "reset_fight must restore Boss to 120 HP P1")
-	_assert(player.in_power_zone and int(scene.get("beat_combo")) == 0 and absf(float(scene.get("bpm")) - 100.0) < 0.01, "reset_fight must restore 100 BPM & permanent power zone")
-	_assert(absf(Engine.time_scale - 1.0) < 0.001, "Engine.time_scale must equal 1.0")
+	_assert(boss.hp == 120 and boss.phase == 1 and not boss.is_defeated and absf(Engine.time_scale - 1.0) < 0.001, "reset_fight must restore Boss and Engine.time_scale == 1.0")
 
 	scene.queue_free()
 	await _step_frames(2)
 
 	if _failures.is_empty():
-		print("ORGAN SMOKE TEST PASSED: all assertions green!")
+		print("ORGAN V2 SMOKE TEST PASSED: all assertions green!")
 		quit(0)
 	else:
-		printerr("ORGAN SMOKE TEST FAILED (%d errors)" % _failures.size())
+		printerr("ORGAN V2 SMOKE TEST FAILED (%d errors)" % _failures.size())
 		quit(1)

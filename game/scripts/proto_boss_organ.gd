@@ -1,19 +1,23 @@
 extends Node3D
 
-## 14 · 音游大钟 Boss「断音巨钟」总控（全游戏唯一音游 Boss · D-20 / D-24）
+## 14 · 音游大钟 Boss「断音巨钟」总控（v2 · 无 UI 音游轨道 · 小骊龙式“动作即音游”）
 ## 场地：32m × 18m 星空管风琴大厅（X ∈ [-16, 16], Y ∈ [0, 18]）
+## - 彻底移除底部音游轨道 UI！一切节拍线索融进大钟蓄力、管风琴光束、程序合成音轨与物理声波。
+## - 两侧墙面设绯红带刺谐振墙（x = ±15.45）：不顶风就被青白空气波一路推撞扣血并轻弹回安全区！
+## - 四类真实 3D 全局物理声波（颜色 × 形状 × 声音一眼秒懂）：
+##   1. &"air_wave"   （青白空气波）：不按 RB 会被狂暴气浪推撞刺墙；踩拍按 RB 迎风冲刺抵消推力 = 原地不动！(-5 HP)
+##   2. &"floor_wave" （贴地金白波）：低矮地面涟漪波（小骊龙跳泉味），踩拍按 A 跳跃越过！(-3 HP)
+##   3. &"gold_ring"  （暗金共鸣环）：扩散大圆环，光环碰到瞬间按 LB 轻弹反震回大钟！(-6 HP)
+##   4. &"heavy_ring" （绯红重锤环）：钟口 D-83 双红激光蓄力 → B+LB 或 LB+RB 重破全 16 管齐亮！(-14/18/22 HP)
 ## - 低重力 0.25g（gravity_strength = 8.5）+ 常驻通电区（player.in_power_zone = true）
-## - 背景 16 根瓷白/黄铜巨型风琴管 + 教堂光束，随连击层级 0→4→8→12（鼓→风琴→弦乐→瓷铃）逐层点亮！
-## - 纯程序化分层合成节拍引擎（AudioStreamGenerator，零外部音频文件！）：
-##   P1 = 100 BPM (0.60s/拍) · P2 = 116 BPM (0.517s/拍) · P2 末段 0.5s 突降静默 → 全管齐鸣金色强奏！
-## - 宽容判定 ±0.16s：琥珀环 LB (-5 HP) / 青蓝折箭 RB (-5 HP + 瞬时无敌) / 双金星 LB+RB or B+LB (-14/18/22 HP 点亮全 16 管)
-## - 零软锁保障：每 12 拍乐句结束后必进 2.8s BREATHE_OPEN 喘息降落期，0 连击也能 X/J 挥鞭稳砍 3 HP/刀通关！
+## - 零软锁保障：每 12 拍乐句结束后必进 2.8s BREATHE_OPEN 喘息降落期，X/J 挥鞭稳砍 3 HP/刀！
 
 const HALL_MIN_X: float = -16.0
 const HALL_MAX_X: float = 16.0
 const HALL_HEIGHT: float = 18.0
+const SPIKE_WALL_X: float = 14.75
 const LOW_GRAVITY_STRENGTH: float = 8.5
-const PLAYER_START_POS := Vector3(-7.0, 0.85, 0.0)
+const PLAYER_START_POS := Vector3(-6.8, 0.85, 0.0)
 const ESCAPE_HOLD_DURATION: float = 0.60
 
 const PIPE_COUNT: int = 16
@@ -21,143 +25,55 @@ const BPM_P1: float = 100.0
 const BPM_P2: float = 116.0
 const BEAT_DUR_P1: float = 60.0 / BPM_P1
 const BEAT_DUR_P2: float = 60.0 / BPM_P2
-const HIT_WINDOW: float = 0.16
-const NOTE_LEAD_TIME: float = 1.90
 const CHORD_UPGRADE_GRACE: float = 0.085
 const PHRASE_BEATS: int = 12
 const BREATHE_DURATION: float = 2.80
 const SILENCE_DROP_DURATION: float = 0.50
 
+# 物理声波扩散速度与判定厚度（宽容 Ori 手感）
+const SPEED_AIR_P1: float = 10.5
+const SPEED_AIR_P2: float = 12.2
+const SPEED_FLOOR_P1: float = 9.4
+const SPEED_FLOOR_P2: float = 11.2
+const SPEED_GOLD_P1: float = 9.0
+const SPEED_GOLD_P2: float = 10.6
+const SPEED_HEAVY_P1: float = 8.4
+const SPEED_HEAVY_P2: float = 9.8
+
+const AIR_HIT_HALF_WIDTH: float = 1.65
+const FLOOR_HIT_HALF_WIDTH: float = 1.15
+const FLOOR_CLEAR_HEIGHT: float = 1.32
+const RING_HIT_HALF_WIDTH: float = 2.05
+const WAVE_MAX_RADIUS: float = 17.5
+
+const WIND_PUSH_SPEED: float = 22.0
+const WIND_PUSH_DURATION: float = 0.62
+const WIND_BRACE_DURATION: float = 0.28
+
 const MIX_RATE: float = 44100.0
 const MUSIC_BUFFER_LEN: float = 0.12
 
-# 12 拍乐句谱面（拍号 0..11），保证留白可读、节奏渐进
+# 12 拍动作乐句编排（先单一教学，再流畅连段，绝不无脑堆叠）
 const PHRASE_CHART_P1: Dictionary = {
-	0: &"amber_lb",
-	2: &"cyan_rb",
-	4: &"amber_lb",
-	6: &"cyan_rb",
-	8: &"double_gold",
-	10: &"amber_lb",
+	0: &"floor_wave",
+	2: &"air_wave",
+	4: &"gold_ring",
+	6: &"floor_wave",
+	8: &"air_wave",
+	10: &"heavy_ring",
 }
 const PHRASE_CHART_P2: Dictionary = {
-	0: &"amber_lb",
-	1: &"cyan_rb",
-	3: &"amber_lb",
-	5: &"double_gold",
-	6: &"cyan_rb",
-	8: &"amber_lb",
-	9: &"cyan_rb",
-	10: &"double_gold",
+	0: &"floor_wave",
+	1: &"floor_wave",
+	3: &"air_wave",
+	5: &"gold_ring",
+	6: &"heavy_ring",
+	8: &"floor_wave",
+	9: &"air_wave",
+	10: &"heavy_ring",
 }
 
 const LAYER_NAMES: Array[String] = ["鼓", "风琴", "弦乐", "瓷铃"]
-const LAYER_THRESHOLDS: Array[int] = [0, 4, 8, 12]
-
-# 音游水平轨道渲染组件（纯 Vector 矢量绘制，高锐度零贴图依赖；全强类型字段避免 const 反射）
-class BeatRibbonView extends Control:
-	var sys_font: Font = null
-	var lead_time: float = 1.90
-	var hit_window: float = 0.16
-	var breathe_duration: float = 2.80
-	var beat_duration: float = 0.60
-	var beat_phase: float = 0.0
-	var breathe_open_active: bool = false
-	var breathe_timer: float = 0.0
-	var silence_drop_active: bool = false
-	var active_notes: Array = []
-	var judge_popup_text: String = ""
-	var judge_popup_color: Color = Color(1.0, 0.88, 0.34)
-	var judge_popup_timer: float = 0.0
-
-	func _draw() -> void:
-		var w: float = size.x
-		var h: float = size.y
-		var reticle_x: float = 96.0
-		var center_y: float = h * 0.52
-		var track_right: float = w - 26.0
-		var track_span: float = maxf(120.0, track_right - reticle_x)
-		var pulse: float = maxf(0.0, 1.0 - beat_phase * 2.4)
-		var draw_font: Font = sys_font if sys_font != null else ThemeDB.fallback_font
-
-		# 背景玻璃条与主轨道线
-		draw_rect(Rect2(Vector2.ZERO, size), Color(0.04, 0.055, 0.095, 0.84), true)
-		draw_rect(Rect2(Vector2(1.0, 1.0), size - Vector2(2.0, 2.0)), Color(0.92, 0.74, 0.30, 0.55), false, 1.5)
-
-		if breathe_open_active:
-			var b_ratio: float = clampf(breathe_timer / maxf(0.01, breathe_duration), 0.0, 1.0)
-			draw_rect(Rect2(Vector2(14.0, 12.0), Vector2((w - 28.0) * b_ratio, h - 24.0)), Color(0.28, 0.88, 0.74, 0.24), true)
-			draw_string(draw_font, Vector2(w * 0.5 - 150.0, center_y + 6.0), "喘息破绽期 · 快靠近挥鞭 X/J (3 HP/刀!)", HORIZONTAL_ALIGNMENT_CENTER, 300.0, 16, Color(0.56, 1.0, 0.86))
-			return
-
-		if silence_drop_active:
-			draw_rect(Rect2(Vector2(14.0, 12.0), Vector2(w - 28.0, h - 24.0)), Color(0.92, 0.96, 1.0, 0.14), true)
-			draw_string(draw_font, Vector2(w * 0.5 - 110.0, center_y + 6.0), "静 默 蓄 鸣 ...", HORIZONTAL_ALIGNMENT_CENTER, 220.0, 18, Color(0.95, 0.97, 1.0))
-			return
-
-		# 主线与 ±0.16s 宽容判定窗口带
-		draw_line(Vector2(reticle_x - 36.0, center_y), Vector2(track_right, center_y), Color(0.85, 0.76, 0.52, 0.32), 2.0)
-		var win_px: float = (hit_window / maxf(0.1, lead_time)) * track_span
-		draw_rect(Rect2(Vector2(reticle_x - win_px, center_y - 24.0), Vector2(win_px * 2.0, 48.0)), Color(1.0, 0.84, 0.32, 0.16 + pulse * 0.10), true)
-
-		# 节拍竖刻度（让玩家直觉看到 BPM 流动）
-		var bd: float = maxf(0.2, beat_duration)
-		var t_tick: float = (1.0 - beat_phase) * bd
-		while t_tick <= lead_time:
-			var tx: float = reticle_x + (t_tick / maxf(0.1, lead_time)) * track_span
-			draw_line(Vector2(tx, center_y - 12.0), Vector2(tx, center_y + 12.0), Color(0.92, 0.82, 0.56, 0.22), 1.5)
-			t_tick += bd
-
-		# 金钟准星（判定点）
-		var ret_r: float = 21.0 + pulse * 4.5
-		draw_circle(Vector2(reticle_x, center_y), ret_r + 4.0, Color(1.0, 0.84, 0.28, 0.20 + pulse * 0.24))
-		draw_arc(Vector2(reticle_x, center_y), ret_r, 0.0, TAU, 36, Color(1.0, 0.86, 0.34, 0.96), 3.0)
-		draw_arc(Vector2(reticle_x, center_y), 9.0, 0.0, TAU, 20, Color(1.0, 0.94, 0.68, 0.85), 1.6)
-
-		# 绘制逼近的 3 种鲜明符号音符
-		for n in active_notes:
-			var dt_hit: float = float(n.get("time_until_hit", 0.0))
-			if dt_hit > lead_time + 0.12 or dt_hit < -hit_window - 0.15:
-				continue
-			var nx: float = reticle_x + (dt_hit / maxf(0.1, lead_time)) * track_span
-			var kind: StringName = StringName(n.get("kind", &"amber_lb"))
-			var in_win: bool = absf(dt_hit) <= hit_window
-			var pos := Vector2(nx, center_y)
-			if kind == &"amber_lb":
-				# 琥珀圆环 (LB)
-				var r: float = 17.5 if in_win else 15.5
-				draw_circle(pos, r, Color(0.28, 0.16, 0.04, 0.90))
-				draw_arc(pos, r, 0.0, TAU, 28, Color(1.0, 0.72, 0.18, 1.0), 4.0 if in_win else 3.2)
-				draw_string(draw_font, Vector2(nx - 14.0, center_y + 5.0), "LB", HORIZONTAL_ALIGNMENT_CENTER, 28.0, 12, Color(1.0, 0.90, 0.56))
-			elif kind == &"cyan_rb":
-				# 青蓝折箭 (RB)
-				var d: float = 18.0 if in_win else 16.0
-				var pts := PackedVector2Array([
-					Vector2(nx - d * 0.85, center_y - d * 0.85),
-					Vector2(nx + d * 0.95, center_y),
-					Vector2(nx - d * 0.85, center_y + d * 0.85),
-					Vector2(nx - d * 0.30, center_y),
-				])
-				draw_colored_polygon(pts, Color(0.24, 0.92, 1.0, 0.94))
-				draw_polyline(PackedVector2Array([pts[0], pts[1], pts[2], pts[3], pts[0]]), Color(0.86, 0.99, 1.0), 2.2)
-				draw_string(draw_font, Vector2(nx - 18.0, center_y + 5.0), "RB", HORIZONTAL_ALIGNMENT_CENTER, 32.0, 11, Color(0.04, 0.12, 0.18))
-			else:
-				# 双金星 (LB+RB / B+LB)
-				var outer_r: float = 23.0 if in_win else 20.5
-				var star_pts := PackedVector2Array()
-				for i in range(16):
-					var ang: float = float(i) * TAU / 16.0 - PI * 0.5
-					var rr: float = outer_r if i % 2 == 0 else outer_r * 0.48
-					star_pts.append(pos + Vector2(cos(ang) * rr, sin(ang) * rr))
-				draw_colored_polygon(star_pts, Color(1.0, 0.84, 0.24, 0.98))
-				star_pts.append(star_pts[0])
-				draw_polyline(star_pts, Color(1.0, 0.20, 0.16, 0.98), 2.8)
-				draw_string(draw_font, Vector2(nx - 26.0, center_y + 4.0), "LB+RB", HORIZONTAL_ALIGNMENT_CENTER, 52.0, 10, Color(0.18, 0.06, 0.04))
-
-		# 判定反馈浮字
-		if judge_popup_timer > 0.0 and judge_popup_text != "":
-			draw_string(draw_font, Vector2(reticle_x + 42.0, 20.0), judge_popup_text, HORIZONTAL_ALIGNMENT_LEFT, 360.0, 14, Color(judge_popup_color.r, judge_popup_color.g, judge_popup_color.b, clampf(judge_popup_timer * 2.0, 0.0, 1.0)))
-
 
 @onready var camera: Camera3D = $Camera3D
 @onready var hall_light: DirectionalLight3D = $DirectionalLight3D
@@ -175,7 +91,6 @@ class BeatRibbonView extends Control:
 @onready var layer_row: HBoxContainer = $HUD/TopLeft/Panel/VBox/LayerRow
 @onready var gold_dust_label: Label = $HUD/TopLeft/Panel/VBox/GoldDustLabel
 @onready var toast_label: Label = $HUD/TopLeft/Panel/VBox/ToastLabel
-@onready var ribbon_slot: Control = $HUD/RibbonWrap/RibbonSlot
 @onready var boss_hp_bar: ProgressBar = $HUD/BossBarWrap/Panel/VBox/HpBarWrap/BossHpBar
 @onready var boss_hp_text: Label = $HUD/BossBarWrap/Panel/VBox/HpBarWrap/BossHpText
 @onready var boss_phase_label: Label = $HUD/BossBarWrap/Panel/VBox/Header/PhaseLabel
@@ -200,21 +115,25 @@ var silence_drop_active: bool = false
 var silence_drop_timer: float = 0.0
 var silence_drop_triggered: bool = false
 var forte_burst_count: int = 0
-var active_notes: Array[Dictionary] = []
+
+var active_waves: Array[Dictionary] = []
 var last_judgement: StringName = &""
 var last_damage_dealt: int = 0
-var notes_hit: int = 0
-var notes_missed: int = 0
-var amber_hits: int = 0
-var cyan_hits: int = 0
-var double_hits: int = 0
+var air_braces: int = 0
+var air_pushes: int = 0
+var floor_dodges: int = 0
+var gold_parries: int = 0
+var heavy_parries: int = 0
+var spike_wall_hits: int = 0
+var waves_missed: int = 0
 
 var _beat_elapsed: float = 0.0
 var _beat_phase: float = 0.0
-var _next_note_id: int = 1
-var _spawned_beats: Dictionary = {}
-var _pending_chord_kind: StringName = &""
+var _next_wave_id: int = 1
+var _telegraph_kind: StringName = &""
+var _telegraph_strength: float = 0.0
 var _pending_chord_timer: float = 0.0
+var _pending_chord_action: StringName = &""
 var _prev_lb: bool = false
 var _prev_rb: bool = false
 var _prev_b: bool = false
@@ -222,26 +141,30 @@ var _prev_retry_down: bool = false
 var _player_in_escape_zone: bool = false
 var _escape_hold_timer: float = 0.0
 var _toast_timer: float = 0.0
-var _judge_popup_text: String = ""
-var _judge_popup_color: Color = Color(1.0, 0.88, 0.34)
-var _judge_popup_timer: float = 0.0
 var _shake_timer: float = 0.0
 var _shake_duration: float = 0.0
 var _shake_strength: float = 0.0
 var _anim_time: float = 0.0
 var _forte_flash_timer: float = 0.0
 
-# 16 根风琴管与教堂光束
+# 空气波推力 / RB 原地稳身物理状态
+var _wind_push_timer: float = 0.0
+var _wind_push_vel_x: float = 0.0
+var _wind_brace_timer: float = 0.0
+var _wind_brace_anchor_x: float = 0.0
+var _spike_glow_level: float = 0.25
+
+# 16 根风琴管 / 教堂光束 / 两侧刺墙材质
 var _pipe_mats: Array[StandardMaterial3D] = []
 var _pipe_meshes: Array[MeshInstance3D] = []
 var _pipe_glow_levels: Array[float] = []
 var _beam_mats: Array[StandardMaterial3D] = []
+var _spike_warn_mats: Array[StandardMaterial3D] = []
 var _rose_wheel: Node3D
-var _wave_vfx: Array[Dictionary] = []
+var _wave_fx_vfx: Array[Dictionary] = []
 var _dust_vfx: Array[Dictionary] = []
 var _hp_pips: Array[ColorRect] = []
 var _layer_chips: Array[Label] = []
-var _ribbon_view: BeatRibbonView
 var _sys_font: SystemFont
 
 # 程序化分层合成音频引擎
@@ -275,9 +198,9 @@ const CHIME_ARP: Array[float] = [587.33, 698.46, 880.00, 1046.50, 880.00, 698.46
 func _ready() -> void:
 	_sys_font = _create_cjk_system_font()
 	_build_cosmic_organ_hall()
+	_build_spike_hazard_walls()
 	_build_hp_pips()
 	_build_layer_chips()
-	_build_ribbon_view()
 	_apply_cjk_system_font()
 	_setup_music_synth()
 
@@ -315,11 +238,10 @@ func _ready() -> void:
 		camera.rotation = Vector3.ZERO
 		camera.fov = 42.0
 
-	_seed_initial_phrase_notes()
 	_update_combo_layers()
 	_refresh_player_hud()
 	_refresh_boss_hud()
-	_show_toast("14 · 音游大钟（唯一音游 · 常满通电 0.25g）：LB 弹波 · RB 穿扫 · LB+RB/B+LB 双拍重锤！", Color(1.0, 0.88, 0.34))
+	_show_toast("看波听拍！A 跳低波 · RB 顶青白气浪原地稳 · LB 弹金环 · B+LB/LB+RB 破红环", Color(1.0, 0.88, 0.34))
 
 
 func _exit_tree() -> void:
@@ -332,31 +254,11 @@ func _exit_tree() -> void:
 
 func _process(_delta: float) -> void:
 	_fill_music_buffer()
-	_sync_ribbon_view()
-
-
-func _sync_ribbon_view() -> void:
-	if _ribbon_view == null:
-		return
-	_ribbon_view.lead_time = NOTE_LEAD_TIME
-	_ribbon_view.hit_window = HIT_WINDOW
-	_ribbon_view.breathe_duration = BREATHE_DURATION
-	_ribbon_view.beat_duration = beat_duration
-	_ribbon_view.beat_phase = _beat_phase
-	_ribbon_view.breathe_open_active = breathe_open_active
-	_ribbon_view.breathe_timer = breathe_timer
-	_ribbon_view.silence_drop_active = silence_drop_active
-	_ribbon_view.active_notes = active_notes
-	_ribbon_view.judge_popup_text = _judge_popup_text
-	_ribbon_view.judge_popup_color = _judge_popup_color
-	_ribbon_view.judge_popup_timer = _judge_popup_timer
-	_ribbon_view.queue_redraw()
 
 
 func _physics_process(delta: float) -> void:
 	_anim_time += delta
 	_toast_timer = maxf(0.0, _toast_timer - delta)
-	_judge_popup_timer = maxf(0.0, _judge_popup_timer - delta)
 	all_pipes_flash_timer = maxf(0.0, all_pipes_flash_timer - delta)
 	_forte_flash_timer = maxf(0.0, _forte_flash_timer - delta)
 	if _toast_timer <= 0.0 and toast_label != null and toast_label.text != "":
@@ -379,23 +281,25 @@ func _physics_process(delta: float) -> void:
 	else:
 		_escape_hold_timer = 0.0
 
-	# 确保常驻通电 + 低重力
+	# 常驻通电 + 低重力
 	if player != null:
 		if not player.in_power_zone:
 			player.set_in_power_zone(true)
 		if absf(player.gravity_strength - LOW_GRAVITY_STRENGTH) > 0.05:
 			player.gravity_strength = LOW_GRAVITY_STRENGTH
 
-	_poll_rhythm_input(delta)
+	_poll_action_input(delta)
+	_apply_wind_physics(delta)
 	advance_rhythm_clock(delta)
-	_tick_wave_vfx(delta)
+	_check_spike_walls()
+	_tick_wave_fx_vfx(delta)
 	_tick_dust_vfx(delta)
 	_update_organ_visuals(delta)
 	_update_camera_shake(delta)
 	_refresh_boss_hud()
 
 
-## 对外暴露的节拍推进函数（真实帧与 headless 冒烟测试共用同一套逻辑！）
+## ── 对外暴露的节拍与物理声波推进（真实帧与 headless 冒烟测试 100% 同路径）──
 func advance_rhythm_clock(delta: float) -> void:
 	if boss != null and boss.is_defeated:
 		_beat_phase = fposmod(_beat_phase + delta / BEAT_DUR_P1, 1.0)
@@ -417,10 +321,11 @@ func advance_rhythm_clock(delta: float) -> void:
 			if audio_chime != null:
 				audio_chime.play_jackpot_chime()
 			_spawn_gold_dust_burst(20)
-			_show_toast("★ 全管齐鸣！金色强奏！", Color(1.0, 0.90, 0.36))
+			spawn_physical_wave(&"heavy_ring")
+			_show_toast("★ 全管齐鸣！金色强奏大波来袭 — B+LB / LB+RB 破之！", Color(1.0, 0.90, 0.36))
 		return
 
-	# 喘息降落期（零软锁保障：无伤害、无音符判定，X/J 挥鞭稳砍 3 HP！）
+	# 喘息降落期（零软锁保障：无声波、无刺墙威胁，X/J 挥鞭稳砍 3 HP！）
 	if breathe_open_active:
 		breathe_timer -= delta
 		_beat_phase = fposmod(_beat_phase + delta / beat_duration, 1.0)
@@ -430,42 +335,580 @@ func advance_rhythm_clock(delta: float) -> void:
 			_exit_breathe_open()
 		return
 
-	# 推进节拍钟与乐句
+	# 推进节拍钟
 	_beat_elapsed += delta
 	while _beat_elapsed >= beat_duration:
 		_beat_elapsed -= beat_duration
 		_on_beat_tick()
 	_beat_phase = clampf(_beat_elapsed / beat_duration, 0.0, 1.0)
 
-	# 推进所有在途音符 & 检查漏拍 & 驱动 Boss 预告
-	var best_tele_kind: StringName = &""
-	var best_tele_strength: float = 0.0
-	var idx: int = active_notes.size() - 1
-	while idx >= 0:
-		var note: Dictionary = active_notes[idx]
-		var dt_hit: float = float(note["time_until_hit"]) - delta
-		note["time_until_hit"] = dt_hit
-		active_notes[idx] = note
-
-		if dt_hit >= 0.0 and dt_hit <= beat_duration * 1.45:
-			var s: float = clampf(1.0 - dt_hit / (beat_duration * 1.45), 0.0, 1.0)
-			if s > best_tele_strength:
-				best_tele_strength = s
-				best_tele_kind = StringName(note["kind"])
-
-		if dt_hit < -HIT_WINDOW:
-			var missed_kind: StringName = StringName(note["kind"])
-			active_notes.remove_at(idx)
-			_on_note_missed(missed_kind)
-		idx -= 1
+	# 驱动 Boss 蓄力预告（提前 1 拍预警下一波的颜色/形态）
+	var chart: Dictionary = PHRASE_CHART_P2 if (boss != null and boss.phase == 2) else PHRASE_CHART_P1
+	if phrase_beat_index < PHRASE_BEATS and chart.has(phrase_beat_index):
+		_telegraph_kind = StringName(chart[phrase_beat_index])
+		_telegraph_strength = clampf(_beat_phase * 1.15, 0.0, 1.0)
+	else:
+		_telegraph_kind = &""
+		_telegraph_strength = 0.0
 
 	if boss != null:
 		boss.set_beat_pulse(_beat_phase, audio_layer, beat_combo)
-		boss.set_telegraph(best_tele_kind, best_tele_strength)
+		boss.set_telegraph(_telegraph_kind, _telegraph_strength)
 
-	# 乐句 12 拍全部播完且场上无在途音符 → 进入 2.8s BREATHE_OPEN！
-	if phrase_beat_index >= PHRASE_BEATS and active_notes.is_empty():
+	# 推进全部真实 3D 物理声波
+	_tick_physical_waves(delta)
+
+	# 乐句 12 拍全部播完且场上声波清空 → 进入 2.8s BREATHE_OPEN！
+	if phrase_beat_index >= PHRASE_BEATS and active_waves.is_empty():
 		enter_breathe_open(BREATHE_DURATION)
+
+
+func _on_beat_tick() -> void:
+	_synth_beat_env = 1.0
+	if phrase_beat_index % 2 == 0:
+		_synth_kick_env = 1.0
+	if phrase_beat_index % 4 == 0:
+		_synth_chord_idx = (_synth_chord_idx + 1) % CHORD_FREQS.size()
+
+	var chart: Dictionary = PHRASE_CHART_P2 if (boss != null and boss.phase == 2) else PHRASE_CHART_P1
+	if phrase_beat_index < PHRASE_BEATS and chart.has(phrase_beat_index):
+		var kind: StringName = StringName(chart[phrase_beat_index])
+		spawn_physical_wave(kind)
+
+	phrase_beat_index += 1
+
+
+## 生成一道真实的 3D 全局扩散物理声波（颜色 × 形状 × 物理碰撞）
+func spawn_physical_wave(kind: StringName, start_radius: float = -1.0) -> Dictionary:
+	var is_p2: bool = boss != null and boss.phase == 2
+	var origin_y: float = boss.bell_world_y - 0.8 if boss != null else 5.8
+	var speed: float = SPEED_GOLD_P1
+	var r0: float = 1.6 if start_radius < 0.0 else start_radius
+	var nodes: Array[Node3D] = []
+	var mats: Array[StandardMaterial3D] = []
+
+	match kind:
+		&"air_wave":
+			speed = SPEED_AIR_P2 if is_p2 else SPEED_AIR_P1
+			origin_y = 3.2
+			# 左右对称高大青白弧形气墙（清晰传递“横向强风推人！”）
+			for side in [-1.0, 1.0]:
+				var wall := MeshInstance3D.new()
+				var bm := BoxMesh.new()
+				bm.size = Vector3(0.55, 6.6, 1.8)
+				wall.mesh = bm
+				var mat := StandardMaterial3D.new()
+				mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+				mat.albedo_color = Color(0.58, 0.96, 1.0, 0.72)
+				mat.emission_enabled = true
+				mat.emission = Color(0.32, 0.90, 1.0)
+				mat.emission_energy_multiplier = 2.8
+				wall.material_override = mat
+				wall.position = Vector3(side * r0, origin_y, 0.25)
+				wall.rotation = Vector3(0.0, 0.0, side * -0.14)
+				add_child(wall)
+				nodes.append(wall)
+				mats.append(mat)
+				# 气浪前沿亮刃
+				var crest := MeshInstance3D.new()
+				var cm := BoxMesh.new()
+				cm.size = Vector3(0.22, 7.2, 2.0)
+				crest.mesh = cm
+				var cmat := StandardMaterial3D.new()
+				cmat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+				cmat.albedo_color = Color(0.92, 1.0, 1.0, 0.90)
+				cmat.emission_enabled = true
+				cmat.emission = Color(0.76, 0.98, 1.0)
+				cmat.emission_energy_multiplier = 3.6
+				crest.material_override = cmat
+				crest.position = Vector3(side * 0.28, 0.0, 0.0)
+				wall.add_child(crest)
+				mats.append(cmat)
+
+		&"floor_wave":
+			speed = SPEED_FLOOR_P2 if is_p2 else SPEED_FLOOR_P1
+			origin_y = 0.44
+			# 贴地金白涟漪波（齐膝高，小骊龙跳泉味！）
+			for side in [-1.0, 1.0]:
+				var ripple := MeshInstance3D.new()
+				var rm := BoxMesh.new()
+				rm.size = Vector3(1.15, 0.88, 1.9)
+				ripple.mesh = rm
+				var mat := StandardMaterial3D.new()
+				mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+				mat.albedo_color = Color(1.0, 0.96, 0.80, 0.90)
+				mat.emission_enabled = true
+				mat.emission = Color(1.0, 0.90, 0.52)
+				mat.emission_energy_multiplier = 3.0
+				ripple.material_override = mat
+				ripple.position = Vector3(side * r0, origin_y, 0.35)
+				add_child(ripple)
+				nodes.append(ripple)
+				mats.append(mat)
+
+		&"gold_ring":
+			speed = SPEED_GOLD_P2 if is_p2 else SPEED_GOLD_P1
+			origin_y = boss.bell_world_y - 1.0 if boss != null else 5.2
+			# 厚实暗金共鸣圆环
+			var ring := MeshInstance3D.new()
+			var tm := TorusMesh.new()
+			tm.inner_radius = 0.88
+			tm.outer_radius = 1.04
+			tm.rings = 48
+			tm.ring_segments = 12
+			ring.mesh = tm
+			var mat := StandardMaterial3D.new()
+			mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+			mat.albedo_color = Color(1.0, 0.78, 0.24, 0.94)
+			mat.emission_enabled = true
+			mat.emission = Color(1.0, 0.72, 0.18)
+			mat.emission_energy_multiplier = 3.4
+			ring.material_override = mat
+			ring.position = Vector3(0.0, origin_y, 0.45)
+			ring.rotation = Vector3(PI * 0.5, 0.0, 0.0)
+			ring.scale = Vector3(r0, r0, 1.0)
+			add_child(ring)
+			nodes.append(ring)
+			mats.append(mat)
+
+		&"heavy_ring":
+			speed = SPEED_HEAVY_P2 if is_p2 else SPEED_HEAVY_P1
+			origin_y = boss.bell_world_y - 1.0 if boss != null else 5.2
+			# 金红双层重锤光圈（D-83 红激光蓄力大招！）
+			for li in range(2):
+				var ring := MeshInstance3D.new()
+				var tm := TorusMesh.new()
+				tm.inner_radius = 0.84 if li == 0 else 0.96
+				tm.outer_radius = 1.02 if li == 0 else 1.08
+				tm.rings = 48
+				tm.ring_segments = 12
+				ring.mesh = tm
+				var mat := StandardMaterial3D.new()
+				mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+				var col: Color = Color(1.0, 0.24, 0.18, 0.96) if li == 0 else Color(1.0, 0.86, 0.26, 0.96)
+				mat.albedo_color = col
+				mat.emission_enabled = true
+				mat.emission = Color(col.r, col.g, col.b)
+				mat.emission_energy_multiplier = 4.0
+				ring.material_override = mat
+				ring.position = Vector3(0.0, origin_y, 0.50 + float(li) * 0.08)
+				ring.rotation = Vector3(PI * 0.5, 0.0, 0.0)
+				ring.scale = Vector3(r0, r0, 1.0)
+				add_child(ring)
+				nodes.append(ring)
+				mats.append(mat)
+
+	if boss != null:
+		boss.trigger_clapper_strike(kind)
+
+	var wave := {
+		"id": _next_wave_id,
+		"kind": kind,
+		"radius": r0,
+		"speed": speed,
+		"origin_y": origin_y,
+		"resolved": false,
+		"passed_player": false,
+		"nodes": nodes,
+		"mats": mats,
+	}
+	_next_wave_id += 1
+	active_waves.append(wave)
+	return wave
+
+
+func _tick_physical_waves(delta: float) -> void:
+	var has_air_wave: bool = false
+	var idx: int = active_waves.size() - 1
+	while idx >= 0:
+		var w: Dictionary = active_waves[idx]
+		var kind: StringName = StringName(w["kind"])
+		var r: float = float(w["radius"]) + float(w["speed"]) * delta
+		w["radius"] = r
+
+		if kind == &"air_wave":
+			has_air_wave = true
+
+		# 同步 3D 网格位置/缩放
+		_sync_wave_visuals(w)
+
+		# 实时碰撞/躲避检测
+		if not bool(w["resolved"]) and player != null and boss != null and not boss.is_defeated:
+			_check_passive_wave_collision(w)
+
+		if r >= WAVE_MAX_RADIUS:
+			_free_wave_nodes(w)
+			active_waves.remove_at(idx)
+		else:
+			active_waves[idx] = w
+		idx -= 1
+
+	var target_spike_glow: float = 0.95 if (has_air_wave or _telegraph_kind == &"air_wave") else 0.25
+	_spike_glow_level = lerpf(_spike_glow_level, target_spike_glow, minf(1.0, delta * 7.0))
+
+
+func _sync_wave_visuals(w: Dictionary) -> void:
+	var kind: StringName = StringName(w["kind"])
+	var r: float = float(w["radius"])
+	var origin_y: float = float(w["origin_y"])
+	var alpha: float = clampf(1.0 - maxf(0.0, r - 11.5) / 6.0, 0.0, 1.0)
+	var nodes: Array = w["nodes"]
+	var mats: Array = w["mats"]
+
+	if kind == &"air_wave" or kind == &"floor_wave":
+		for i in range(nodes.size()):
+			var side: float = -1.0 if i == 0 else 1.0
+			var n := nodes[i] as Node3D
+			if is_instance_valid(n):
+				n.position = Vector3(side * r, origin_y, n.position.z)
+	else:
+		for n_raw in nodes:
+			var n := n_raw as Node3D
+			if is_instance_valid(n):
+				n.scale = Vector3(r, r, 1.0)
+
+	for m_raw in mats:
+		var m := m_raw as StandardMaterial3D
+		if m != null:
+			m.albedo_color.a = alpha * (0.76 if kind == &"air_wave" else 0.94)
+
+
+func _check_passive_wave_collision(w: Dictionary) -> void:
+	var kind: StringName = StringName(w["kind"])
+	var r: float = float(w["radius"])
+	var px: float = player.global_position.x
+	var py: float = player.global_position.y
+	var abs_x: float = absf(px)
+
+	match kind:
+		&"floor_wave":
+			# 贴地金白涟漪波：扫到玩家脚下时若在空中则视为成功跃过（小骊龙跳泉！）
+			if absf(r - abs_x) <= FLOOR_HIT_HALF_WIDTH:
+				w["passed_player"] = true
+				if py >= FLOOR_CLEAR_HEIGHT:
+					w["resolved"] = true
+					_reward_floor_dodge()
+				else:
+					w["resolved"] = true
+					_punish_floor_hit()
+			elif bool(w["passed_player"]) and r > abs_x + FLOOR_HIT_HALF_WIDTH:
+				w["resolved"] = true
+
+		&"air_wave":
+			# 青白空气波：扫过身体时没处于 RB 顶风稳身状态 → 猛推向绯红刺墙！
+			if absf(r - abs_x) <= AIR_HIT_HALF_WIDTH:
+				if _wind_brace_timer > 0.0:
+					w["resolved"] = true
+					_reward_air_brace()
+				else:
+					w["resolved"] = true
+					_punish_air_push(1.0 if px >= 0.0 else -1.0)
+
+		&"gold_ring":
+			var dist: float = _player_distance_to_wave_center(w)
+			if r >= dist + RING_HIT_HALF_WIDTH * 0.55:
+				w["resolved"] = true
+				_punish_ring_hit(&"gold_ring")
+
+		&"heavy_ring":
+			var dist_h: float = _player_distance_to_wave_center(w)
+			if r >= dist_h + RING_HIT_HALF_WIDTH * 0.55:
+				w["resolved"] = true
+				_punish_ring_hit(&"heavy_ring")
+
+
+func _player_distance_to_wave_center(w: Dictionary) -> float:
+	if player == null:
+		return 99.0
+	var p := Vector2(player.global_position.x, player.global_position.y)
+	var c := Vector2(0.0, float(w["origin_y"]))
+	return p.distance_to(c)
+
+
+## ── 实时输入监听（RB 顶风 / LB 弹金环 / B+LB 或 LB+RB 破红环）──
+func _poll_action_input(delta: float) -> void:
+	var hold_lb: bool = Input.is_action_pressed(&"bell_tuck")
+	var hold_rb: bool = Input.is_action_pressed(&"dash_jet")
+	var hold_b: bool = Input.is_action_pressed(&"iron_ball")
+
+	var just_lb: bool = Input.is_action_just_pressed(&"bell_tuck") or (hold_lb and not _prev_lb)
+	var just_rb: bool = Input.is_action_just_pressed(&"dash_jet") or (hold_rb and not _prev_rb)
+	var just_b: bool = Input.is_action_just_pressed(&"iron_ball") or (hold_b and not _prev_b)
+
+	_prev_lb = hold_lb
+	_prev_rb = hold_rb
+	_prev_b = hold_b
+
+	if breathe_open_active or silence_drop_active or (boss != null and boss.is_defeated):
+		_pending_chord_action = &""
+		_pending_chord_timer = 0.0
+		return
+
+	# 处理 85ms 合按容错窗（B+LB 或 LB+RB）
+	if _pending_chord_timer > 0.0:
+		_pending_chord_timer -= delta
+		if (hold_lb and hold_rb) or (hold_b and hold_lb):
+			_pending_chord_action = &""
+			_pending_chord_timer = 0.0
+			attempt_wave_counter(&"heavy_ring")
+			return
+		elif _pending_chord_timer <= 0.0:
+			var fallback: StringName = _pending_chord_action
+			_pending_chord_action = &""
+			attempt_wave_counter(fallback)
+			return
+
+	# 同帧双按：立即触发绯红重锤大圈反击！
+	if (just_lb and (hold_rb or hold_b)) or (just_rb and hold_lb) or (just_b and hold_lb):
+		_pending_chord_action = &""
+		_pending_chord_timer = 0.0
+		attempt_wave_counter(&"heavy_ring")
+		return
+
+	if just_rb:
+		# 正在被吹飞时按 RB 也能瞬间刹车挣脱！
+		if _wind_push_timer > 0.0:
+			_start_wind_brace()
+		if _is_wave_in_window(&"heavy_ring"):
+			_pending_chord_action = &"air_wave"
+			_pending_chord_timer = CHORD_UPGRADE_GRACE
+		else:
+			attempt_wave_counter(&"air_wave")
+	elif just_lb:
+		if _is_wave_in_window(&"heavy_ring"):
+			_pending_chord_action = &"gold_ring"
+			_pending_chord_timer = CHORD_UPGRADE_GRACE
+		else:
+			attempt_wave_counter(&"gold_ring")
+
+
+func _is_wave_in_window(kind: StringName) -> bool:
+	if player == null:
+		return false
+	for w in active_waves:
+		if bool(w["resolved"]) or StringName(w["kind"]) != kind:
+			continue
+		var r: float = float(w["radius"])
+		var target_r: float = absf(player.global_position.x) if (kind == &"air_wave" or kind == &"floor_wave") else _player_distance_to_wave_center(w)
+		var half_w: float = AIR_HIT_HALF_WIDTH + 0.65 if kind == &"air_wave" else RING_HIT_HALF_WIDTH + 0.65
+		if absf(r - target_r) <= half_w:
+			return true
+	return false
+
+
+## 统一声波反制接口（真实操作 & headless 冒烟测试 100% 同路径）
+func attempt_wave_counter(action_kind: StringName) -> Dictionary:
+	if boss == null or player == null or boss.is_defeated or breathe_open_active or silence_drop_active:
+		return {"hit": false, "reason": &"inactive", "damage": 0}
+
+	var best_idx: int = -1
+	var best_dist: float = INF
+	for i in range(active_waves.size()):
+		var w: Dictionary = active_waves[i]
+		if bool(w["resolved"]) or StringName(w["kind"]) != action_kind:
+			continue
+		var r: float = float(w["radius"])
+		var target_r: float = absf(player.global_position.x) if action_kind == &"air_wave" else _player_distance_to_wave_center(w)
+		var half_w: float = (AIR_HIT_HALF_WIDTH + 0.85) if action_kind == &"air_wave" else (RING_HIT_HALF_WIDTH + 0.85)
+		var diff: float = absf(r - target_r)
+		if diff <= half_w and diff < best_dist:
+			best_dist = diff
+			best_idx = i
+
+	if best_idx < 0:
+		return {"hit": false, "reason": &"out_of_range", "damage": 0}
+
+	var hit_wave: Dictionary = active_waves[best_idx]
+	hit_wave["resolved"] = true
+	active_waves[best_idx] = hit_wave
+
+	var dmg: int = 0
+	var applied: int = 0
+	match action_kind:
+		&"air_wave":
+			_start_wind_brace()
+			dmg = BossOrgan.AIR_COUNTER_DAMAGE
+			applied = _reward_air_brace()
+
+		&"gold_ring":
+			gold_parries += 1
+			beat_combo += 1
+			max_combo = maxi(max_combo, beat_combo)
+			_update_combo_layers()
+			var dust_g: int = 5 + audio_layer * 2
+			gold_dust += dust_g
+			dmg = BossOrgan.AMBER_COUNTER_DAMAGE
+			applied = boss.apply_rhythm_damage(dmg, &"gold_ring", "-%d 弹环反震!" % dmg, Color(1.0, 0.78, 0.24))
+			_spawn_wave_fx(Color(1.0, 0.74, 0.18), 1.4, 8.8, 0.36, boss.bell_world_y - 1.0)
+			_spawn_gold_dust_burst(8)
+			if audio_chime != null:
+				audio_chime.play_parry_ding()
+			_show_toast("弹反成功! LB -%d · +%d金屑" % [dmg, dust_g], Color(1.0, 0.84, 0.28))
+			last_judgement = &"gold_parry"
+
+		&"heavy_ring":
+			heavy_parries += 1
+			var mult: float = get_combo_multiplier(beat_combo)
+			dmg = int(roundf(float(BossOrgan.DOUBLE_BASE_DAMAGE) * mult))
+			beat_combo += 2
+			max_combo = maxi(max_combo, beat_combo)
+			_update_combo_layers()
+			all_pipes_flash_timer = 0.78
+			var dust_h: int = 12 + audio_layer * 3
+			gold_dust += dust_h
+			applied = boss.apply_rhythm_damage(dmg, &"heavy_ring", "-%d 破重锤! (×%.1f)" % [dmg, mult], Color(1.0, 0.90, 0.28))
+			_spawn_wave_fx(Color(1.0, 0.86, 0.26), 1.6, 15.0, 0.52, boss.bell_world_y - 1.0)
+			_spawn_gold_dust_burst(18)
+			if audio_chime != null:
+				audio_chime.play_heavy_clash_boom()
+			_show_toast("★ 红光重圈破击! -%d (×%.1f) 全16管齐亮!" % [dmg, mult], Color(1.0, 0.92, 0.34))
+			last_judgement = &"heavy_parry"
+
+	last_damage_dealt = applied
+	_refresh_player_hud()
+	return {
+		"hit": true,
+		"kind": action_kind,
+		"damage": dmg,
+		"applied_damage": applied,
+		"combo": beat_combo,
+		"layer": audio_layer,
+		"gold_dust": gold_dust,
+	}
+
+
+func _start_wind_brace() -> void:
+	if player == null:
+		return
+	# 核心爽点：RB 冲量正好抵消空气波推力 → 原地锚定稳身！
+	_wind_push_timer = 0.0
+	_wind_push_vel_x = 0.0
+	_wind_brace_timer = WIND_BRACE_DURATION
+	_wind_brace_anchor_x = player.global_position.x
+	player.velocity.x = 0.0
+	# 面朝大钟迎风而立
+	player.facing = -1.0 if player.global_position.x >= 0.0 else 1.0
+	var cur_inv: float = float(player.get("_invuln_timer"))
+	player.set("_invuln_timer", maxf(cur_inv, 0.52))
+
+
+func _reward_air_brace() -> int:
+	air_braces += 1
+	beat_combo += 1
+	max_combo = maxi(max_combo, beat_combo)
+	_update_combo_layers()
+	var dust_a: int = 5 + audio_layer * 2
+	gold_dust += dust_a
+	var dmg: int = BossOrgan.AIR_COUNTER_DAMAGE
+	var applied: int = 0
+	if boss != null:
+		applied = boss.apply_rhythm_damage(dmg, &"air_wave", "-%d 顶风破浪!" % dmg, Color(0.38, 0.96, 1.0))
+	_spawn_wave_fx(Color(0.34, 0.94, 1.0), 0.9, 9.2, 0.32, player.global_position.y if player != null else 2.0)
+	if audio_chime != null:
+		audio_chime.play_jelly_pulse(true)
+	_show_toast("顶风稳住原地! RB -%d · +%d金屑" % [dmg, dust_a], Color(0.42, 0.96, 1.0))
+	last_judgement = &"air_brace"
+	last_damage_dealt = applied
+	_refresh_player_hud()
+	return applied
+
+
+func _reward_floor_dodge() -> void:
+	floor_dodges += 1
+	beat_combo += 1
+	max_combo = maxi(max_combo, beat_combo)
+	_update_combo_layers()
+	var dust_f: int = 3 + audio_layer
+	gold_dust += dust_f
+	var dmg: int = BossOrgan.FLOOR_DODGE_DAMAGE
+	if boss != null:
+		boss.apply_rhythm_damage(dmg, &"floor_wave", "-%d 跳波共鸣!" % dmg, Color(0.98, 0.96, 0.72))
+	if audio_chime != null:
+		audio_chime.play_jelly_pulse(false)
+	_show_toast("踩拍跃过低波! -%d" % dmg, Color(0.98, 0.96, 0.74))
+	last_judgement = &"floor_dodge"
+	_refresh_player_hud()
+
+
+func _punish_air_push(push_dir: float) -> void:
+	waves_missed += 1
+	air_pushes += 1
+	beat_combo = 0
+	_update_combo_layers()
+	_wind_push_vel_x = push_dir * WIND_PUSH_SPEED
+	_wind_push_timer = WIND_PUSH_DURATION
+	if player != null:
+		player.velocity.x = _wind_push_vel_x
+		player.velocity.y = maxf(player.velocity.y, 2.8)
+	_on_camera_shake(0.18, 0.14)
+	_show_toast("被空气波吹飞! 快按 RB 稳住，别撞刺墙!", Color(1.0, 0.56, 0.40))
+	last_judgement = &"air_pushed"
+	_refresh_player_hud()
+
+
+func _punish_floor_hit() -> void:
+	waves_missed += 1
+	beat_combo = 0
+	_update_combo_layers()
+	if player != null:
+		var push_dir: float = 1.0 if player.global_position.x >= 0.0 else -1.0
+		player.take_damage(1, Vector3(push_dir, 0.55, 0.0), &"floor_wave")
+	_show_toast("绊到贴地波! 连击归零（按 A 跳过去）", Color(1.0, 0.58, 0.42))
+	last_judgement = &"floor_hit"
+	_refresh_player_hud()
+
+
+func _punish_ring_hit(kind: StringName) -> void:
+	waves_missed += 1
+	beat_combo = 0
+	_update_combo_layers()
+	if player != null:
+		var push_dir: float = 1.0 if player.global_position.x >= 0.0 else -1.0
+		player.take_damage(1, Vector3(push_dir, 0.45, 0.0), kind)
+		if kind == &"heavy_ring":
+			_wind_push_vel_x = push_dir * 16.0
+			_wind_push_timer = 0.42
+	if kind == &"heavy_ring":
+		_show_toast("红光重圈命中!（B+LB 或 LB+RB 反破）", Color(1.0, 0.40, 0.34))
+	else:
+		_show_toast("漏弹暗金光圈!（光圈碰到瞬间按 LB）", Color(1.0, 0.62, 0.34))
+	last_judgement = &"ring_hit"
+	_refresh_player_hud()
+
+
+func _apply_wind_physics(delta: float) -> void:
+	if player == null:
+		return
+	if _wind_brace_timer > 0.0:
+		_wind_brace_timer = maxf(0.0, _wind_brace_timer - delta)
+		# 原地钉死（完全抵消 RB 冲量与气浪推力！）
+		player.global_position.x = lerpf(player.global_position.x, _wind_brace_anchor_x, minf(1.0, delta * 24.0))
+		player.velocity.x = 0.0
+	elif _wind_push_timer > 0.0:
+		_wind_push_timer = maxf(0.0, _wind_push_timer - delta)
+		var decay: float = clampf(_wind_push_timer / WIND_PUSH_DURATION, 0.15, 1.0)
+		player.velocity.x = _wind_push_vel_x * decay
+
+
+func _check_spike_walls() -> void:
+	if player == null or boss == null or boss.is_defeated or breathe_open_active:
+		return
+	# 高位撤离门龛上方安全不刺人
+	if player.global_position.y >= 9.6:
+		return
+	if absf(player.global_position.x) >= SPIKE_WALL_X:
+		var side: float = 1.0 if player.global_position.x >= 0.0 else -1.0
+		var rebound_dir: float = -side
+		spike_wall_hits += 1
+		_wind_push_timer = 0.0
+		_wind_push_vel_x = 0.0
+		player.global_position.x = side * (SPIKE_WALL_X - 0.55)
+		player.velocity.x = rebound_dir * 10.5
+		player.velocity.y = maxf(player.velocity.y, 4.5)
+		player.take_damage(1, Vector3(rebound_dir, 0.5, 0.0), &"spike_wall")
+		_on_camera_shake(0.24, 0.16)
+		_show_toast("撞上绯红刺墙!（空气波来时按 RB 原地稳住！）", Color(1.0, 0.34, 0.28))
+		_refresh_player_hud()
 
 
 func enter_breathe_open(duration: float = BREATHE_DURATION) -> void:
@@ -474,8 +917,10 @@ func enter_breathe_open(duration: float = BREATHE_DURATION) -> void:
 	phrase_active = false
 	breathe_open_active = true
 	breathe_timer = duration
-	active_notes.clear()
-	_pending_chord_kind = &""
+	_clear_all_waves()
+	_wind_push_timer = 0.0
+	_wind_brace_timer = 0.0
+	_pending_chord_action = &""
 	_pending_chord_timer = 0.0
 	if boss != null:
 		boss.set_breathe_open(true, duration)
@@ -490,7 +935,6 @@ func _exit_breathe_open() -> void:
 	_beat_elapsed = 0.0
 	if boss != null:
 		boss.set_breathe_open(false)
-	_seed_initial_phrase_notes()
 
 
 func trigger_silence_drop() -> void:
@@ -500,8 +944,10 @@ func trigger_silence_drop() -> void:
 	silence_drop_active = true
 	silence_drop_timer = SILENCE_DROP_DURATION
 	breathe_open_active = false
-	active_notes.clear()
-	_pending_chord_kind = &""
+	_clear_all_waves()
+	_wind_push_timer = 0.0
+	_wind_brace_timer = 0.0
+	_pending_chord_action = &""
 	_synth_kick_env = 0.0
 	_synth_beat_env = 0.0
 	_synth_chime_env = 0.0
@@ -510,239 +956,18 @@ func trigger_silence_drop() -> void:
 	_show_toast("... 突降静默 0.5s ...", Color(0.88, 0.94, 1.0))
 
 
-func _on_beat_tick() -> void:
-	# 合成器每拍鼓点 + 和弦切换
-	_synth_beat_env = 1.0
-	if phrase_beat_index % 2 == 0:
-		_synth_kick_env = 1.0
-	if phrase_beat_index % 4 == 0:
-		_synth_chord_idx = (_synth_chord_idx + 1) % CHORD_FREQS.size()
-
-	# 预先生成 NOTE_LEAD_TIME 之后落点的音符（带去重，绝不重复生成同一拍！）
-	var lookahead_beats: int = maxi(1, int(ceil(NOTE_LEAD_TIME / beat_duration)))
-	var chart: Dictionary = PHRASE_CHART_P2 if (boss != null and boss.phase == 2) else PHRASE_CHART_P1
-	var future_beat: int = phrase_beat_index + lookahead_beats
-	if future_beat < PHRASE_BEATS and chart.has(future_beat) and not _spawned_beats.has(future_beat):
-		_spawned_beats[future_beat] = true
-		var kind: StringName = StringName(chart[future_beat])
-		_spawn_note(kind, float(lookahead_beats) * beat_duration)
-
-	phrase_beat_index += 1
+func _clear_all_waves() -> void:
+	for w in active_waves:
+		_free_wave_nodes(w)
+	active_waves.clear()
 
 
-func _seed_initial_phrase_notes() -> void:
-	active_notes.clear()
-	_spawned_beats.clear()
-	var chart: Dictionary = PHRASE_CHART_P2 if (boss != null and boss.phase == 2) else PHRASE_CHART_P1
-	var max_lead_beats: int = maxi(1, int(ceil(NOTE_LEAD_TIME / beat_duration)))
-	for b in range(0, mini(PHRASE_BEATS, max_lead_beats)):
-		if chart.has(b):
-			_spawned_beats[b] = true
-			_spawn_note(StringName(chart[b]), float(b + 1) * beat_duration)
-
-
-func _spawn_note(kind: StringName, time_until_hit: float) -> Dictionary:
-	var note := {
-		"id": _next_note_id,
-		"kind": kind,
-		"time_until_hit": time_until_hit,
-	}
-	_next_note_id += 1
-	active_notes.append(note)
-	return note
-
-
-## 供冒烟测试注入精确拍点的音符（走完全相同的 active_notes 队列与判定逻辑）
-func spawn_note_for_test(kind: StringName, time_until_hit: float) -> Dictionary:
-	return _spawn_note(kind, time_until_hit)
-
-
-func _poll_rhythm_input(delta: float) -> void:
-	var hold_lb: bool = Input.is_action_pressed(&"bell_tuck")
-	var hold_rb: bool = Input.is_action_pressed(&"dash_jet")
-	var hold_b: bool = Input.is_action_pressed(&"iron_ball")
-
-	var just_lb: bool = Input.is_action_just_pressed(&"bell_tuck") or (hold_lb and not _prev_lb)
-	var just_rb: bool = Input.is_action_just_pressed(&"dash_jet") or (hold_rb and not _prev_rb)
-	var just_b: bool = Input.is_action_just_pressed(&"iron_ball") or (hold_b and not _prev_b)
-
-	_prev_lb = hold_lb
-	_prev_rb = hold_rb
-	_prev_b = hold_b
-
-	if breathe_open_active or silence_drop_active or (boss != null and boss.is_defeated):
-		_pending_chord_kind = &""
-		_pending_chord_timer = 0.0
-		return
-
-	# 处理双手合按缓冲窗（85ms 内补按第二键，无痛升级为双金星重锤！）
-	if _pending_chord_timer > 0.0:
-		_pending_chord_timer -= delta
-		if (hold_lb and hold_rb) or (hold_b and hold_lb):
-			_pending_chord_kind = &""
-			_pending_chord_timer = 0.0
-			attempt_rhythm_action(&"double_gold")
-			return
-		elif _pending_chord_timer <= 0.0:
-			var fallback_kind: StringName = _pending_chord_kind
-			_pending_chord_kind = &""
-			attempt_rhythm_action(fallback_kind)
-			return
-
-	# 同帧双按：LB+RB 或 B+LB 立即触发双拍重锤！
-	if (just_lb and (hold_rb or hold_b)) or (just_rb and hold_lb) or (just_b and hold_lb):
-		_pending_chord_kind = &""
-		_pending_chord_timer = 0.0
-		attempt_rhythm_action(&"double_gold")
-		return
-
-	if just_lb:
-		if _is_nearest_note_double_in_window():
-			_pending_chord_kind = &"amber_lb"
-			_pending_chord_timer = CHORD_UPGRADE_GRACE
-		else:
-			attempt_rhythm_action(&"amber_lb")
-	elif just_rb:
-		if _is_nearest_note_double_in_window():
-			_pending_chord_kind = &"cyan_rb"
-			_pending_chord_timer = CHORD_UPGRADE_GRACE
-		else:
-			attempt_rhythm_action(&"cyan_rb")
-
-
-func _is_nearest_note_double_in_window() -> bool:
-	for n in active_notes:
-		if StringName(n["kind"]) == &"double_gold" and absf(float(n["time_until_hit"])) <= HIT_WINDOW + 0.05:
-			return true
-	return false
-
-
-## 统一音游判定函数（玩家实时输入 & 冒烟测试 100% 同路径）
-func attempt_rhythm_action(kind: StringName) -> Dictionary:
-	if boss == null or boss.is_defeated or breathe_open_active or silence_drop_active:
-		return {"hit": false, "reason": &"inactive", "damage": 0}
-
-	# 寻找最近且匹配类型的在途音符（±0.16s Ori 宽容判定窗！）
-	var best_idx: int = -1
-	var best_abs: float = INF
-	for i in range(active_notes.size()):
-		var n: Dictionary = active_notes[i]
-		if StringName(n["kind"]) != kind:
-			continue
-		var adt: float = absf(float(n["time_until_hit"]))
-		if adt <= HIT_WINDOW and adt < best_abs:
-			best_abs = adt
-			best_idx = i
-
-	if best_idx < 0:
-		# 没有匹配且落在窗口内的音符（不惩罚空挥，保留手感轻快）
-		return {"hit": false, "reason": &"miss_window", "damage": 0}
-
-	var hit_note: Dictionary = active_notes[best_idx]
-	active_notes.remove_at(best_idx)
-	notes_hit += 1
-	var dmg: int = 0
-	var applied: int = 0
-
-	if boss != null:
-		boss.trigger_clapper_strike(kind)
-
-	match kind:
-		&"amber_lb":
-			dmg = 5
-			amber_hits += 1
-			beat_combo += 1
-			max_combo = maxi(max_combo, beat_combo)
-			_update_combo_layers()
-			var dust_gain: int = 5 + audio_layer * 2
-			gold_dust += dust_gain
-			applied = boss.apply_rhythm_damage(dmg, &"amber_lb", "-%d 琥珀弹反!" % dmg, Color(1.0, 0.78, 0.24))
-			_spawn_wave_vfx(Color(1.0, 0.74, 0.18), 1.4, 8.5, 0.35, 1.0)
-			_spawn_gold_dust_burst(8)
-			if audio_chime != null:
-				audio_chime.play_parry_ding()
-			_set_judge_popup("精准! LB -%d · +%d金屑" % [dmg, dust_gain], Color(1.0, 0.84, 0.28))
-			last_judgement = &"amber_hit"
-
-		&"cyan_rb":
-			dmg = 5
-			cyan_hits += 1
-			beat_combo += 1
-			max_combo = maxi(max_combo, beat_combo)
-			_update_combo_layers()
-			var dust_gain_c: int = 4 + audio_layer * 2
-			gold_dust += dust_gain_c
-			if player != null:
-				var cur_inv: float = float(player.get("_invuln_timer"))
-				player.set("_invuln_timer", maxf(cur_inv, 0.55))
-			applied = boss.apply_rhythm_damage(dmg, &"cyan_rb", "-%d 穿波反击!" % dmg, Color(0.38, 0.96, 1.0))
-			_spawn_wave_vfx(Color(0.34, 0.92, 1.0), 1.0, 12.0, 0.32, 2.1)
-			if audio_chime != null:
-				audio_chime.play_jelly_pulse(true)
-			_set_judge_popup("闪穿! RB -%d · 无敌帧" % dmg, Color(0.40, 0.96, 1.0))
-			last_judgement = &"cyan_hit"
-
-		&"double_gold":
-			var mult: float = get_combo_multiplier(beat_combo)
-			dmg = int(roundf(14.0 * mult)) # ×1.0→14, ×1.3→18, ×1.6→22!
-			double_hits += 1
-			beat_combo += 2
-			max_combo = maxi(max_combo, beat_combo)
-			_update_combo_layers()
-			all_pipes_flash_timer = 0.72
-			var dust_gain_d: int = 12 + audio_layer * 3
-			gold_dust += dust_gain_d
-			applied = boss.apply_rhythm_damage(dmg, &"double_gold", "-%d 共鸣重锤! (×%.1f)" % [dmg, mult], Color(1.0, 0.90, 0.28))
-			_spawn_wave_vfx(Color(1.0, 0.86, 0.26), 1.6, 15.0, 0.52, 2.2)
-			_spawn_gold_dust_burst(18)
-			if audio_chime != null:
-				audio_chime.play_heavy_clash_boom()
-			_set_judge_popup("★ 双拍重锤! -%d (×%.1f) 全16管齐亮!" % [dmg, mult], Color(1.0, 0.92, 0.34))
-			last_judgement = &"double_hit"
-
-	last_damage_dealt = applied
-	_refresh_player_hud()
-	return {
-		"hit": true,
-		"kind": kind,
-		"delta_sec": float(hit_note["time_until_hit"]),
-		"damage": dmg,
-		"applied_damage": applied,
-		"combo": beat_combo,
-		"layer": audio_layer,
-		"gold_dust": gold_dust,
-	}
-
-
-func _on_note_missed(kind: StringName) -> void:
-	notes_missed += 1
-	beat_combo = 0
-	_update_combo_layers()
-	last_judgement = &"miss"
-	if boss != null:
-		boss.trigger_clapper_strike(kind)
-
-	var wave_col: Color = Color(0.92, 0.56, 0.16)
-	var wave_y: float = 0.9
-	if kind == &"cyan_rb":
-		wave_col = Color(0.32, 0.80, 0.98)
-		wave_y = 2.4
-	elif kind == &"double_gold":
-		wave_col = Color(1.0, 0.26, 0.20)
-		wave_y = 1.6
-	_spawn_wave_vfx(wave_col, 1.0, 14.5, 0.45, wave_y)
-	_set_judge_popup("漏拍! 连击归零（喘息期仍可 X/J 砍！）", Color(1.0, 0.56, 0.44))
-
-	# 温和擦伤 1 HP（绝不秒杀，不软锁）
-	if player != null and not breathe_open_active and not silence_drop_active:
-		var hit_it: bool = kind == &"double_gold"
-		if kind == &"amber_lb" and player.is_on_floor():
-			hit_it = true
-		elif kind == &"cyan_rb" and player.global_position.y >= 1.1 and player.global_position.y <= 3.8:
-			hit_it = true
-		if hit_it:
-			player.take_damage(1, Vector3(-1.0 if player.global_position.x <= 0.0 else 1.0, 0.45, 0.0), kind)
-	_refresh_player_hud()
+func _free_wave_nodes(w: Dictionary) -> void:
+	var nodes: Array = w.get("nodes", [])
+	for n_raw in nodes:
+		var n := n_raw as Node
+		if is_instance_valid(n):
+			n.queue_free()
 
 
 func get_combo_multiplier(combo_val: int = -1) -> float:
@@ -798,31 +1023,36 @@ func reset_fight() -> void:
 	silence_drop_timer = 0.0
 	silence_drop_triggered = false
 	forte_burst_count = 0
-	active_notes.clear()
+	_clear_all_waves()
 	last_judgement = &""
 	last_damage_dealt = 0
-	notes_hit = 0
-	notes_missed = 0
-	amber_hits = 0
-	cyan_hits = 0
-	double_hits = 0
+	air_braces = 0
+	air_pushes = 0
+	floor_dodges = 0
+	gold_parries = 0
+	heavy_parries = 0
+	spike_wall_hits = 0
+	waves_missed = 0
 	_beat_elapsed = 0.0
 	_beat_phase = 0.0
-	_pending_chord_kind = &""
+	_telegraph_kind = &""
+	_telegraph_strength = 0.0
+	_pending_chord_action = &""
 	_pending_chord_timer = 0.0
+	_wind_push_timer = 0.0
+	_wind_push_vel_x = 0.0
+	_wind_brace_timer = 0.0
 	_forte_flash_timer = 0.0
-	_judge_popup_text = ""
-	_judge_popup_timer = 0.0
 	_synth_kick_env = 0.0
 	_synth_beat_env = 0.0
 	_synth_chime_env = 0.0
 	_synth_forte_env = 0.0
 	_synth_chord_idx = 0
-	for item in _wave_vfx:
+	for item in _wave_fx_vfx:
 		var m := item["node"] as Node
 		if is_instance_valid(m):
 			m.queue_free()
-	_wave_vfx.clear()
+	_wave_fx_vfx.clear()
 	for d in _dust_vfx:
 		var dn := d["node"] as Node
 		if is_instance_valid(dn):
@@ -835,11 +1065,10 @@ func reset_fight() -> void:
 		player.set_in_power_zone(true)
 	if boss != null:
 		boss.reset_boss()
-	_seed_initial_phrase_notes()
 	_update_combo_layers()
 	_refresh_player_hud()
 	_refresh_boss_hud()
-	_show_toast("已重置：120 HP · P1 100 BPM · 常满通电 0.25g！", Color(1.0, 0.88, 0.34))
+	_show_toast("已重置：120 HP · P1 100 BPM · 无 UI 动作踩拍！", Color(1.0, 0.88, 0.34))
 
 
 ## ── 场景建筑：32×18m 星空管风琴大厅 + 16 根瓷白/黄铜巨管 + 玫瑰花窗光轮 ──
@@ -847,7 +1076,6 @@ func _build_cosmic_organ_hall() -> void:
 	if decor_root == null:
 		return
 
-	# 星空背板星点（低饱和金青星尘）
 	var star_mat := StandardMaterial3D.new()
 	star_mat.albedo_color = Color(0.95, 0.90, 0.72)
 	star_mat.emission_enabled = true
@@ -866,7 +1094,6 @@ func _build_cosmic_organ_hall() -> void:
 		star.material_override = star_mat
 		decor_root.add_child(star)
 
-	# 巨型玫瑰花窗光轮（在钟背后缓缓自转）
 	_rose_wheel = Node3D.new()
 	_rose_wheel.position = Vector3(0.0, 9.6, -4.4)
 	decor_root.add_child(_rose_wheel)
@@ -898,18 +1125,16 @@ func _build_cosmic_organ_hall() -> void:
 		spoke.material_override = rose_mat
 		_rose_wheel.add_child(spoke)
 
-	# 16 根垂直瓷白 / 黄铜风琴巨管（按连击 4 层 4→8→12→16 从内到外逐层点亮！）
 	_pipe_mats.clear()
 	_pipe_meshes.clear()
 	_pipe_glow_levels.clear()
 	_beam_mats.clear()
 
-	# 位置对称排布：idx 0..3 最内低音管（层1），4..7 次内（层2），8..11 中外（层3），12..15 最外高耸（层4）
 	var pipe_offsets: Array[float] = [
-		-3.2, 3.2, -4.6, 4.6, # Layer 1 (4 管)
-		-6.0, 6.0, -7.4, 7.4, # Layer 2 (8 管)
-		-8.9, 8.9, -10.3, 10.3, # Layer 3 (12 管)
-		-11.8, 11.8, -13.3, 13.3, # Layer 4 (16 管)
+		-3.2, 3.2, -4.6, 4.6,
+		-6.0, 6.0, -7.4, 7.4,
+		-8.9, 8.9, -10.3, 10.3,
+		-11.8, 11.8, -13.3, 13.3,
 	]
 	var pipe_heights: Array[float] = [
 		11.0, 11.0, 12.8, 12.8,
@@ -943,7 +1168,6 @@ func _build_cosmic_organ_hall() -> void:
 		decor_root.add_child(pipe)
 		_pipe_meshes.append(pipe)
 
-		# 管口黄铜装饰唇边
 		var cap := MeshInstance3D.new()
 		var cap_mesh := TorusMesh.new()
 		cap_mesh.inner_radius = 0.34
@@ -955,7 +1179,6 @@ func _build_cosmic_organ_hall() -> void:
 		cap.material_override = rose_mat
 		pipe.add_child(cap)
 
-		# 4 组大教堂竖向天光柱（随 4 个音乐层渐亮）
 		if i % 4 == 0:
 			var beam_mat := StandardMaterial3D.new()
 			beam_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
@@ -974,6 +1197,58 @@ func _build_cosmic_organ_hall() -> void:
 			beam.material_override = beam_mat
 			decor_root.add_child(beam)
 			_beam_mats.append(beam_mat)
+
+
+## ── 两侧绯红带刺谐振墙（不 RB 顶风就会被空气波推撞上去！）──
+func _build_spike_hazard_walls() -> void:
+	if decor_root == null:
+		return
+	_spike_warn_mats.clear()
+	var spike_metal := StandardMaterial3D.new()
+	spike_metal.albedo_color = Color(0.26, 0.18, 0.16)
+	spike_metal.metallic = 0.85
+	spike_metal.roughness = 0.36
+
+	for side in [-1.0, 1.0]:
+		var warn_mat := StandardMaterial3D.new()
+		warn_mat.albedo_color = Color(0.96, 0.24, 0.18)
+		warn_mat.emission_enabled = true
+		warn_mat.emission = Color(1.0, 0.22, 0.16)
+		warn_mat.emission_energy_multiplier = 0.8
+		_spike_warn_mats.append(warn_mat)
+
+		var strip := MeshInstance3D.new()
+		var sm := BoxMesh.new()
+		sm.size = Vector3(0.18, 9.2, 2.2)
+		strip.mesh = sm
+		strip.position = Vector3(side * 15.85, 4.6, 0.0)
+		strip.material_override = warn_mat
+		decor_root.add_child(strip)
+
+		for si in range(9):
+			var sy: float = 0.8 + float(si) * 0.98
+			var cone := MeshInstance3D.new()
+			var cm := CylinderMesh.new()
+			cm.top_radius = 0.0
+			cm.bottom_radius = 0.26
+			cm.height = 0.92
+			cm.radial_segments = 8
+			cone.mesh = cm
+			cone.position = Vector3(side * 15.42, sy, 0.0)
+			# 尖刺朝向大厅中央
+			cone.rotation = Vector3(0.0, 0.0, PI * 0.5 * side)
+			cone.material_override = spike_metal
+			cone.add_to_group(&"spike_wall_cones")
+			decor_root.add_child(cone)
+
+			var tip_glow := MeshInstance3D.new()
+			var gm := SphereMesh.new()
+			gm.radius = 0.08
+			gm.height = 0.16
+			tip_glow.mesh = gm
+			tip_glow.position = Vector3(0.0, 0.40, 0.0)
+			tip_glow.material_override = warn_mat
+			cone.add_child(tip_glow)
 
 
 func _update_organ_visuals(delta: float) -> void:
@@ -1012,6 +1287,9 @@ func _update_organ_visuals(delta: float) -> void:
 		elif active:
 			ta = 0.06 + float(audio_layer) * 0.032 + beat_bump * 0.04
 		_beam_mats[li].albedo_color.a = lerpf(_beam_mats[li].albedo_color.a, ta, minf(1.0, delta * 8.0))
+
+	for wm in _spike_warn_mats:
+		wm.emission_energy_multiplier = lerpf(0.35, 3.2, _spike_glow_level) + beat_bump * 0.45
 
 	if hall_light != null:
 		var base_e: float = 0.95 + float(audio_layer) * 0.16
@@ -1060,7 +1338,6 @@ func _fill_music_buffer() -> void:
 	var cur_layer: int = 4 if (boss != null and boss.is_defeated) else audio_layer
 
 	if silence_drop_active:
-		# 突降静默：绝对干净的 0.5s 静音缓冲！
 		for i in range(avail):
 			frames[i] = Vector2.ZERO
 		_music_playback.push_buffer(frames)
@@ -1070,7 +1347,6 @@ func _fill_music_buffer() -> void:
 		_synth_time += dt
 		var s: float = 0.0
 
-		# Layer 1: 节拍鼓点 + 钟表木鱼（永远在响）
 		if _synth_kick_env > 0.001:
 			_synth_kick_env = maxf(0.0, _synth_kick_env - dt * 5.2)
 			var kf: float = 48.0 + _synth_kick_env * 82.0
@@ -1080,7 +1356,6 @@ func _fill_music_buffer() -> void:
 			_synth_beat_env = maxf(0.0, _synth_beat_env - dt * 18.0)
 			s += sin(TAU * 920.0 * _synth_time) * _synth_beat_env * 0.08
 
-		# Layer 2 (combo >= 4): 温暖管风琴和弦长音
 		if cur_layer >= 2:
 			var organ_sig: float = 0.0
 			for ci in range(4):
@@ -1091,7 +1366,6 @@ func _fill_music_buffer() -> void:
 			var organ_amp: float = 0.048 if not breathe_open_active else 0.032
 			s += organ_sig * organ_amp
 
-		# Layer 3 (combo >= 8): 弦乐五度衬底 + 瓷铃琶音
 		if cur_layer >= 3:
 			var str_sig: float = 0.0
 			for si in range(3):
@@ -1113,16 +1387,14 @@ func _fill_music_buffer() -> void:
 				_synth_chime_phase += TAU * _synth_chime_freq * dt
 				s += (sin(_synth_chime_phase) * 0.7 + sin(_synth_chime_phase * 2.74) * 0.3) * _synth_chime_env * 0.11
 
-		# Layer 4 (combo >= 12): 大教堂金色低音管 + 高八度光辉泛音
 		if cur_layer >= 4:
 			var pedal_f: float = float(chord[0]) * 0.5
 			s += sin(TAU * pedal_f * _synth_time) * 0.14
 			s += sin(TAU * float(chord[3]) * 4.0 * _synth_time) * 0.032
 
-		# P2 静默后的全管金色强奏和弦
 		if _synth_forte_env > 0.001:
 			_synth_forte_env = maxf(0.0, _synth_forte_env - dt * 0.65)
-			var forte_notes: Array[float] = [146.83, 293.66, 369.99, 440.00] # D major triumph forte!
+			var forte_notes: Array[float] = [146.83, 293.66, 369.99, 440.00]
 			var fsig: float = 0.0
 			for fi in range(4):
 				var fph: float = _synth_forte_phases[fi] + TAU * forte_notes[fi] * dt
@@ -1136,8 +1408,8 @@ func _fill_music_buffer() -> void:
 	_music_playback.push_buffer(frames)
 
 
-## ── 特效：波环 & 金屑粒子 ──
-func _spawn_wave_vfx(color: Color, start_scale: float, end_scale: float, duration: float, y_pos: float) -> void:
+## ── 特效：反馈波环 & 金屑粒子 ──
+func _spawn_wave_fx(color: Color, start_scale: float, end_scale: float, duration: float, y_pos: float) -> void:
 	var ring := MeshInstance3D.new()
 	var tm := TorusMesh.new()
 	tm.inner_radius = 0.72
@@ -1156,7 +1428,7 @@ func _spawn_wave_vfx(color: Color, start_scale: float, end_scale: float, duratio
 	ring.rotation = Vector3(PI * 0.5, 0.0, 0.0)
 	ring.scale = Vector3.ONE * start_scale
 	add_child(ring)
-	_wave_vfx.append({
+	_wave_fx_vfx.append({
 		"node": ring,
 		"mat": mat,
 		"t": 0.0,
@@ -1166,24 +1438,24 @@ func _spawn_wave_vfx(color: Color, start_scale: float, end_scale: float, duratio
 	})
 
 
-func _tick_wave_vfx(delta: float) -> void:
-	var idx: int = _wave_vfx.size() - 1
+func _tick_wave_fx_vfx(delta: float) -> void:
+	var idx: int = _wave_fx_vfx.size() - 1
 	while idx >= 0:
-		var item: Dictionary = _wave_vfx[idx]
+		var item: Dictionary = _wave_fx_vfx[idx]
 		var t: float = float(item["t"]) + delta
 		var dur: float = float(item["dur"])
 		var node := item["node"] as MeshInstance3D
 		if t >= dur or not is_instance_valid(node):
 			if is_instance_valid(node):
 				node.queue_free()
-			_wave_vfx.remove_at(idx)
+			_wave_fx_vfx.remove_at(idx)
 		else:
 			item["t"] = t
 			var r: float = t / dur
 			var sc: float = lerpf(float(item["s0"]), float(item["s1"]), r)
 			node.scale = Vector3(sc, sc, 1.0)
 			(item["mat"] as StandardMaterial3D).albedo_color.a = (1.0 - r) * 0.90
-			_wave_vfx[idx] = item
+			_wave_fx_vfx[idx] = item
 		idx -= 1
 
 
@@ -1248,15 +1520,17 @@ func _on_boss_phase_changed(new_phase: int) -> void:
 		_beat_elapsed = 0.0
 		breathe_open_active = false
 		phrase_active = true
-		_seed_initial_phrase_notes()
+		_clear_all_waves()
 	_refresh_boss_hud()
 
 
 func _on_boss_defeated() -> void:
-	active_notes.clear()
+	_clear_all_waves()
 	breathe_open_active = false
 	silence_drop_active = false
 	all_pipes_flash_timer = 4.0
+	_wind_push_timer = 0.0
+	_wind_brace_timer = 0.0
 	_spawn_gold_dust_burst(28)
 	_show_toast("✓ 通关！断音巨钟金缮愈合、柔和鸣响安息（按 R 再战）", Color(0.56, 0.98, 0.78))
 	_refresh_boss_hud()
@@ -1349,18 +1623,6 @@ func _build_layer_chips() -> void:
 		_layer_chips.append(lbl)
 
 
-func _build_ribbon_view() -> void:
-	if ribbon_slot == null:
-		return
-	_ribbon_view = BeatRibbonView.new()
-	_ribbon_view.sys_font = _sys_font
-	_ribbon_view.custom_minimum_size = Vector2(760, 74)
-	_ribbon_view.set_anchors_preset(Control.PRESET_FULL_RECT)
-	_ribbon_view.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	ribbon_slot.add_child(_ribbon_view)
-	_sync_ribbon_view()
-
-
 func _refresh_player_hud() -> void:
 	if player == null:
 		return
@@ -1408,12 +1670,6 @@ func _refresh_boss_hud() -> void:
 		boss_state_label.text = boss.get_state_display_text()
 	if retry_button != null:
 		retry_button.text = "R 秒重打 (%d/%d)" % [boss.hp, boss.max_hp]
-
-
-func _set_judge_popup(text: String, color: Color) -> void:
-	_judge_popup_text = text
-	_judge_popup_color = color
-	_judge_popup_timer = 1.05
 
 
 func _show_toast(message: String, color: Color) -> void:

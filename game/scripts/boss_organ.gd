@@ -32,8 +32,9 @@ const SILENCE_DROP_HP: int = 24
 
 const BREATHE_WHIP_DAMAGE: int = 3
 const OUTSIDE_WHIP_DAMAGE: int = 1
-const AMBER_COUNTER_DAMAGE: int = 5
-const CYAN_COUNTER_DAMAGE: int = 5
+const AMBER_COUNTER_DAMAGE: int = 6
+const AIR_COUNTER_DAMAGE: int = 5
+const FLOOR_DODGE_DAMAGE: int = 3
 const DOUBLE_BASE_DAMAGE: int = 14
 
 const BELL_ACTIVE_Y: float = 6.6
@@ -191,15 +192,15 @@ func set_telegraph(kind: StringName, strength: float) -> void:
 	_telegraph_kind = kind
 	_telegraph_strength = clampf(strength, 0.0, 1.0)
 	is_telegraphing = strength > 0.15
-	is_parryable = (kind == &"amber_lb" or kind == &"double_gold") and strength > 0.15
-	attack_weight = &"heavy" if kind == &"double_gold" else &"light"
+	is_parryable = (kind == &"gold_ring" or kind == &"heavy_ring" or kind == &"amber_lb" or kind == &"double_gold") and strength > 0.15
+	attack_weight = &"heavy" if (kind == &"heavy_ring" or kind == &"double_gold") else &"light"
 
 
 func trigger_clapper_strike(kind: StringName) -> void:
 	if is_defeated:
 		return
 	_strike_dir = -_strike_dir
-	_strike_kick = 0.95 if kind == &"double_gold" else 0.60
+	_strike_kick = 0.95 if (kind == &"heavy_ring" or kind == &"double_gold") else 0.60
 
 
 func set_silence_drop_visual(active: bool) -> void:
@@ -255,12 +256,14 @@ func get_state_display_text() -> String:
 		BossState.PHASE_TRANSITION:
 			return "转阶段 · 提速 116 BPM!"
 		BossState.PLAYING_PHRASE:
-			if _telegraph_kind == &"double_gold" and _telegraph_strength > 0.2:
-				return "双拍重锤! LB+RB / B+LB!"
-			if _telegraph_kind == &"cyan_rb" and _telegraph_strength > 0.2:
-				return "蓝白扫波 · RB 穿冲!"
-			if _telegraph_kind == &"amber_lb" and _telegraph_strength > 0.2:
-				return "暗金震波 · LB 弹反!"
+			if (_telegraph_kind == &"heavy_ring" or _telegraph_kind == &"double_gold") and _telegraph_strength > 0.2:
+				return "红光重圈! B+LB / LB+RB!"
+			if _telegraph_kind == &"air_wave" and _telegraph_strength > 0.2:
+				return "青白气浪 · RB 顶风原地稳!"
+			if _telegraph_kind == &"floor_wave" and _telegraph_strength > 0.2:
+				return "贴地金波 · A 踩拍跃过!"
+			if (_telegraph_kind == &"gold_ring" or _telegraph_kind == &"amber_lb") and _telegraph_strength > 0.2:
+				return "暗金光圈 · LB 弹反震回!"
 			return "P2 狂响曲 (116 BPM)" if phase == 2 else "P1 序奏曲 (100 BPM)"
 		_:
 			return "休眠中"
@@ -311,17 +314,20 @@ func apply_rhythm_damage(amount: int, source: StringName, popup_text: String, co
 	var applied: int = _apply_damage_with_phase_gate(amount)
 	last_damage_dealt = applied
 	_hurt_flash_timer = 0.22 if source == &"double_gold" else 0.14
-	if source == &"double_gold":
+	if source == &"heavy_ring" or source == &"double_gold":
 		_strike_kick = 1.05
 		hitstop_requested.emit(0.055)
 		camera_shake_requested.emit(0.28, 0.20)
 		_spawn_bell_halo(Color(1.0, 0.84, 0.28), 11.2, 0.65)
-	elif source == &"amber_lb":
+	elif source == &"gold_ring" or source == &"amber_lb":
 		camera_shake_requested.emit(0.15, 0.10)
 		_spawn_bell_halo(Color(1.0, 0.72, 0.22), 6.2, 0.40)
-	elif source == &"cyan_rb":
+	elif source == &"air_wave" or source == &"cyan_rb":
 		camera_shake_requested.emit(0.13, 0.09)
 		_spawn_bell_halo(Color(0.38, 0.94, 1.0), 6.5, 0.40)
+	elif source == &"floor_wave":
+		camera_shake_requested.emit(0.08, 0.06)
+		_spawn_bell_halo(Color(0.95, 0.96, 0.82), 4.8, 0.32)
 	if applied > 0:
 		_spawn_popup(popup_text, color)
 	_check_post_damage_transitions()
@@ -429,7 +435,7 @@ func _physics_process(delta: float) -> void:
 		target_clapper = sin(_anim_time * 2.1) * 0.10
 	else:
 		var swing_amp: float = 0.24 + float(_beat_layer) * 0.06
-		if _telegraph_kind == &"double_gold":
+		if _telegraph_kind == &"heavy_ring" or _telegraph_kind == &"double_gold":
 			swing_amp = 0.58 * (0.5 + 0.5 * _telegraph_strength)
 		target_clapper = sin(_beat_phase * TAU) * swing_amp + _strike_kick * 0.42 * _strike_dir
 
@@ -799,7 +805,7 @@ func _update_visuals(delta: float) -> void:
 			_core_light.light_color = Color(1.0, 0.82, 0.36)
 			_core_light.light_energy = 1.9 + float(_beat_layer) * 0.45 + (1.8 if forte_glow_timer > 0.0 else 0.0)
 
-	var show_red_laser: bool = _telegraph_kind == &"double_gold" and _telegraph_strength > 0.15 and state == BossState.PLAYING_PHRASE
+	var show_red_laser: bool = (_telegraph_kind == &"heavy_ring" or _telegraph_kind == &"double_gold") and _telegraph_strength > 0.15 and state == BossState.PLAYING_PHRASE
 	if _red_laser_l != null:
 		_red_laser_l.visible = show_red_laser
 	if _red_laser_r != null:
@@ -812,9 +818,11 @@ func _update_visuals(delta: float) -> void:
 			var s: float = lerpf(1.38, 0.96, _telegraph_strength)
 			_telegraph_ring.scale = Vector3(s, 1.0, s)
 			var tc: Color = Color(1.0, 0.76, 0.22)
-			if _telegraph_kind == &"cyan_rb":
+			if _telegraph_kind == &"air_wave" or _telegraph_kind == &"cyan_rb":
 				tc = Color(0.32, 0.94, 1.0)
-			elif _telegraph_kind == &"double_gold":
+			elif _telegraph_kind == &"floor_wave":
+				tc = Color(0.98, 0.95, 0.76)
+			elif _telegraph_kind == &"heavy_ring" or _telegraph_kind == &"double_gold":
 				tc = Color(1.0, 0.28, 0.22)
 			_telegraph_ring_mat.albedo_color = Color(tc.r, tc.g, tc.b, _telegraph_strength * 0.92)
 			_telegraph_ring_mat.emission = tc
@@ -839,9 +847,17 @@ func _update_visuals(delta: float) -> void:
 			_status_label.text = "静默..."
 			_status_label.modulate = Color(0.86, 0.92, 1.0)
 			_status_label.visible = true
-		elif _telegraph_kind == &"double_gold" and _telegraph_strength > 0.2:
-			_status_label.text = "双拍! LB+RB / B+LB"
+		elif (_telegraph_kind == &"heavy_ring" or _telegraph_kind == &"double_gold") and _telegraph_strength > 0.2:
+			_status_label.text = "红光重圈! B+LB / LB+RB"
 			_status_label.modulate = Color(1.0, 0.36, 0.28)
+			_status_label.visible = true
+		elif _telegraph_kind == &"air_wave" and _telegraph_strength > 0.2:
+			_status_label.text = "青白气浪 · RB 顶风!"
+			_status_label.modulate = Color(0.42, 0.95, 1.0)
+			_status_label.visible = true
+		elif _telegraph_kind == &"floor_wave" and _telegraph_strength > 0.2:
+			_status_label.text = "贴地波 · 跳!"
+			_status_label.modulate = Color(0.98, 0.96, 0.76)
 			_status_label.visible = true
 		else:
 			_status_label.visible = false
