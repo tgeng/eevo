@@ -1,108 +1,212 @@
 extends Node3D
 
-## #1 Boss「赤铜弹球试航大厅」（F6）总控脚本
-## 严格保留 F5 原版不动，方便玩家 F5 vs F6 直接对比手感！
+## #1 Boss「38×22m 宏大双层弹球试航大厅」（F6）总控脚本
+## 严守 D-67（堆料模块化）与 D-68（无拨板 Flippers / 按住 B 才吃弹射 / 仅 B+LB 开启 Boss 可弹射态）！
 ##
-## 升级完整机关清单（全部实装真实物理碰撞/反弹，零假板！）：
-## 1. 5 颗赤铜圆蘑菇撞柱（上弧 3 + 中腰 2，r=0.92m）：玩家仅按住 B 才弹射；Boss 仅被 B+LB 击飞（pinball_vulnerable == true）才扣血/连击
-## 2. 4 块斜角导流板（StaticBody3D + 亮柿子橙包边，视觉/碰撞一致）：顶角 ±45° 折射向金钟，下侧 ∓30° 漏斗导向中央软弹簧垫
-## 3. 2 块中低三角弹射板 Slingshots（(-7.2, 3.8) / (7.2, 3.8)，1:1 ConvexPolygonShape3D 棱柱）：玩家按住 B 才弹射；Boss 仅在 pinball_vulnerable 时弹射扣血
-## 4. 2 块左右侧墙青瓷「只弹玩家」回蓝弹簧板（(±11.82, 5.8)）：Boss 忽略，玩家按住 B 碰上 24 m/s 弹回中场 + 瞬回 +30 蓝
-## 5. 2 组高处锻铁「只弹 Boss」破甲灯靶（(±9.2, 8.9)）：玩家直接穿过，仅 pinball_vulnerable 的 Boss 才砸亮灯 + 2 HP (狂热 3 HP)，2 盏全亮升倍金钟 (14 HP / 8.0s 狂热)
-## 6. 底中青蓝软弹簧垫 + 顶棚 JACKPOT 金钟 + G+E 分层工业大厅（单波总伤封顶 16 HP，Y 键归还给自由敲钟！）
+## 数据驱动生成 10 大类、共 40 个真实可互动模块化机关（零千行复制粘贴 .tscn）：
+##  1. 10 颗赤铜圆蘑菇撞柱（左 3 + 中顶 4 + 右 3，留清 y < 4.5 主格斗走廊；五声音阶，单波上限 14）
+##  2.  4 块橙边斜角导流板（顶 ±45° 折向顶钟、底 ∓28° 漏斗回流中场，绝无拨板！）
+##  3.  2 块中低三角弹射板 Slingshots（25 m/s 斜弹中场，+6 蓝 / Boss 1 伤）
+##  4.  2 块左右青瓷「只弹玩家」回蓝弹簧板（(±18.6, 7.0)，按 B 弹 26 m/s + +35 蓝）
+##  5.  4 组高处锻铁「只弹 Boss」破甲灯靶（2 盏升 12 HP/7s，4 盏全亮升 16 HP/8s！）
+##  6.  6 个高速旋转风车叶 Spinners（高速连穿疯狂旋转跳连击 + 1 HP/狂热 2 HP + +5 蓝）
+##  7.  4 枚成排坠落靶标 Drop Targets（X/J、D-60、B、Boss 均能打倒；全倒 +1 爆槽+满蓝+全屋金灯 18s 重置）
+##  8.  2 块 BRITTLE 乳白脆玻璃护壁（保护左上/右上金库与 4 颗回蓝能量珠，R 重打复原）
+##  9.  2 处底槽热蒸汽喷口 Vent Geysers + 1 块底中青蓝软弹簧垫（vy=15, +15 蓝）
+## 10.  1 口顶棚巨型 JACKPOT 金钟（10~16 HP 仍封顶 18 HP）+ 2 口伴鸣小金钟（4 HP 共鸣波）
+## 另附：2 个高处非阻挡 one_way 钢制落脚跳台 + 5 座旋转巨型古铜齿轮 + 4 道天窗斜阳 + 动态防晕跟镜！
 
-const CAM_BASE_POS := Vector3(0.0, 6.4, 21.5)
-const CAM_FOLLOW_MAX: float = 0.6
+const HALL_MIN_X: float = -19.0
+const HALL_MAX_X: float = 19.0
+const HALL_MIN_Y: float = 0.0
+const HALL_MAX_Y: float = 22.0
+const HALL_OUTER_MIN_X: float = -20.5
+const HALL_OUTER_MAX_X: float = 20.5
+const HALL_OUTER_MIN_Y: float = -1.5
+const HALL_OUTER_MAX_Y: float = 23.5
+const HALL_CENTER := Vector3(0.0, 10.5, 0.0)
 
-# 1. 5 颗赤铜圆蘑菇撞柱（上弧 3 + 中腰 2）
+# 动态防晕镜头参数（平时跟镜 z=24.5 ↔ 狂欢拉远全景 z=35.0，拉远快/收回慢 + 0.8s 滞回防抖）
+const CAM_FOV_DEG: float = 42.0
+const CAM_BATTLE_Z: float = 24.5
+const CAM_PANORAMA_Z: float = 35.0
+const CAM_PANORAMA_POS := Vector3(0.0, 10.8, CAM_PANORAMA_Z)
+const CAM_ZOOM_OUT_TIME: float = 0.35
+const CAM_ZOOM_IN_TIME: float = 0.65
+const CAM_ZOOM_HYSTERESIS: float = 0.80
+
+# 1. 10 颗赤铜圆蘑菇撞柱（左 3 + 中顶 4 + 右 3，净间距 >= 2.6m 防卡球，留清底层 y < 4.5）
 const BUMPER_POSITIONS: Array[Vector3] = [
-	Vector3(-5.6, 8.2, 0.0),
-	Vector3(0.0, 7.6, 0.0),
-	Vector3(5.6, 8.2, 0.0),
-	Vector3(-3.2, 5.2, 0.0),
-	Vector3(3.2, 5.2, 0.0),
+	# 左星群（3）
+	Vector3(-12.6, 11.8, 0.0),
+	Vector3(-8.6, 14.0, 0.0),
+	Vector3(-12.6, 16.4, 0.0),
+	# 中顶星群（4）
+	Vector3(-4.8, 12.4, 0.0),
+	Vector3(4.8, 12.4, 0.0),
+	Vector3(0.0, 14.2, 0.0),
+	Vector3(0.0, 9.0, 0.0),
+	# 右星群（3）
+	Vector3(12.6, 11.8, 0.0),
+	Vector3(8.6, 14.0, 0.0),
+	Vector3(12.6, 16.4, 0.0),
 ]
-const BUMPER_RADIUS: float = 0.92
-const BUMPER_COOLDOWN: float = 0.15
-const BUMPER_WAVE_HIT_CAP: int = 12
+const BUMPER_RADIUS: float = 0.90
+const BUMPER_COOLDOWN: float = 0.14
+const BUMPER_WAVE_HIT_CAP: int = 14
 
-# 2. 4 块斜角导流板碰撞参数（与 .tscn 中 4 个 StaticBody3D 1:1 严格对齐！）
+# 2. 4 块橙边斜角导流板（1:1 对齐 StaticBody3D 与 Boss 解析反弹参数）
 const DEFLECTOR_SPECS: Array[Dictionary] = [
 	{
-		"center": Vector3(-11.507, 12.307, 0.0),
+		"name": "DeflectorTopL",
+		"center": Vector3(-17.457, 20.457, 0.0),
 		"normal": Vector3(0.707107, -0.707107, 0.0),
 		"tangent": Vector3(0.707107, 0.707107, 0.0),
-		"half_len": 1.80,
+		"half_len": 3.20,
 		"half_thick": 1.00,
+		"rot_z": 0.785398,
+		"trim_side": -1.0,
 	},
 	{
-		"center": Vector3(11.507, 12.307, 0.0),
+		"name": "DeflectorTopR",
+		"center": Vector3(17.457, 20.457, 0.0),
 		"normal": Vector3(-0.707107, -0.707107, 0.0),
 		"tangent": Vector3(0.707107, -0.707107, 0.0),
-		"half_len": 1.80,
+		"half_len": 3.20,
 		"half_thick": 1.00,
+		"rot_z": -0.785398,
+		"trim_side": -1.0,
 	},
 	{
-		"center": Vector3(-11.05, 1.22, 0.0),
-		"normal": Vector3(0.500000, 0.866025, 0.0),
-		"tangent": Vector3(0.866025, -0.500000, 0.0),
-		"half_len": 1.75,
-		"half_thick": 0.90,
+		"name": "DeflectorBotL",
+		"center": Vector3(-17.669, 0.167, 0.0),
+		"normal": Vector3(0.469472, 0.882948, 0.0),
+		"tangent": Vector3(0.882948, -0.469472, 0.0),
+		"half_len": 2.60,
+		"half_thick": 1.00,
+		"rot_z": -0.488692,
+		"trim_side": 1.0,
 	},
 	{
-		"center": Vector3(11.05, 1.22, 0.0),
-		"normal": Vector3(-0.500000, 0.866025, 0.0),
-		"tangent": Vector3(0.866025, 0.500000, 0.0),
-		"half_len": 1.75,
-		"half_thick": 0.90,
+		"name": "DeflectorBotR",
+		"center": Vector3(17.669, 0.167, 0.0),
+		"normal": Vector3(-0.469472, 0.882948, 0.0),
+		"tangent": Vector3(0.882948, 0.469472, 0.0),
+		"half_len": 2.60,
+		"half_thick": 1.00,
+		"rot_z": 0.488692,
+		"trim_side": 1.0,
 	},
 ]
 
-# 3. 2 块中低三角弹射板 Slingshots（斜面向厅心弹射 23~25 m/s）
+# 3. 2 块中低三角弹射板 Slingshots（底缘 y=4.55，留清底层主格斗走廊）
 const SLINGSHOT_POSITIONS: Array[Vector3] = [
-	Vector3(-7.2, 3.8, 0.0),
-	Vector3(7.2, 3.8, 0.0),
+	Vector3(-10.2, 5.3, 0.0),
+	Vector3(10.2, 5.3, 0.0),
 ]
+const SLINGSHOT_SPEED: float = 25.0
 const SLINGSHOT_COOLDOWN: float = 0.18
 const SLINGSHOT_ENERGY_GAIN: float = 6.0
 
-# 4. 2 块左右青瓷「只弹玩家」回蓝弹簧板
+# 4. 2 块左右青瓷「只弹玩家」回蓝弹簧板（x = ±18.6, y = 7.0）
 const PLAYER_SPRING_POSITIONS: Array[Vector3] = [
-	Vector3(-11.82, 5.8, 0.0),
-	Vector3(11.82, 5.8, 0.0),
+	Vector3(-18.6, 7.0, 0.0),
+	Vector3(18.6, 7.0, 0.0),
 ]
-const PLAYER_SPRING_HALF_SIZE := Vector2(0.45, 1.45)
-const PLAYER_SPRING_SPEED: float = 24.0
-const PLAYER_SPRING_ENERGY: float = 30.0
+const PLAYER_SPRING_HALF_SIZE := Vector2(0.45, 1.55)
+const PLAYER_SPRING_SPEED: float = 26.0
+const PLAYER_SPRING_ENERGY: float = 35.0
 const PLAYER_SPRING_COOLDOWN: float = 0.22
 
-# 5. 2 组高处锻铁「只弹 Boss」破甲灯靶（双亮升倍金钟 14 HP / 8.0s 狂热！）
+# 5. 4 组高处锻铁「只弹 Boss」破甲灯靶（左右各 2 盏）
 const BOSS_TARGET_POSITIONS: Array[Vector3] = [
-	Vector3(-9.2, 8.9, 0.0),
-	Vector3(9.2, 8.9, 0.0),
+	Vector3(-16.8, 10.6, 0.0),
+	Vector3(-16.8, 14.2, 0.0),
+	Vector3(16.8, 10.6, 0.0),
+	Vector3(16.8, 14.2, 0.0),
 ]
-const BOSS_TARGET_RADIUS: float = 0.92
-const BOSS_TARGET_COOLDOWN: float = 0.35
+const BOSS_TARGET_RADIUS: float = 0.90
+const BOSS_TARGET_COOLDOWN: float = 0.32
 const BOSS_TARGET_DAMAGE: int = 2
 const BOSS_TARGET_FEVER_DAMAGE: int = 3
 
-# 6. 底中青蓝软弹簧垫、顶棚 JACKPOT 金钟（已移除多余黄铜拨板，Y 键归还给自由敲钟）
-const SPRING_PAD_POS := Vector3(0.0, 0.28, 0.0)
-const SPRING_PAD_HALF_W: float = 2.1
+# 6. 6 个高速旋转风车叶 Spinners
+const SPINNER_POSITIONS: Array[Vector3] = [
+	Vector3(-14.6, 18.0, 0.0),
+	Vector3(-10.2, 18.0, 0.0),
+	Vector3(-4.8, 16.4, 0.0),
+	Vector3(4.8, 16.4, 0.0),
+	Vector3(10.2, 18.0, 0.0),
+	Vector3(14.6, 18.0, 0.0),
+]
+const SPINNER_RADIUS: float = 0.95
+const SPINNER_COOLDOWN: float = 0.26
+const SPINNER_ENERGY_GAIN: float = 5.0
 
-const JACKPOT_POS := Vector3(0.0, 10.7, 0.0)
+# 7. 4 枚成排坠落靶标 Drop Targets（全倒后 +1 爆槽 + 满蓝 + 18s 全屋金灯并自动弹起重置）
+const DROP_TARGET_POSITIONS: Array[Vector3] = [
+	Vector3(-15.2, 7.4, 0.0),
+	Vector3(-13.2, 7.4, 0.0),
+	Vector3(13.2, 7.4, 0.0),
+	Vector3(15.2, 7.4, 0.0),
+]
+const DROP_TARGET_HALF_SIZE := Vector2(0.58, 0.85)
+const DROP_RESET_DURATION: float = 18.0
+
+# 8. 2 块 BRITTLE 乳白脆玻璃护壁（护在左上/右上顶空小金库前）+ 4 颗金库回蓝能量珠
+const BRITTLE_VAULT_SPECS: Array[Dictionary] = [
+	{"name": "BrittleVaultL", "pos": Vector3(-12.4, 19.6, 0.0), "size": Vector3(0.48, 2.8, 2.2)},
+	{"name": "BrittleVaultR", "pos": Vector3(12.4, 19.6, 0.0), "size": Vector3(0.48, 2.8, 2.2)},
+]
+const VAULT_ORB_POSITIONS: Array[Vector3] = [
+	Vector3(-14.1, 19.6, 0.0),
+	Vector3(-15.4, 18.9, 0.0),
+	Vector3(14.1, 19.6, 0.0),
+	Vector3(15.4, 18.9, 0.0),
+]
+
+# 9. 2 处底槽热蒸汽喷口 + 1 块底中青蓝软弹簧垫
+const VENT_POSITIONS: Array[Vector3] = [
+	Vector3(-9.5, 0.24, 0.0),
+	Vector3(9.5, 0.24, 0.0),
+]
+const VENT_HALF_W: float = 1.15
+const VENT_LAUNCH_VY_PLAYER: float = 26.5
+const VENT_LAUNCH_VY_BOSS: float = 24.5
+
+const SPRING_PAD_POS := Vector3(0.0, 0.24, 0.0)
+const SPRING_PAD_HALF_W: float = 2.20
+const SPRING_PAD_VY: float = 15.0
+
+# 10. 1 口顶棚巨型 JACKPOT 金钟 + 2 口伴鸣小金钟
+const JACKPOT_POS := Vector3(0.0, 19.2, 0.0)
 const JACKPOT_RADIUS: float = 1.48
-const JACKPOT_COOLDOWN: float = 4.0
+const JACKPOT_COOLDOWN: float = 3.6
 const JACKPOT_DAMAGE_BASE: int = 10
-const JACKPOT_DAMAGE_BOOSTED: int = 14
+const JACKPOT_DAMAGE_PAIR: int = 12
+const JACKPOT_DAMAGE_ALL: int = 16
 const JACKPOT_HITSTOP: float = 0.09
-const JACKPOT_PARTICLE_CAP: int = 18
+const JACKPOT_PARTICLE_CAP: int = 20
 const FEVER_DURATION_BASE: float = 6.0
-const FEVER_DURATION_BOOSTED: float = 8.0
+const FEVER_DURATION_PAIR: float = 7.0
+const FEVER_DURATION_ALL: float = 8.0
+
+const MINI_BELL_POSITIONS: Array[Vector3] = [
+	Vector3(-6.5, 18.0, 0.0),
+	Vector3(6.5, 18.0, 0.0),
+]
+const MINI_BELL_RADIUS: float = 0.92
+const MINI_BELL_COOLDOWN: float = 1.10
+const MINI_BELL_DAMAGE: int = 4
+
+# 2 个高处非阻挡 one_way 钢制落脚跳台（方便玩家上台 X/J 打坠落靶/躲震波，绝不挡 Boss！）
+const ONEWAY_PLATFORM_SPECS: Array[Dictionary] = [
+	{"name": "SteelPlatformL", "pos": Vector3(-14.4, 5.6, 0.0), "size": Vector3(3.8, 0.26, 2.2)},
+	{"name": "SteelPlatformR", "pos": Vector3(14.4, 5.6, 0.0), "size": Vector3(3.8, 0.26, 2.2)},
+]
 
 const STUCK_TIME_LIMIT: float = 0.35
 const STUCK_DISP_LIMIT: float = 0.25
-const HALL_CENTER := Vector3(0.0, 5.5, 0.0)
 
 @onready var player: EevoPlayer = $EevoPlayer
 @onready var boss: BossPinballBeetle = $BossPinballBeetle
@@ -111,13 +215,20 @@ const HALL_CENTER := Vector3(0.0, 5.5, 0.0)
 @onready var hall_light: DirectionalLight3D = $DirectionalLight3D
 
 @onready var hall_decor_root: Node3D = $HallDecor
+@onready var deflector_root: Node3D = $PinballParts/Deflectors
 @onready var bumper_root: Node3D = $PinballParts/Bumpers
 @onready var slingshot_root: Node3D = $PinballParts/Slingshots
 @onready var player_spring_root: Node3D = $PinballParts/PlayerSpringWalls
 @onready var boss_target_root: Node3D = $PinballParts/BossTargets
-@onready var spring_pad_mesh: Node3D = $PinballParts/SpringPad
+@onready var spinner_root: Node3D = $PinballParts/Spinners
+@onready var drop_target_root: Node3D = $PinballParts/DropTargets
+@onready var brittle_glass_root: Node3D = $PinballParts/BrittleGlass
+@onready var vent_root: Node3D = $PinballParts/VentGeysers
+@onready var spring_pad_root: Node3D = $PinballParts/SpringPads
+@onready var mini_bell_root: Node3D = $PinballParts/MiniBells
+@onready var vault_orb_root: Node3D = $PinballParts/VaultOrbs
+@onready var oneway_root: Node3D = $PinballParts/OneWayPlatforms
 @onready var jackpot_bell: Node3D = $PinballParts/JackpotBell
-@onready var jackpot_ring_mat_node: MeshInstance3D = $PinballParts/JackpotBell/GlowRing
 @onready var escape_door_area: Area3D = $PinballParts/EscapeZone
 
 # HUD 节点
@@ -132,26 +243,38 @@ const HALL_CENTER := Vector3(0.0, 5.5, 0.0)
 @onready var boss_phase_label: Label = $HUD/BossBarWrap/Panel/VBox/Header/PhaseLabel
 @onready var combo_label: Label = $HUD/BossBarWrap/Panel/VBox/MetaRow/ComboLabel
 @onready var target_label: Label = $HUD/BossBarWrap/Panel/VBox/MetaRow/TargetLabel
+@onready var drop_label: Label = $HUD/BossBarWrap/Panel/VBox/MetaRow/DropLabel
 @onready var fever_label: Label = $HUD/BossBarWrap/Panel/VBox/MetaRow/FeverLabel
 @onready var jackpot_label: Label = $HUD/BossBarWrap/Panel/VBox/MetaRow/JackpotLabel
 @onready var boss_state_label: Label = $HUD/BossBarWrap/Panel/VBox/MetaRow/BossStateLabel
 @onready var retry_button: Button = $HUD/TopRight/RetryButton
 @onready var flash_overlay: ColorRect = $HUD/FlashOverlay
 
-# 机关运行态（供冒烟测试与 HUD 查询）
+# 机关运行态（供冒烟测试与 HUD 精确查核）
 var bumper_hits_this_wave: int = 0
 var jackpot_cooldown_timer: float = 0.0
-var jackpot_boosted: bool = false
+var jackpot_boost_tier: int = 0 # 0=基础(10/6s), 1=双灯(12/7s), 2=四灯全亮(16/8s)
 var fever_timer: float = 0.0
 var jackpot_hit_count: int = 0
+var mini_bell_hit_count: int = 0
 var last_jackpot_damage: int = 0
 var last_jackpot_fever_dur: float = 0.0
 var last_jackpot_particle_count: int = 0
 var slingshot_hit_count: int = 0
 var player_spring_hit_count: int = 0
-var target_lit: Array[bool] = [false, false]
+var spinner_hit_count: int = 0
+var vent_launch_count: int = 0
+var target_lit: Array[bool] = [false, false, false, false]
 var target_boost_triggers: int = 0
+var drop_down: Array[bool] = [false, false, false, false]
+var drop_bonus_timer: float = 0.0
+var drop_clear_count: int = 0
 var player_stuck_rescues: int = 0
+
+# 动态镜头运行态
+var cam_zoom_t: float = 0.0
+var cam_zoom_hold_timer: float = 0.0
+var cam_panorama_active: bool = false
 
 var _bumper_nodes: Array[Node3D] = []
 var _bumper_mats: Array[StandardMaterial3D] = []
@@ -171,20 +294,45 @@ var _player_spring_cd: Array[float] = [0.0, 0.0]
 
 var _target_nodes: Array[Node3D] = []
 var _target_bulb_mats: Array[Array] = []
-var _target_boss_cd: Array[float] = [0.0, 0.0]
+var _target_boss_cd: Array[float] = [0.0, 0.0, 0.0, 0.0]
 var _target_flash_timer: float = 0.0
+
+var _spinner_blades: Array[Node3D] = []
+var _spinner_vel: Array[float] = []
+var _spinner_player_cd: Array[float] = []
+var _spinner_boss_cd: Array[float] = []
+var _spinner_proj_cd: Array[float] = []
+
+var _drop_visuals: Array[Node3D] = []
+var _drop_mats: Array[StandardMaterial3D] = []
+var _drop_hit_cd: Array[float] = [0.0, 0.0, 0.0, 0.0]
+var _prev_player_attack_cd: float = 0.0
+
+var _brittle_walls: Array[WallSurface] = []
+var _vault_orbs: Array[EnergyOrb] = []
+var _vent_nodes: Array[Node3D] = []
+var _vent_player_cd: Array[float] = [0.0, 0.0]
+var _vent_boss_cd: Array[float] = [0.0, 0.0]
+var _vent_steam_timer: float = 0.0
+var _spring_pad_node: Node3D = null
+var _spring_cd_player: float = 0.0
+var _spring_cd_boss: float = 0.0
+
+var _mini_bell_nodes: Array[Node3D] = []
+var _mini_bell_mats: Array[StandardMaterial3D] = []
+var _mini_bell_cd: Array[float] = [0.0, 0.0]
+
+var _oneway_bodies: Array[Dictionary] = []
 
 var _gear_nodes: Array[Node3D] = []
 var _gear_speeds: Array[float] = []
 var _guide_dash_mats: Array[StandardMaterial3D] = []
 var _guide_phase: float = 0.0
 
-var _spring_cd_player: float = 0.0
-var _spring_cd_boss: float = 0.0
-var _player_stuck_timer: float = 0.0
-var _player_stuck_anchor: Vector3 = Vector3.ZERO
 var _jackpot_mat: StandardMaterial3D = null
 var _jackpot_ring_mat: StandardMaterial3D = null
+var _player_stuck_timer: float = 0.0
+var _player_stuck_anchor: Vector3 = Vector3.ZERO
 var _sys_font: SystemFont = null
 var _toast_timer: float = 0.0
 var _quit_confirm_timer: float = 0.0
@@ -200,12 +348,18 @@ var _base_light_energy: float = 1.24
 func _ready() -> void:
 	_sys_font = _create_cjk_system_font()
 	_build_hp_pips()
-	_setup_bumper_refs()
+	_build_deflectors()
+	_build_bumpers()
 	_build_slingshots()
 	_build_player_spring_walls()
 	_build_boss_targets()
+	_build_spinners()
+	_build_drop_targets()
+	_build_brittle_vaults()
+	_build_vents_and_spring_pad()
+	_build_jackpot_and_mini_bells()
+	_build_oneway_platforms()
 	_build_hall_decor()
-	_setup_jackpot_mats()
 	_apply_cjk_system_font()
 
 	if hall_light != null:
@@ -213,9 +367,9 @@ func _ready() -> void:
 		_base_light_energy = hall_light.light_energy
 
 	player.audio_chime = audio_chime
-	# Y 键归还给自由敲钟，不再劫持成拨板
+	# Y 键归还给自由敲钟，严禁劫持成拨板！
 	player.flipper_override_active = false
-	player.respawn_position = Vector3(-7.6, 0.85, 0.0)
+	player.respawn_position = Vector3(-8.4, 0.85, 0.0)
 	player.stats_changed.connect(_refresh_player_hud)
 	player.state_feedback.connect(_show_toast)
 	player.camera_shake_requested.connect(_on_camera_shake)
@@ -240,20 +394,50 @@ func _ready() -> void:
 
 	_refresh_player_hud()
 	_refresh_boss_hud()
-	_show_toast("规则对称：按住 B 才吃机关弹射！仅 B+LB 重弹击飞 Boss 才能借机关输出（封顶 16 HP）！", Color(0.35, 0.96, 1.0))
+	_show_toast("38×22m 双层弹球大厅（40 机关）！抓散热用 X/J 连斩 · 重冲按 B+LB 爆弹全景狂欢！", Color(0.35, 0.96, 1.0))
 
 
 func _exit_tree() -> void:
 	Engine.time_scale = 1.0
 
 
+func get_interactive_organ_counts() -> Dictionary:
+	return {
+		"bumpers": _bumper_nodes.size(),
+		"deflectors": deflector_root.get_child_count() if deflector_root != null else 0,
+		"slingshots": _slingshot_nodes.size(),
+		"player_springs": _player_spring_nodes.size(),
+		"boss_targets": _target_nodes.size(),
+		"spinners": _spinner_blades.size(),
+		"drop_targets": _drop_visuals.size(),
+		"brittle_glass": _brittle_walls.size(),
+		"vent_geysers": _vent_nodes.size(),
+		"spring_pads": 1 if _spring_pad_node != null else 0,
+		"jackpot_bell": 1 if jackpot_bell != null else 0,
+		"mini_bells": _mini_bell_nodes.size(),
+	}
+
+
+func get_total_interactive_organs() -> int:
+	var counts: Dictionary = get_interactive_organ_counts()
+	var total: int = 0
+	for k in counts.keys():
+		total += int(counts[k])
+	return total
+
+
 func _physics_process(delta: float) -> void:
 	_tick_arena_timers(delta)
+	_update_oneway_platforms()
 	_check_bumpers()
 	_check_slingshots()
 	_check_player_spring_walls()
 	_check_boss_targets()
-	_check_spring_pad()
+	_check_spinners()
+	_check_drop_targets()
+	_check_brittle_vaults_boss()
+	_check_vents_and_spring_pad()
+	_check_mini_bells()
 	_check_jackpot_bell()
 	_check_player_anti_stuck(delta)
 
@@ -301,44 +485,50 @@ func _tick_arena_timers(delta: float) -> void:
 		_bumper_player_cd[i] = maxf(0.0, _bumper_player_cd[i] - delta)
 		_bumper_boss_cd[i] = maxf(0.0, _bumper_boss_cd[i] - delta)
 		_bumper_pass_cd[i] = maxf(0.0, _bumper_pass_cd[i] - delta)
-	for i in range(2):
+	for i in range(_slingshot_player_cd.size()):
 		_slingshot_player_cd[i] = maxf(0.0, _slingshot_player_cd[i] - delta)
 		_slingshot_boss_cd[i] = maxf(0.0, _slingshot_boss_cd[i] - delta)
 		_slingshot_pass_cd[i] = maxf(0.0, _slingshot_pass_cd[i] - delta)
+	for i in range(_player_spring_cd.size()):
 		_player_spring_cd[i] = maxf(0.0, _player_spring_cd[i] - delta)
+	for i in range(_target_boss_cd.size()):
 		_target_boss_cd[i] = maxf(0.0, _target_boss_cd[i] - delta)
+	for i in range(_spinner_player_cd.size()):
+		_spinner_player_cd[i] = maxf(0.0, _spinner_player_cd[i] - delta)
+		_spinner_boss_cd[i] = maxf(0.0, _spinner_boss_cd[i] - delta)
+		_spinner_proj_cd[i] = maxf(0.0, _spinner_proj_cd[i] - delta)
+	for i in range(_drop_hit_cd.size()):
+		_drop_hit_cd[i] = maxf(0.0, _drop_hit_cd[i] - delta)
+	for i in range(_vent_player_cd.size()):
+		_vent_player_cd[i] = maxf(0.0, _vent_player_cd[i] - delta)
+		_vent_boss_cd[i] = maxf(0.0, _vent_boss_cd[i] - delta)
+	for i in range(_mini_bell_cd.size()):
+		_mini_bell_cd[i] = maxf(0.0, _mini_bell_cd[i] - delta)
+
 	_target_flash_timer = maxf(0.0, _target_flash_timer - delta)
 	jackpot_cooldown_timer = maxf(0.0, jackpot_cooldown_timer - delta)
 	fever_timer = maxf(0.0, fever_timer - delta)
 	_spring_cd_player = maxf(0.0, _spring_cd_player - delta)
 	_spring_cd_boss = maxf(0.0, _spring_cd_boss - delta)
 
+	if drop_bonus_timer > 0.0:
+		drop_bonus_timer = maxf(0.0, drop_bonus_timer - delta)
+		if drop_bonus_timer == 0.0:
+			reset_drop_targets()
+			_show_toast("4 枚坠落靶已自动弹起重置！", Color(0.96, 0.86, 0.36))
+
 
 func _on_heavy_clash_started(_b_vel: Vector3, _p_vel: Vector3) -> void:
 	bumper_hits_this_wave = 0
 	_player_stuck_timer = 0.0
 	_player_stuck_anchor = player.global_position
+	# 立即开启全景拉远锁定
+	cam_panorama_active = true
+	cam_zoom_hold_timer = CAM_ZOOM_HYSTERESIS
 	_refresh_meta_hud()
 
 
-## ── 1. 5 颗赤铜圆蘑菇撞柱（双向全弹，单波上限 12）──
-func compute_bumper_bounce_dir(raw_dir: Vector3, apply_random: bool = true) -> Vector3:
-	var d := Vector3(raw_dir.x, raw_dir.y, 0.0)
-	if d.length_squared() < 0.0001:
-		d = Vector3(0.0, 1.0, 0.0)
-	d = d.normalized()
-	if apply_random:
-		var jitter_rad: float = deg_to_rad(randf_range(-15.0, 15.0))
-		d = d.rotated(Vector3.BACK, jitter_rad)
-	if absf(d.y) < 0.28:
-		var sign_y: float = signf(d.y)
-		if absf(sign_y) < 0.01:
-			sign_y = 1.0 if randf() >= 0.4 else -1.0
-		d.y = sign_y * 0.35
-	return d.normalized()
-
-
-## 主角对称弹射规则：仅在按住 B（或处于 IRON_BALL / IRON_JET 黑铁球态）时才会被弹球机关弹射！
+## 主角对称弹射规则：仅按住 B（IRON_BALL / IRON_JET）才会被弹球机关弹射！
 func is_player_bounceable() -> bool:
 	if player == null or player.current_state == EevoPlayer.MoveState.RESPAWN:
 		return false
@@ -347,6 +537,101 @@ func is_player_bounceable() -> bool:
 		or player.current_state == EevoPlayer.MoveState.IRON_BALL
 		or player.current_state == EevoPlayer.MoveState.IRON_JET
 	)
+
+
+## ── 1. 构建 10 颗赤铜圆蘑菇撞柱（3 + 4 + 3）──
+func _build_bumpers() -> void:
+	if bumper_root == null:
+		return
+	_bumper_nodes.clear()
+	_bumper_mats.clear()
+	_bumper_player_cd.clear()
+	_bumper_boss_cd.clear()
+	_bumper_pass_cd.clear()
+
+	var brass_mat := StandardMaterial3D.new()
+	brass_mat.albedo_color = Color(0.88, 0.68, 0.30)
+	brass_mat.metallic = 0.80
+	brass_mat.roughness = 0.26
+
+	var ring_mat := StandardMaterial3D.new()
+	ring_mat.albedo_color = Color(1.0, 0.82, 0.34)
+	ring_mat.emission_enabled = true
+	ring_mat.emission = Color(1.0, 0.78, 0.26)
+	ring_mat.emission_energy_multiplier = 1.0
+
+	var stem_mesh := CylinderMesh.new()
+	stem_mesh.top_radius = 0.40
+	stem_mesh.bottom_radius = 0.50
+	stem_mesh.height = 0.90
+	stem_mesh.radial_segments = 18
+
+	var cap_mesh := CylinderMesh.new()
+	cap_mesh.top_radius = BUMPER_RADIUS
+	cap_mesh.bottom_radius = BUMPER_RADIUS
+	cap_mesh.height = 0.46
+	cap_mesh.radial_segments = 24
+
+	var halo_mesh := TorusMesh.new()
+	halo_mesh.inner_radius = 0.56
+	halo_mesh.outer_radius = 0.68
+	halo_mesh.rings = 24
+	halo_mesh.ring_segments = 8
+
+	for i in range(BUMPER_POSITIONS.size()):
+		var n := Node3D.new()
+		n.name = "Bumper_%d" % i
+		n.position = BUMPER_POSITIONS[i]
+		bumper_root.add_child(n)
+
+		var stem := MeshInstance3D.new()
+		stem.mesh = stem_mesh
+		stem.position = Vector3(0.0, 0.0, -0.45)
+		stem.rotation.x = PI * 0.5
+		stem.set_surface_override_material(0, brass_mat)
+		n.add_child(stem)
+
+		var cap := MeshInstance3D.new()
+		cap.name = "Cap"
+		cap.mesh = cap_mesh
+		cap.rotation.x = PI * 0.5
+		var cmat := StandardMaterial3D.new()
+		cmat.albedo_color = Color(0.86, 0.36, 0.18)
+		cmat.metallic = 0.58
+		cmat.roughness = 0.28
+		cmat.emission_enabled = true
+		cmat.emission = Color(0.95, 0.42, 0.16)
+		cmat.emission_energy_multiplier = 0.65
+		cap.set_surface_override_material(0, cmat)
+		n.add_child(cap)
+
+		var halo := MeshInstance3D.new()
+		halo.mesh = halo_mesh
+		halo.position = Vector3(0.0, 0.0, 0.25)
+		halo.rotation.x = PI * 0.5
+		halo.set_surface_override_material(0, ring_mat)
+		n.add_child(halo)
+
+		_bumper_nodes.append(n)
+		_bumper_mats.append(cmat)
+		_bumper_player_cd.append(0.0)
+		_bumper_boss_cd.append(0.0)
+		_bumper_pass_cd.append(0.0)
+
+
+func compute_bumper_bounce_dir(raw_dir: Vector3, apply_random: bool = true) -> Vector3:
+	var d := Vector3(raw_dir.x, raw_dir.y, 0.0)
+	if d.length_squared() < 0.0001:
+		d = Vector3(0.0, 1.0, 0.0)
+	d = d.normalized()
+	if apply_random:
+		d = d.rotated(Vector3.BACK, deg_to_rad(randf_range(-15.0, 15.0)))
+	if absf(d.y) < 0.28:
+		var sign_y: float = signf(d.y)
+		if absf(sign_y) < 0.01:
+			sign_y = 1.0 if randf() >= 0.4 else -1.0
+		d.y = sign_y * 0.35
+	return d.normalized()
 
 
 func _check_bumpers() -> void:
@@ -365,7 +650,6 @@ func _check_bumpers() -> void:
 				apply_bumper_hit_to_player(i, p_diff)
 
 		if not boss_launched:
-			# 主动冲刺穿过撞柱只扬一点微尘，绝对不改道、不扣血、不加连击！
 			if boss_active_dash and _bumper_pass_cd[i] <= 0.0:
 				var pass_diff: Vector3 = b_pos - c
 				pass_diff.z = 0.0
@@ -386,7 +670,7 @@ func apply_bumper_hit_to_player(idx: int, outward_dir: Vector3) -> bool:
 		return false
 	_bumper_player_cd[idx] = BUMPER_COOLDOWN
 	var dir: Vector3 = compute_bumper_bounce_dir(outward_dir, true)
-	var spd: float = randf_range(24.0, 26.0) if player.is_pinball_rally_active() else 16.5
+	var spd: float = randf_range(24.0, 26.0) if player.is_pinball_rally_active() else 17.5
 	player.velocity = dir * spd
 	var push_n: Vector3 = outward_dir.normalized() if outward_dir.length_squared() > 0.001 else Vector3.UP
 	player.global_position = BUMPER_POSITIONS[idx] + push_n * (BUMPER_RADIUS + 0.56)
@@ -412,8 +696,7 @@ func apply_bumper_hit_to_boss(idx: int, outward_dir: Vector3) -> bool:
 		return false
 	_bumper_boss_cd[idx] = BUMPER_COOLDOWN
 	var dir: Vector3 = compute_bumper_bounce_dir(outward_dir, true)
-	var spd: float = randf_range(24.0, 26.0)
-	# 先计算反弹位置与速度，再结算伤害（若此下触发 16 HP 满载收势/转阶段，收势逻辑会自动覆盖速度平稳落地）
+	var spd: float = randf_range(24.0, 27.0)
 	boss.set_pinball_velocity(dir * spd)
 	var push_n: Vector3 = outward_dir.normalized() if outward_dir.length_squared() > 0.001 else Vector3.UP
 	var pushed: Vector3 = BUMPER_POSITIONS[idx] + push_n * (BUMPER_RADIUS + BossPinballBeetle.PINBALL_RADIUS + 0.14)
@@ -429,7 +712,7 @@ func apply_bumper_hit_to_boss(idx: int, outward_dir: Vector3) -> bool:
 		var dmg: int = 2 if fever_timer > 0.0 else 1
 		var dealt: int = boss.apply_damage_with_phase_lock(dmg, &"bumper")
 		if dealt > 0:
-			boss.spawn_wave_popup("-%d 重弹连击!" % dealt, Color(1.0, 0.88, 0.30))
+			boss.spawn_wave_popup("-%d 撞柱!" % dealt, Color(1.0, 0.88, 0.30))
 		player._refill_normal_energy(10.0)
 		if audio_chime != null:
 			audio_chime.play_bumper_pentatonic(bumper_hits_this_wave - 1)
@@ -441,26 +724,6 @@ func apply_bumper_hit_to_boss(idx: int, outward_dir: Vector3) -> bool:
 	return false
 
 
-func _spawn_pass_dust(origin: Vector3) -> void:
-	var dust := MeshInstance3D.new()
-	var sph := SphereMesh.new()
-	sph.radius = 0.24
-	sph.height = 0.48
-	dust.mesh = sph
-	var mat := StandardMaterial3D.new()
-	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	mat.albedo_color = Color(0.86, 0.82, 0.74, 0.55)
-	dust.set_surface_override_material(0, mat)
-	add_child(dust)
-	dust.global_position = origin + Vector3(0.0, 0.0, 0.38)
-	var tw := create_tween()
-	tw.set_parallel(true)
-	tw.tween_property(dust, "scale", Vector3(2.2, 2.2, 1.0), 0.22)
-	tw.tween_property(mat, "albedo_color:a", 0.0, 0.22)
-	tw.chain().tween_callback(dust.queue_free)
-
-
 func _pulse_bumper(idx: int) -> void:
 	if idx < 0 or idx >= _bumper_nodes.size():
 		return
@@ -470,7 +733,61 @@ func _pulse_bumper(idx: int) -> void:
 	tw.tween_property(node, "scale", Vector3.ONE, 0.16).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
 
 
-## ── 2. 构建 2 块中低三角弹射板 Slingshots（1:1 ConvexPolygonShape3D + ArrayMesh 棱柱）──
+## ── 2. 构建 4 块橙边斜角导流板（SOLID 背 + 柿子橙弹性包边，零拨板！）──
+func _build_deflectors() -> void:
+	if deflector_root == null:
+		return
+	var body_mat := StandardMaterial3D.new()
+	body_mat.albedo_color = Color(0.18, 0.22, 0.28)
+	body_mat.metallic = 0.52
+	body_mat.roughness = 0.46
+
+	var orange_mat := StandardMaterial3D.new()
+	orange_mat.albedo_color = Color(1.0, 0.50, 0.14)
+	orange_mat.metallic = 0.30
+	orange_mat.roughness = 0.26
+	orange_mat.emission_enabled = true
+	orange_mat.emission = Color(1.0, 0.46, 0.12)
+	orange_mat.emission_energy_multiplier = 1.20
+
+	for spec in DEFLECTOR_SPECS:
+		var w: float = float(spec["half_len"]) * 2.0
+		var h: float = float(spec["half_thick"]) * 2.0
+		var body := StaticBody3D.new()
+		body.name = String(spec["name"])
+		body.position = spec["center"]
+		body.rotation = Vector3(0.0, 0.0, float(spec["rot_z"]))
+		body.set_script(preload("res://scripts/wall_surface.gd"))
+		body.set("surface_kind", WallSurface.SurfaceKind.ORANGE_BOUNCE)
+		deflector_root.add_child(body)
+
+		var col := CollisionShape3D.new()
+		var box := BoxShape3D.new()
+		box.size = Vector3(w, h, 2.4)
+		col.shape = box
+		body.add_child(col)
+
+		var vis := Node3D.new()
+		vis.name = "VisualRoot"
+		body.add_child(vis)
+
+		var bm := BoxMesh.new()
+		bm.size = Vector3(w, h, 2.2)
+		var bmesh := MeshInstance3D.new()
+		bmesh.mesh = bm
+		bmesh.set_surface_override_material(0, body_mat)
+		vis.add_child(bmesh)
+
+		var tm := BoxMesh.new()
+		tm.size = Vector3(w + 0.04, 0.26, 2.34)
+		var tmesh := MeshInstance3D.new()
+		tmesh.mesh = tm
+		tmesh.position = Vector3(0.0, float(spec["trim_side"]) * float(spec["half_thick"]), 0.0)
+		tmesh.set_surface_override_material(0, orange_mat)
+		vis.add_child(tmesh)
+
+
+## ── 3. 构建 2 块中低三角弹射板 Slingshots ──
 func _build_slingshots() -> void:
 	if slingshot_root == null:
 		return
@@ -492,7 +809,6 @@ func _build_slingshots() -> void:
 		var pos: Vector3 = SLINGSHOT_POSITIONS[i]
 		var is_left: bool = (i == 0)
 		var sx: float = 1.0 if is_left else -1.0
-		# 三个顶点（左侧斜面朝右上厅心，右侧镜像朝左上厅心）
 		var p_outer_bot := Vector3(-0.85 * sx, -0.75, 0.0)
 		var p_outer_top := Vector3(-0.85 * sx, 0.95, 0.0)
 		var p_inner_bot := Vector3(0.95 * sx, -0.75, 0.0)
@@ -506,7 +822,6 @@ func _build_slingshots() -> void:
 		body.set("surface_kind", WallSurface.SurfaceKind.ORANGE_BOUNCE)
 		slingshot_root.add_child(body)
 
-		# 1:1 棱柱碰撞体
 		var hz: float = 0.95
 		var pts := PackedVector3Array([
 			p_outer_bot + Vector3(0, 0, -hz), p_outer_top + Vector3(0, 0, -hz), p_inner_bot + Vector3(0, 0, -hz),
@@ -518,7 +833,6 @@ func _build_slingshots() -> void:
 		col.shape = convex
 		body.add_child(col)
 
-		# 1:1 可视化三角棱柱
 		var visual := Node3D.new()
 		visual.name = "VisualRoot"
 		body.add_child(visual)
@@ -528,23 +842,20 @@ func _build_slingshots() -> void:
 		mesh_inst.set_surface_override_material(0, body_mat)
 		visual.add_child(mesh_inst)
 
-		# 斜面亮柿子橙高弹橡胶条
 		var strip_mat := StandardMaterial3D.new()
 		strip_mat.albedo_color = Color(1.0, 0.48, 0.14)
 		strip_mat.emission_enabled = true
 		strip_mat.emission = Color(1.0, 0.46, 0.12)
 		strip_mat.emission_energy_multiplier = 1.45
 		var strip := MeshInstance3D.new()
-		var strip_len: float = p_outer_top.distance_to(p_inner_bot)
 		var sb := BoxMesh.new()
-		sb.size = Vector3(strip_len, 0.20, hz * 2.04)
+		sb.size = Vector3(p_outer_top.distance_to(p_inner_bot), 0.20, hz * 2.04)
 		strip.mesh = sb
 		strip.position = (p_outer_top + p_inner_bot) * 0.5 + face_n * 0.06
 		strip.rotation.z = atan2(face_dir.y, face_dir.x)
 		strip.set_surface_override_material(0, strip_mat)
 		visual.add_child(strip)
 
-		# 3 颗黄铜角落柱帽
 		for corner in [p_outer_bot, p_outer_top, p_inner_bot]:
 			var post := MeshInstance3D.new()
 			var pc := CylinderMesh.new()
@@ -559,11 +870,7 @@ func _build_slingshots() -> void:
 
 		_slingshot_nodes.append(visual)
 		_slingshot_strip_mats.append(strip_mat)
-		_slingshot_specs.append({
-			"a": pos + p_outer_top,
-			"b": pos + p_inner_bot,
-			"normal": face_n,
-		})
+		_slingshot_specs.append({"a": pos + p_outer_top, "b": pos + p_inner_bot, "normal": face_n})
 
 
 func _build_triangle_prism_mesh(a: Vector3, b: Vector3, c: Vector3, hz: float) -> ArrayMesh:
@@ -575,7 +882,6 @@ func _build_triangle_prism_mesh(a: Vector3, b: Vector3, c: Vector3, hz: float) -
 	var ab := a + Vector3(0, 0, -hz)
 	var bb := b + Vector3(0, 0, -hz)
 	var cb := c + Vector3(0, 0, -hz)
-	# 确保前后三角面绕序朝外
 	if (b - a).cross(c - a).z >= 0.0:
 		_add_tri(st, af, bf, cf)
 		_add_tri(st, ab, cb, bb)
@@ -627,7 +933,6 @@ func _check_slingshots() -> void:
 		var b: Vector3 = spec["b"]
 		var n: Vector3 = spec["normal"]
 
-		# 玩家仅按住 B 时才触发三角弹射板弹射
 		if player_can_bounce and _slingshot_player_cd[i] <= 0.0:
 			var cp_p: Vector3 = _closest_point_on_segment_xy(p_pos, a, b)
 			var diff_p: Vector3 = p_pos - cp_p
@@ -642,7 +947,6 @@ func _check_slingshots() -> void:
 					_spawn_pass_dust(SLINGSHOT_POSITIONS[i])
 			continue
 
-		# 仅在 B+LB 击飞 Boss 后，三角弹射板才会弹射 Boss 并扣血
 		if _slingshot_boss_cd[i] <= 0.0:
 			var cp_b: Vector3 = _closest_point_on_segment_xy(b_pos, a, b)
 			var diff_b: Vector3 = b_pos - cp_b
@@ -656,8 +960,7 @@ func apply_slingshot_hit_to_player(idx: int) -> bool:
 	_slingshot_player_cd[idx] = SLINGSHOT_COOLDOWN
 	slingshot_hit_count += 1
 	var n: Vector3 = _slingshot_specs[idx]["normal"]
-	var spd: float = randf_range(23.0, 25.0)
-	player.velocity = n * spd
+	player.velocity = n * SLINGSHOT_SPEED
 	player._refill_normal_energy(SLINGSHOT_ENERGY_GAIN)
 	_flash_slingshot(idx)
 	if audio_chime != null:
@@ -674,17 +977,17 @@ func apply_slingshot_hit_to_boss(idx: int) -> bool:
 	_slingshot_boss_cd[idx] = SLINGSHOT_COOLDOWN
 	slingshot_hit_count += 1
 	var n: Vector3 = _slingshot_specs[idx]["normal"]
-	var spd: float = randf_range(23.0, 25.0)
-	boss.set_pinball_velocity(n * spd)
+	boss.set_pinball_velocity(n * SLINGSHOT_SPEED)
 	var pushed: Vector3 = SLINGSHOT_POSITIONS[idx] + n * 1.45
 	boss.global_position = Vector3(
 		clampf(pushed.x, BossPinballBeetle.ARENA_MIN_X, BossPinballBeetle.ARENA_MAX_X),
 		clampf(pushed.y - BossPinballBeetle.HIT_CENTER_OFFSET_Y, BossPinballBeetle.ARENA_MIN_Y, BossPinballBeetle.ARENA_MAX_Y),
 		0.0
 	)
-	var dealt: int = boss.apply_damage_with_phase_lock(1, &"slingshot")
+	var dmg: int = 2 if fever_timer > 0.0 else 1
+	var dealt: int = boss.apply_damage_with_phase_lock(dmg, &"slingshot")
 	if dealt > 0:
-		boss.spawn_wave_popup("-%d 重弹连击!" % dealt, Color(1.0, 0.72, 0.24))
+		boss.spawn_wave_popup("-%d 三角弹!" % dealt, Color(1.0, 0.72, 0.24))
 	player._refill_normal_energy(SLINGSHOT_ENERGY_GAIN)
 	_flash_slingshot(idx)
 	if audio_chime != null:
@@ -706,7 +1009,7 @@ func _flash_slingshot(idx: int) -> void:
 	mtw.tween_property(mat, "emission_energy_multiplier", 1.45, 0.18)
 
 
-## ── 3. 构建 2 块左右青瓷「只弹玩家」回蓝弹簧板（Area3D，Boss 彻底无视！）──
+## ── 4. 构建 2 块左右青瓷「只弹玩家」回蓝弹簧板（±18.6, 7.0）──
 func _build_player_spring_walls() -> void:
 	if player_spring_root == null:
 		return
@@ -730,25 +1033,21 @@ func _build_player_spring_walls() -> void:
 		var area := Area3D.new()
 		area.name = "PlayerSpringL" if i == 0 else "PlayerSpringR"
 		area.position = pos
+		area.collision_layer = 0
+		area.collision_mask = 0
 		player_spring_root.add_child(area)
-
-		var col := CollisionShape3D.new()
-		var box := BoxShape3D.new()
-		box.size = Vector3(0.75, 2.8, 2.2)
-		col.shape = box
-		area.add_child(col)
 
 		var visual := Node3D.new()
 		area.add_child(visual)
 
 		var plate := MeshInstance3D.new()
 		var pm := BoxMesh.new()
-		pm.size = Vector3(0.32, 2.8, 2.0)
+		pm.size = Vector3(0.36, 3.0, 2.0)
 		plate.mesh = pm
 		plate.set_surface_override_material(0, pad_mat)
 		visual.add_child(plate)
 
-		for cy in [-0.85, 0.0, 0.85]:
+		for cy in [-0.90, 0.0, 0.90]:
 			var coil := MeshInstance3D.new()
 			var cm := CylinderMesh.new()
 			cm.top_radius = 0.14
@@ -761,15 +1060,15 @@ func _build_player_spring_walls() -> void:
 			visual.add_child(coil)
 
 		var tag := Label3D.new()
-		tag.text = "玩家\n+30蓝"
-		tag.font_size = 28
+		tag.text = "玩家(B)\n+35蓝"
+		tag.font_size = 26
 		tag.pixel_size = 0.011
 		tag.billboard = BaseMaterial3D.BILLBOARD_ENABLED
 		tag.no_depth_test = true
 		tag.outline_size = 6
 		tag.outline_modulate = Color(0.04, 0.08, 0.12, 0.95)
 		tag.modulate = Color(0.46, 0.98, 1.0)
-		tag.position = Vector3(inward_x * 0.95, 0.0, 0.55)
+		tag.position = Vector3(inward_x * 1.10, 0.0, 0.55)
 		tag.add_to_group(&"cjk_label3d")
 		visual.add_child(tag)
 
@@ -777,7 +1076,6 @@ func _build_player_spring_walls() -> void:
 
 
 func _check_player_spring_walls() -> void:
-	# 玩家未按 B 时直接穿过/正常靠墙，不被青瓷弹簧板弹飞
 	if not is_player_bounceable():
 		return
 	var p := player.global_position
@@ -785,7 +1083,7 @@ func _check_player_spring_walls() -> void:
 		if _player_spring_cd[i] > 0.0:
 			continue
 		var sp: Vector3 = PLAYER_SPRING_POSITIONS[i]
-		if absf(p.x - sp.x) <= PLAYER_SPRING_HALF_SIZE.x + 0.42 and absf(p.y - sp.y) <= PLAYER_SPRING_HALF_SIZE.y:
+		if absf(p.x - sp.x) <= PLAYER_SPRING_HALF_SIZE.x + 0.45 and absf(p.y - sp.y) <= PLAYER_SPRING_HALF_SIZE.y:
 			apply_player_spring_wall_hit(i)
 
 
@@ -795,7 +1093,7 @@ func apply_player_spring_wall_hit(idx: int) -> bool:
 	_player_spring_cd[idx] = PLAYER_SPRING_COOLDOWN
 	player_spring_hit_count += 1
 	var inward_x: float = 1.0 if idx == 0 else -1.0
-	var launch_dir := Vector3(inward_x * 0.90, 0.44, 0.0).normalized()
+	var launch_dir := Vector3(inward_x * 0.88, 0.47, 0.0).normalized()
 	player.velocity = launch_dir * PLAYER_SPRING_SPEED
 	player._refill_normal_energy(PLAYER_SPRING_ENERGY)
 	player._air_dash_available = true
@@ -807,11 +1105,11 @@ func apply_player_spring_wall_hit(idx: int) -> bool:
 	if audio_chime != null:
 		audio_chime.play_orb_pickup()
 		audio_chime.play_bounce_boing()
-	_show_toast("青瓷弹簧板！弹回中场 +30 蓝！", Color(0.42, 0.98, 1.0))
+	_show_toast("青瓷弹簧板！26 m/s 弹回中场 +35 蓝！", Color(0.42, 0.98, 1.0))
 	return true
 
 
-## ── 4. 构建 2 组高处锻铁「只弹 Boss」破甲灯靶（玩家直接穿过，双亮升倍金钟 14 HP / 8.0s！）──
+## ── 5. 构建 4 组高处锻铁「只弹 Boss」破甲灯靶（玩家穿透，2 亮升 12 HP，4 亮升 16 HP/8s！）──
 func _build_boss_targets() -> void:
 	if boss_target_root == null:
 		return
@@ -831,7 +1129,7 @@ func _build_boss_targets() -> void:
 	for i in range(BOSS_TARGET_POSITIONS.size()):
 		var pos: Vector3 = BOSS_TARGET_POSITIONS[i]
 		var area := Area3D.new()
-		area.name = "BossTargetL" if i == 0 else "BossTargetR"
+		area.name = "BossTarget_%d" % i
 		area.position = pos
 		area.collision_layer = 0
 		area.collision_mask = 0
@@ -842,9 +1140,9 @@ func _build_boss_targets() -> void:
 
 		var plate := MeshInstance3D.new()
 		var pm := CylinderMesh.new()
-		pm.top_radius = 0.82
-		pm.bottom_radius = 0.82
-		pm.height = 0.28
+		pm.top_radius = 0.80
+		pm.bottom_radius = 0.80
+		pm.height = 0.26
 		pm.radial_segments = 16
 		plate.mesh = pm
 		plate.rotation.x = PI * 0.5
@@ -853,8 +1151,8 @@ func _build_boss_targets() -> void:
 
 		var rim := MeshInstance3D.new()
 		var rm := TorusMesh.new()
-		rm.inner_radius = 0.72
-		rm.outer_radius = 0.88
+		rm.inner_radius = 0.70
+		rm.outer_radius = 0.86
 		rm.rings = 24
 		rm.ring_segments = 8
 		rim.mesh = rm
@@ -863,16 +1161,15 @@ func _build_boss_targets() -> void:
 		rim.set_surface_override_material(0, rim_mat)
 		visual.add_child(rim)
 
-		# 3 颗圆形灯珠（亮灯时爆金光！）
 		var bulbs: Array[StandardMaterial3D] = []
 		for bi in range(3):
 			var ang: float = deg_to_rad(90.0 + float(bi) * 120.0)
 			var bulb := MeshInstance3D.new()
 			var bm := SphereMesh.new()
-			bm.radius = 0.20
-			bm.height = 0.40
+			bm.radius = 0.19
+			bm.height = 0.38
 			bulb.mesh = bm
-			bulb.position = Vector3(cos(ang) * 0.36, sin(ang) * 0.36, 0.18)
+			bulb.position = Vector3(cos(ang) * 0.34, sin(ang) * 0.34, 0.18)
 			var bmat := StandardMaterial3D.new()
 			bmat.albedo_color = Color(0.45, 0.26, 0.18)
 			bmat.emission_enabled = true
@@ -882,25 +1179,25 @@ func _build_boss_targets() -> void:
 			visual.add_child(bulb)
 			bulbs.append(bmat)
 
-		var tag := Label3D.new()
-		tag.text = "Boss\n破甲靶"
-		tag.font_size = 28
-		tag.pixel_size = 0.011
-		tag.billboard = BaseMaterial3D.BILLBOARD_ENABLED
-		tag.no_depth_test = true
-		tag.outline_size = 6
-		tag.outline_modulate = Color(0.05, 0.05, 0.08, 0.95)
-		tag.modulate = Color(1.0, 0.68, 0.28)
-		tag.position = Vector3(0.0, 1.18, 0.35)
-		tag.add_to_group(&"cjk_label3d")
-		visual.add_child(tag)
+		if i == 1 or i == 3:
+			var tag := Label3D.new()
+			tag.text = "Boss\n破甲灯"
+			tag.font_size = 24
+			tag.pixel_size = 0.011
+			tag.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+			tag.no_depth_test = true
+			tag.outline_size = 6
+			tag.outline_modulate = Color(0.05, 0.05, 0.08, 0.95)
+			tag.modulate = Color(1.0, 0.68, 0.28)
+			tag.position = Vector3(0.0, 1.15, 0.35)
+			tag.add_to_group(&"cjk_label3d")
+			visual.add_child(tag)
 
 		_target_nodes.append(visual)
 		_target_bulb_mats.append(bulbs)
 
 
 func _check_boss_targets() -> void:
-	# 只有玩家亲手打飞 Boss 时才会亮灯靶、扣血并升倍金钟
 	if boss == null or not boss.is_player_launched():
 		return
 	var b_pos: Vector3 = boss.get_hit_center()
@@ -911,6 +1208,14 @@ func _check_boss_targets() -> void:
 			apply_boss_target_hit(i)
 
 
+func _count_lit_targets() -> int:
+	var n: int = 0
+	for lit in target_lit:
+		if lit:
+			n += 1
+	return n
+
+
 func apply_boss_target_hit(idx: int) -> bool:
 	if idx < 0 or idx >= BOSS_TARGET_POSITIONS.size() or boss == null or not boss.is_player_launched():
 		return false
@@ -919,14 +1224,13 @@ func apply_boss_target_hit(idx: int) -> bool:
 	_target_boss_cd[idx] = BOSS_TARGET_COOLDOWN
 	target_lit[idx] = true
 
-	# 先弹回厅心，再结算伤害（避免命中 16 HP 封顶收势后速度被覆盖）
 	var to_center: Vector3 = (HALL_CENTER - BOSS_TARGET_POSITIONS[idx]).normalized()
-	boss.set_pinball_velocity(to_center * 24.0)
+	boss.set_pinball_velocity(to_center * 25.0)
 
 	var dmg: int = BOSS_TARGET_FEVER_DAMAGE if fever_timer > 0.0 else BOSS_TARGET_DAMAGE
 	var dealt: int = boss.apply_damage_with_phase_lock(dmg, &"boss_target")
 	if dealt > 0:
-		boss.spawn_wave_popup("-%d 重弹连击!" % dealt, Color(1.0, 0.78, 0.24))
+		boss.spawn_wave_popup("-%d 破甲灯!" % dealt, Color(1.0, 0.78, 0.24))
 
 	if audio_chime != null:
 		audio_chime.play_iron_clang()
@@ -940,44 +1244,790 @@ func apply_boss_target_hit(idx: int) -> bool:
 		var tw := create_tween()
 		tw.tween_property(vis, "scale", Vector3.ONE, 0.22).set_trans(Tween.TRANS_ELASTIC).set_ease(Tween.EASE_OUT)
 
-	# 2 盏全亮 → 自动引爆金钟倍率加成（10→14 伤，狂热 6→8s）并重置灯靶！
-	if target_lit[0] and target_lit[1]:
-		jackpot_boosted = true
+	var lit_count: int = _count_lit_targets()
+	if lit_count >= 4:
+		jackpot_boost_tier = 2
 		target_boost_triggers += 1
-		target_lit[0] = false
-		target_lit[1] = false
-		_target_flash_timer = 0.55
+		target_lit.assign([false, false, false, false])
+		_target_flash_timer = 0.70
 		if audio_chime != null:
 			audio_chime.play_star_pickup()
-		_show_toast("双破甲灯靶全亮！！JACKPOT 金钟升倍（14 伤 / 8.0s 狂热）！", Color(1.0, 0.92, 0.28))
+		_show_toast("4 盏破甲灯全亮！！顶棚金钟升至 16 HP / 8.0s 狂热！", Color(1.0, 0.94, 0.30))
+	elif lit_count >= 2 and jackpot_boost_tier < 1:
+		jackpot_boost_tier = 1
+		target_boost_triggers += 1
+		_target_flash_timer = 0.45
+		if audio_chime != null:
+			audio_chime.play_star_pickup()
+		_show_toast("点亮 2 盏灯靶！金钟升至 12 HP / 7.0s 狂热（再亮 2 盏直冲 16！）", Color(1.0, 0.88, 0.28))
 	else:
-		_show_toast("重弹连击！破甲灯靶 -%d HP（再亮 1 盏升倍金钟！）" % dealt, Color(1.0, 0.72, 0.26))
+		_show_toast("破甲灯靶 %d/4 亮灯！-%d HP" % [lit_count, dealt], Color(1.0, 0.72, 0.26))
 	_refresh_meta_hud()
 	return true
 
 
-func _spawn_target_sparks(origin: Vector3) -> void:
-	var mesh := BoxMesh.new()
-	mesh.size = Vector3(0.16, 0.16, 0.08)
-	var mat := StandardMaterial3D.new()
-	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	mat.albedo_color = Color(1.0, 0.80, 0.24)
-	for i in range(10):
-		var sp := MeshInstance3D.new()
-		sp.mesh = mesh
-		sp.set_surface_override_material(0, mat)
-		add_child(sp)
-		sp.global_position = origin + Vector3(0.0, 0.0, 0.4)
-		var ang: float = TAU * float(i) / 10.0 + randf_range(-0.2, 0.2)
-		var target: Vector3 = origin + Vector3(cos(ang), sin(ang), 0.0) * randf_range(1.6, 3.0) + Vector3(0.0, 0.0, 0.4)
+## ── 6. 构建 6 个高速旋转风车叶 Spinners ──
+func _build_spinners() -> void:
+	if spinner_root == null:
+		return
+	_spinner_blades.clear()
+	_spinner_vel.clear()
+	_spinner_player_cd.clear()
+	_spinner_boss_cd.clear()
+	_spinner_proj_cd.clear()
+
+	var brass_mat := StandardMaterial3D.new()
+	brass_mat.albedo_color = Color(0.88, 0.68, 0.30)
+	brass_mat.metallic = 0.82
+	brass_mat.roughness = 0.26
+
+	var blade_mat := StandardMaterial3D.new()
+	blade_mat.albedo_color = Color(1.0, 0.56, 0.16)
+	blade_mat.emission_enabled = true
+	blade_mat.emission = Color(1.0, 0.48, 0.14)
+	blade_mat.emission_energy_multiplier = 1.25
+
+	var frame_box := BoxMesh.new()
+	frame_box.size = Vector3(0.14, 1.55, 0.22)
+	var blade_box := BoxMesh.new()
+	blade_box.size = Vector3(1.45, 0.24, 0.08)
+
+	for i in range(SPINNER_POSITIONS.size()):
+		var holder := Node3D.new()
+		holder.name = "Spinner_%d" % i
+		holder.position = SPINNER_POSITIONS[i]
+		spinner_root.add_child(holder)
+
+		for sx in [-0.82, 0.82]:
+			var post := MeshInstance3D.new()
+			post.mesh = frame_box
+			post.position = Vector3(sx, 0.0, 0.0)
+			post.set_surface_override_material(0, brass_mat)
+			holder.add_child(post)
+
+		var pivot := Node3D.new()
+		pivot.name = "BladePivot"
+		holder.add_child(pivot)
+		for ang in [0.0, PI * 0.5]:
+			var blade := MeshInstance3D.new()
+			blade.mesh = blade_box
+			blade.rotation.z = ang
+			blade.set_surface_override_material(0, blade_mat)
+			pivot.add_child(blade)
+
+		_spinner_blades.append(pivot)
+		_spinner_vel.append(0.8)
+		_spinner_player_cd.append(0.0)
+		_spinner_boss_cd.append(0.0)
+		_spinner_proj_cd.append(0.0)
+
+
+func _check_spinners() -> void:
+	var p_pos := Vector3(player.global_position.x, player.global_position.y, 0.0)
+	var p_can_spin: bool = is_player_bounceable()
+	var b_pos: Vector3 = boss.get_hit_center() if boss != null else Vector3(999.0, 999.0, 0.0)
+	var b_vuln: bool = boss != null and boss.is_pinball_vulnerable()
+
+	var reflected_shots: Array[Node3D] = []
+	for node in get_tree().get_nodes_in_group(&"enemy_projectiles"):
+		if node is EnemyProjectile and (node as EnemyProjectile).is_player_reflected:
+			reflected_shots.append(node as Node3D)
+
+	for i in range(SPINNER_POSITIONS.size()):
+		var c: Vector3 = SPINNER_POSITIONS[i]
+		if p_can_spin and _spinner_player_cd[i] <= 0.0 and (p_pos - c).length() <= SPINNER_RADIUS + 0.45:
+			trigger_spinner(i, false)
+		if b_vuln and _spinner_boss_cd[i] <= 0.0 and (b_pos - c).length() <= SPINNER_RADIUS + BossPinballBeetle.PINBALL_RADIUS:
+			trigger_spinner(i, true)
+		if _spinner_proj_cd[i] <= 0.0:
+			for shot in reflected_shots:
+				if (shot.global_position - c).length() <= SPINNER_RADIUS + 0.40:
+					_spinner_proj_cd[i] = SPINNER_COOLDOWN
+					trigger_spinner(i, false, true)
+					break
+
+
+func trigger_spinner(idx: int, hit_by_boss: bool, hit_by_proj: bool = false) -> bool:
+	if idx < 0 or idx >= SPINNER_POSITIONS.size():
+		return false
+	if hit_by_boss:
+		if boss == null or not boss.is_pinball_vulnerable() or _spinner_boss_cd[idx] > 0.0:
+			return false
+		_spinner_boss_cd[idx] = SPINNER_COOLDOWN
+	elif not hit_by_proj:
+		if _spinner_player_cd[idx] > 0.0:
+			return false
+		_spinner_player_cd[idx] = SPINNER_COOLDOWN
+
+	spinner_hit_count += 1
+	_spinner_vel[idx] = maxf(_spinner_vel[idx], 34.0)
+	player._refill_normal_energy(SPINNER_ENERGY_GAIN)
+	if audio_chime != null:
+		audio_chime.play_flipper_snap()
+		audio_chime.play_bumper_pentatonic(spinner_hit_count % 10)
+	if hit_by_boss:
+		var dmg: int = 2 if fever_timer > 0.0 else 1
+		var dealt: int = boss.apply_damage_with_phase_lock(dmg, &"spinner")
+		if dealt > 0:
+			boss.spawn_wave_popup("-%d 风车!" % dealt, Color(1.0, 0.78, 0.28))
+	return true
+
+
+## ── 7. 构建 4 枚成排坠落靶标 Drop Targets ──
+func _build_drop_targets() -> void:
+	if drop_target_root == null:
+		return
+	_drop_visuals.clear()
+	_drop_mats.clear()
+
+	var slot_mat := StandardMaterial3D.new()
+	slot_mat.albedo_color = Color(0.14, 0.16, 0.20)
+	slot_mat.metallic = 0.72
+	slot_mat.roughness = 0.42
+
+	var plate_mesh := BoxMesh.new()
+	plate_mesh.size = Vector3(0.92, 1.35, 0.24)
+	var base_mesh := BoxMesh.new()
+	base_mesh.size = Vector3(1.12, 0.20, 0.42)
+
+	for i in range(DROP_TARGET_POSITIONS.size()):
+		var holder := Node3D.new()
+		holder.name = "DropTarget_%d" % i
+		holder.position = DROP_TARGET_POSITIONS[i]
+		drop_target_root.add_child(holder)
+
+		var base := MeshInstance3D.new()
+		base.mesh = base_mesh
+		base.position = Vector3(0.0, -0.72, 0.0)
+		base.set_surface_override_material(0, slot_mat)
+		holder.add_child(base)
+
+		var vis := Node3D.new()
+		vis.name = "Plate"
+		holder.add_child(vis)
+
+		var dmat := StandardMaterial3D.new()
+		dmat.albedo_color = Color(0.98, 0.80, 0.28)
+		dmat.metallic = 0.42
+		dmat.roughness = 0.28
+		dmat.emission_enabled = true
+		dmat.emission = Color(1.0, 0.78, 0.22)
+		dmat.emission_energy_multiplier = 1.05
+
+		var plate := MeshInstance3D.new()
+		plate.mesh = plate_mesh
+		plate.set_surface_override_material(0, dmat)
+		vis.add_child(plate)
+
+		if i == 0 or i == 3:
+			var tag := Label3D.new()
+			tag.text = "坠靶\n(X/J可打)"
+			tag.font_size = 24
+			tag.pixel_size = 0.010
+			tag.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+			tag.no_depth_test = true
+			tag.outline_size = 6
+			tag.outline_modulate = Color(0.05, 0.06, 0.09, 0.95)
+			tag.modulate = Color(1.0, 0.88, 0.34)
+			tag.position = Vector3(0.0, 1.12, 0.35)
+			tag.add_to_group(&"cjk_label3d")
+			holder.add_child(tag)
+
+		_drop_visuals.append(vis)
+		_drop_mats.append(dmat)
+
+
+func _check_drop_targets() -> void:
+	# 监听 EevoPlayer X/J 挥鞭上升沿（零修改 eevo_player.gd！）
+	var cur_cd: float = float(player.get("_attack_cooldown")) if player != null else 0.0
+	var whip_fired: bool = (_prev_player_attack_cd <= 0.08 and cur_cd >= 0.20)
+	_prev_player_attack_cd = cur_cd
+
+	var whip_center := Vector3.ZERO
+	var whip_half := Vector2.ZERO
+	if whip_fired:
+		var aim_input: Vector2 = player.get_dash_aim_vector()
+		var slash_dir := Vector3(player.facing if absf(player.facing) > 0.05 else 1.0, 0.0, 0.0)
+		if Input.is_action_pressed(&"move_up") or aim_input.y > 0.5:
+			slash_dir = Vector3.UP
+		elif (Input.is_action_pressed(&"move_down") or aim_input.y < -0.5) and not player.is_on_floor():
+			slash_dir = Vector3.DOWN
+		if absf(slash_dir.y) > 0.5:
+			whip_center = player.global_position + Vector3(0.0, slash_dir.y * 1.25, 0.0)
+			whip_half = Vector2(1.10, 1.35)
+		else:
+			whip_center = player.global_position + Vector3(slash_dir.x * 1.35, 0.15, 0.0)
+			whip_half = Vector2(1.40, 1.05)
+
+	var p_pos: Vector3 = player.global_position
+	var p_ball: bool = is_player_bounceable()
+	var b_pos: Vector3 = boss.get_hit_center() if boss != null else Vector3(999.0, 999.0, 0.0)
+	var b_vuln: bool = boss != null and boss.is_pinball_vulnerable()
+
+	var shots: Array[Node3D] = []
+	for node in get_tree().get_nodes_in_group(&"enemy_projectiles"):
+		if node is EnemyProjectile and (node as EnemyProjectile).is_player_reflected:
+			shots.append(node as Node3D)
+
+	for i in range(DROP_TARGET_POSITIONS.size()):
+		if drop_down[i] or _drop_hit_cd[i] > 0.0:
+			continue
+		var c: Vector3 = DROP_TARGET_POSITIONS[i]
+		var hit: bool = false
+		var from_boss: bool = false
+		if whip_fired and absf(whip_center.x - c.x) <= whip_half.x + DROP_TARGET_HALF_SIZE.x and absf(whip_center.y - c.y) <= whip_half.y + DROP_TARGET_HALF_SIZE.y:
+			hit = true
+		elif p_ball and absf(p_pos.x - c.x) <= DROP_TARGET_HALF_SIZE.x + 0.50 and absf(p_pos.y - c.y) <= DROP_TARGET_HALF_SIZE.y + 0.50:
+			hit = true
+		elif b_vuln and absf(b_pos.x - c.x) <= DROP_TARGET_HALF_SIZE.x + BossPinballBeetle.PINBALL_RADIUS and absf(b_pos.y - c.y) <= DROP_TARGET_HALF_SIZE.y + BossPinballBeetle.PINBALL_RADIUS:
+			hit = true
+			from_boss = true
+		else:
+			for s in shots:
+				if absf(s.global_position.x - c.x) <= DROP_TARGET_HALF_SIZE.x + 0.40 and absf(s.global_position.y - c.y) <= DROP_TARGET_HALF_SIZE.y + 0.40:
+					hit = true
+					break
+		if hit:
+			knock_down_drop_target(i, from_boss)
+
+
+func knock_down_drop_target(idx: int, from_boss: bool = false) -> bool:
+	if idx < 0 or idx >= DROP_TARGET_POSITIONS.size() or drop_down[idx]:
+		return false
+	drop_down[idx] = true
+	_drop_hit_cd[idx] = 0.20
+	if audio_chime != null:
+		audio_chime.play_iron_clang()
+	if from_boss and boss != null and boss.is_pinball_vulnerable():
+		boss.apply_damage_with_phase_lock(1, &"drop_target")
+	if idx < _drop_visuals.size():
+		var vis: Node3D = _drop_visuals[idx]
+		var tw := create_tween()
+		tw.tween_property(vis, "position:y", -0.82, 0.14).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN)
+		tw.parallel().tween_property(vis, "scale:y", 0.12, 0.14)
+
+	var down_count: int = _count_drop_down()
+	if down_count >= DROP_TARGET_POSITIONS.size():
+		drop_clear_count += 1
+		drop_bonus_timer = DROP_RESET_DURATION
+		player.normal_energy = player.max_normal_energy
+		player.energy_exhausted = false
+		player.gain_overcharge(1)
+		for orb in _vault_orbs:
+			if is_instance_valid(orb):
+				orb.reset_orb()
+		# 打开/震碎两侧高空脆金库门奖励！
+		for wall in _brittle_walls:
+			if is_instance_valid(wall) and not wall.is_broken:
+				wall.shatter(Vector3.UP)
+		if audio_chime != null:
+			audio_chime.play_star_pickup()
+		_show_toast("坠落靶 4/4 全倒！+1 爆槽 · 满蓝 · 开启脆金库 & 全屋金灯（18s 后重置）！", Color(1.0, 0.94, 0.30))
+	else:
+		_show_toast("坠落靶倒下 %d/4！（全倒送 +1 爆槽与金库！）" % down_count, Color(1.0, 0.86, 0.32))
+	_refresh_meta_hud()
+	return true
+
+
+func _count_drop_down() -> int:
+	var n: int = 0
+	for d in drop_down:
+		if d:
+			n += 1
+	return n
+
+
+func reset_drop_targets() -> void:
+	drop_bonus_timer = 0.0
+	drop_down.assign([false, false, false, false])
+	for i in range(_drop_visuals.size()):
+		var vis: Node3D = _drop_visuals[i]
+		var tw := create_tween()
+		tw.tween_property(vis, "position:y", 0.0, 0.18).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+		tw.parallel().tween_property(vis, "scale:y", 1.0, 0.18)
+
+
+## ── 8. 构建 2 块 BRITTLE 乳白脆玻璃护壁 + 4 颗回蓝能量珠 ──
+func _build_brittle_vaults() -> void:
+	if brittle_glass_root == null or vault_orb_root == null:
+		return
+	_brittle_walls.clear()
+	_vault_orbs.clear()
+
+	var glass_mat := StandardMaterial3D.new()
+	glass_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	glass_mat.albedo_color = Color(0.84, 0.97, 0.92, 0.72)
+	glass_mat.roughness = 0.14
+	glass_mat.emission_enabled = true
+	glass_mat.emission = Color(0.50, 0.92, 0.78)
+	glass_mat.emission_energy_multiplier = 0.55
+
+	var crack_mat := StandardMaterial3D.new()
+	crack_mat.albedo_color = Color(0.98, 1.0, 0.98)
+	crack_mat.emission_enabled = true
+	crack_mat.emission = Color(0.86, 1.0, 0.94)
+	crack_mat.emission_energy_multiplier = 1.2
+
+	for spec in BRITTLE_VAULT_SPECS:
+		var wall := StaticBody3D.new()
+		wall.name = String(spec["name"])
+		wall.position = spec["pos"]
+		wall.set_script(preload("res://scripts/wall_surface.gd"))
+		wall.set("surface_kind", WallSurface.SurfaceKind.BRITTLE)
+		brittle_glass_root.add_child(wall)
+
+		var sz: Vector3 = spec["size"]
+		var col := CollisionShape3D.new()
+		var box := BoxShape3D.new()
+		box.size = sz
+		col.shape = box
+		wall.add_child(col)
+
+		var vis := Node3D.new()
+		vis.name = "VisualRoot"
+		wall.add_child(vis)
+
+		var panel := MeshInstance3D.new()
+		var pm := BoxMesh.new()
+		pm.size = sz
+		panel.mesh = pm
+		panel.set_surface_override_material(0, glass_mat)
+		vis.add_child(panel)
+
+		var crack := MeshInstance3D.new()
+		var cm := BoxMesh.new()
+		cm.size = Vector3(0.08, 1.8, sz.z + 0.08)
+		crack.mesh = cm
+		crack.rotation.z = deg_to_rad(28.0)
+		crack.set_surface_override_material(0, crack_mat)
+		vis.add_child(crack)
+
+		var tag := Label3D.new()
+		tag.text = "脆金库\n(B/D-60)"
+		tag.font_size = 24
+		tag.pixel_size = 0.010
+		tag.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+		tag.no_depth_test = true
+		tag.outline_size = 6
+		tag.outline_modulate = Color(0.04, 0.08, 0.10, 0.95)
+		tag.modulate = Color(0.84, 0.98, 0.92)
+		tag.position = Vector3(0.0, 1.85, 0.35)
+		tag.add_to_group(&"cjk_label3d")
+		vis.add_child(tag)
+
+		_brittle_walls.append(wall as WallSurface)
+
+	# 4 颗金库回蓝能量珠
+	var orb_mat := StandardMaterial3D.new()
+	orb_mat.albedo_color = Color(0.38, 0.95, 1.0)
+	orb_mat.emission_enabled = true
+	orb_mat.emission = Color(0.35, 0.96, 1.0)
+	orb_mat.emission_energy_multiplier = 2.0
+
+	for i in range(VAULT_ORB_POSITIONS.size()):
+		var orb := Area3D.new()
+		orb.name = "VaultOrb_%d" % i
+		orb.position = VAULT_ORB_POSITIONS[i]
+		orb.set_script(preload("res://scripts/energy_orb.gd"))
+		orb.set("restore_amount", 35.0)
+		orb.set("respawn_time", 12.0)
+		vault_orb_root.add_child(orb)
+
+		var ocol := CollisionShape3D.new()
+		var sph := SphereShape3D.new()
+		sph.radius = 0.55
+		ocol.shape = sph
+		orb.add_child(ocol)
+
+		var ovis := Node3D.new()
+		ovis.name = "VisualRoot"
+		orb.add_child(ovis)
+
+		var mesh_inst := MeshInstance3D.new()
+		var sm := SphereMesh.new()
+		sm.radius = 0.34
+		sm.height = 0.68
+		mesh_inst.mesh = sm
+		mesh_inst.set_surface_override_material(0, orb_mat)
+		ovis.add_child(mesh_inst)
+
+		_vault_orbs.append(orb as EnergyOrb)
+
+
+func _check_brittle_vaults_boss() -> void:
+	if boss == null or not boss.is_pinball_vulnerable():
+		return
+	var b_pos: Vector3 = boss.get_hit_center()
+	for wall in _brittle_walls:
+		if not is_instance_valid(wall) or wall.is_broken:
+			continue
+		if absf(b_pos.x - wall.global_position.x) <= 0.6 + BossPinballBeetle.PINBALL_RADIUS and absf(b_pos.y - wall.global_position.y) <= 1.6 + BossPinballBeetle.PINBALL_RADIUS:
+			wall.shatter(boss.velocity)
+			if audio_chime != null:
+				audio_chime.play_brittle_shatter()
+			_on_camera_shake(0.24, 0.14)
+			_show_toast("Boss 撞碎脆玻璃金库！捷径与回蓝珠已开放！", Color(0.84, 0.98, 0.92))
+
+
+## ── 9. 构建 2 处底槽热蒸汽喷口 + 1 块底中青蓝软弹簧垫 ──
+func _build_vents_and_spring_pad() -> void:
+	if vent_root == null or spring_pad_root == null:
+		return
+	_vent_nodes.clear()
+
+	var brass_mat := StandardMaterial3D.new()
+	brass_mat.albedo_color = Color(0.82, 0.56, 0.24)
+	brass_mat.metallic = 0.78
+	brass_mat.roughness = 0.32
+
+	var steam_glow := StandardMaterial3D.new()
+	steam_glow.albedo_color = Color(0.95, 0.68, 0.30)
+	steam_glow.emission_enabled = true
+	steam_glow.emission = Color(1.0, 0.58, 0.18)
+	steam_glow.emission_energy_multiplier = 1.25
+
+	for i in range(VENT_POSITIONS.size()):
+		var v := Node3D.new()
+		v.name = "VentGeyser_%d" % i
+		v.position = VENT_POSITIONS[i]
+		vent_root.add_child(v)
+
+		var pipe := MeshInstance3D.new()
+		var pm := CylinderMesh.new()
+		pm.top_radius = 1.05
+		pm.bottom_radius = 1.18
+		pm.height = 0.42
+		pipe.mesh = pm
+		pipe.set_surface_override_material(0, brass_mat)
+		v.add_child(pipe)
+
+		var grate := MeshInstance3D.new()
+		var gm := BoxMesh.new()
+		gm.size = Vector3(1.8, 0.12, 1.4)
+		grate.mesh = gm
+		grate.position = Vector3(0.0, 0.22, 0.0)
+		grate.set_surface_override_material(0, steam_glow)
+		v.add_child(grate)
+
+		var tag := Label3D.new()
+		tag.text = "蒸汽口(B)"
+		tag.font_size = 24
+		tag.pixel_size = 0.010
+		tag.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+		tag.no_depth_test = true
+		tag.outline_size = 6
+		tag.outline_modulate = Color(0.05, 0.06, 0.09, 0.95)
+		tag.modulate = Color(1.0, 0.78, 0.36)
+		tag.position = Vector3(0.0, 0.72, 0.4)
+		tag.add_to_group(&"cjk_label3d")
+		v.add_child(tag)
+
+		_vent_nodes.append(v)
+
+	# 底中青蓝软弹簧垫
+	_spring_pad_node = Node3D.new()
+	_spring_pad_node.name = "SpringPad"
+	_spring_pad_node.position = SPRING_PAD_POS
+	spring_pad_root.add_child(_spring_pad_node)
+
+	var pad_mat := StandardMaterial3D.new()
+	pad_mat.albedo_color = Color(0.28, 0.86, 0.82)
+	pad_mat.roughness = 0.32
+	pad_mat.emission_enabled = true
+	pad_mat.emission = Color(0.35, 0.95, 1.0)
+	pad_mat.emission_energy_multiplier = 0.98
+
+	var pmesh := MeshInstance3D.new()
+	var pbox := BoxMesh.new()
+	pbox.size = Vector3(SPRING_PAD_HALF_W * 2.0, 0.34, 2.2)
+	pmesh.mesh = pbox
+	pmesh.set_surface_override_material(0, pad_mat)
+	_spring_pad_node.add_child(pmesh)
+
+
+func _check_vents_and_spring_pad() -> void:
+	# 软弹簧垫（按 B 弹 vy=15, +15 蓝）
+	if is_player_bounceable() and _spring_cd_player <= 0.0 and absf(player.global_position.x - SPRING_PAD_POS.x) <= SPRING_PAD_HALF_W and player.global_position.y <= 1.05 and player.velocity.y <= 1.5:
+		_spring_cd_player = 0.25
+		player.velocity.y = SPRING_PAD_VY
+		player._refill_normal_energy(15.0)
+		if audio_chime != null:
+			audio_chime.play_bounce_boing()
+		_pulse_node(_spring_pad_node, Vector3(1.15, 0.55, 1.0))
+
+	if _spring_cd_boss <= 0.0 and boss != null and boss.is_pinball_vulnerable():
+		if absf(boss.global_position.x - SPRING_PAD_POS.x) <= SPRING_PAD_HALF_W and boss.global_position.y <= 0.85 and boss.velocity.y < 2.0:
+			_spring_cd_boss = 0.25
+			var bx: float = boss.velocity.x
+			if absf(bx) < 3.0:
+				bx = -signf(boss.global_position.x) * 6.5 if absf(boss.global_position.x) > 0.2 else 6.5
+			boss.set_pinball_velocity(Vector3(bx, SPRING_PAD_VY, 0.0))
+			if audio_chime != null:
+				audio_chime.play_bounce_boing()
+			_pulse_node(_spring_pad_node, Vector3(1.15, 0.55, 1.0))
+
+	# 2 处热蒸汽喷口（按 B 把玩家高高喷上星群！）
+	for i in range(VENT_POSITIONS.size()):
+		var vp: Vector3 = VENT_POSITIONS[i]
+		if is_player_bounceable() and _vent_player_cd[i] <= 0.0 and absf(player.global_position.x - vp.x) <= VENT_HALF_W and player.global_position.y <= 1.25:
+			_vent_player_cd[i] = 0.35
+			vent_launch_count += 1
+			player.velocity.y = VENT_LAUNCH_VY_PLAYER
+			player._air_dash_available = true
+			if audio_chime != null:
+				audio_chime.play_beetle_steam_chug()
+			_spawn_vent_steam(vp, 5)
+			_pulse_node(_vent_nodes[i], Vector3(1.22, 0.65, 1.22))
+			_show_toast("热蒸汽喷口！直冲上层星群！", Color(1.0, 0.82, 0.42))
+
+		if _vent_boss_cd[i] <= 0.0 and boss != null and boss.is_pinball_vulnerable():
+			if absf(boss.global_position.x - vp.x) <= VENT_HALF_W + 0.65 and boss.global_position.y <= 1.1:
+				_vent_boss_cd[i] = 0.35
+				vent_launch_count += 1
+				var vx: float = clampf(boss.velocity.x * 0.7, -9.0, 9.0)
+				boss.set_pinball_velocity(Vector3(vx, VENT_LAUNCH_VY_BOSS, 0.0))
+				if audio_chime != null:
+					audio_chime.play_beetle_steam_chug()
+				_spawn_vent_steam(vp, 6)
+				_pulse_node(_vent_nodes[i], Vector3(1.22, 0.65, 1.22))
+
+
+func _spawn_vent_steam(origin: Vector3, count: int) -> void:
+	var sph := SphereMesh.new()
+	sph.radius = 0.32
+	sph.height = 0.64
+	for i in range(count):
+		var puff := MeshInstance3D.new()
+		puff.mesh = sph
+		var mat := StandardMaterial3D.new()
+		mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		mat.albedo_color = Color(0.96, 0.98, 1.0, 0.72)
+		puff.set_surface_override_material(0, mat)
+		add_child(puff)
+		puff.global_position = origin + Vector3(randf_range(-0.6, 0.6), 0.35, 0.25)
 		var tw := create_tween()
 		tw.set_parallel(true)
-		tw.tween_property(sp, "global_position", target, 0.34)
-		tw.tween_property(sp, "scale", Vector3.ZERO, 0.34)
-		tw.chain().tween_callback(sp.queue_free)
+		tw.tween_property(puff, "global_position:y", origin.y + randf_range(2.6, 5.2), 0.50)
+		tw.tween_property(puff, "scale", Vector3(2.2, 2.2, 1.0), 0.50)
+		tw.tween_property(mat, "albedo_color:a", 0.0, 0.50)
+		tw.chain().tween_callback(puff.queue_free)
 
 
-## ── 5. G+E 工业弹球大厅视觉层次（巨型旋转古铜齿轮 + 纵钢桁架 + 暖阳光束 + 流动导向灯带）──
+## ── 10. 构建 1 口顶棚巨型 JACKPOT 金钟 + 2 口伴鸣小金钟 ──
+func _build_jackpot_and_mini_bells() -> void:
+	# 主巨钟
+	if jackpot_bell != null:
+		jackpot_bell.position = JACKPOT_POS
+		var body_mesh := MeshInstance3D.new()
+		body_mesh.name = "BellBody"
+		var cyl := CylinderMesh.new()
+		cyl.top_radius = 0.58
+		cyl.bottom_radius = 1.38
+		cyl.height = 1.72
+		cyl.radial_segments = 32
+		body_mesh.mesh = cyl
+		_jackpot_mat = StandardMaterial3D.new()
+		_jackpot_mat.albedo_color = Color(0.98, 0.80, 0.24)
+		_jackpot_mat.metallic = 0.82
+		_jackpot_mat.roughness = 0.20
+		_jackpot_mat.emission_enabled = true
+		_jackpot_mat.emission = Color(1.0, 0.82, 0.22)
+		_jackpot_mat.emission_energy_multiplier = 1.6
+		body_mesh.set_surface_override_material(0, _jackpot_mat)
+		jackpot_bell.add_child(body_mesh)
+
+		var ring := MeshInstance3D.new()
+		ring.name = "GlowRing"
+		var torus := TorusMesh.new()
+		torus.inner_radius = 1.38
+		torus.outer_radius = 1.58
+		torus.rings = 36
+		torus.ring_segments = 10
+		ring.mesh = torus
+		ring.rotation.x = PI * 0.5
+		_jackpot_ring_mat = StandardMaterial3D.new()
+		_jackpot_ring_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		_jackpot_ring_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		_jackpot_ring_mat.albedo_color = Color(1.0, 0.90, 0.34, 0.92)
+		ring.set_surface_override_material(0, _jackpot_ring_mat)
+		jackpot_bell.add_child(ring)
+
+		var sign_lbl := Label3D.new()
+		sign_lbl.text = "JACKPOT 金钟"
+		sign_lbl.font_size = 44
+		sign_lbl.pixel_size = 0.011
+		sign_lbl.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+		sign_lbl.no_depth_test = true
+		sign_lbl.outline_size = 8
+		sign_lbl.outline_modulate = Color(0.05, 0.06, 0.1, 0.95)
+		sign_lbl.modulate = Color(1.0, 0.90, 0.32)
+		sign_lbl.position = Vector3(0.0, 1.48, 0.5)
+		sign_lbl.add_to_group(&"cjk_label3d")
+		jackpot_bell.add_child(sign_lbl)
+
+	# 2 口伴鸣小金钟
+	if mini_bell_root == null:
+		return
+	_mini_bell_nodes.clear()
+	_mini_bell_mats.clear()
+	var mini_cyl := CylinderMesh.new()
+	mini_cyl.top_radius = 0.34
+	mini_cyl.bottom_radius = 0.80
+	mini_cyl.height = 1.05
+	mini_cyl.radial_segments = 24
+	for i in range(MINI_BELL_POSITIONS.size()):
+		var mb := Node3D.new()
+		mb.name = "MiniBell_%d" % i
+		mb.position = MINI_BELL_POSITIONS[i]
+		mini_bell_root.add_child(mb)
+
+		var mmat := StandardMaterial3D.new()
+		mmat.albedo_color = Color(0.95, 0.78, 0.32)
+		mmat.metallic = 0.82
+		mmat.roughness = 0.24
+		mmat.emission_enabled = true
+		mmat.emission = Color(1.0, 0.80, 0.26)
+		mmat.emission_energy_multiplier = 1.1
+
+		var mesh_inst := MeshInstance3D.new()
+		mesh_inst.mesh = mini_cyl
+		mesh_inst.set_surface_override_material(0, mmat)
+		mb.add_child(mesh_inst)
+
+		_mini_bell_nodes.append(mb)
+		_mini_bell_mats.append(mmat)
+
+
+func _check_mini_bells() -> void:
+	if boss == null or not boss.is_player_launched():
+		return
+	var b_pos: Vector3 = boss.get_hit_center()
+	for i in range(MINI_BELL_POSITIONS.size()):
+		if _mini_bell_cd[i] > 0.0:
+			continue
+		if (b_pos - MINI_BELL_POSITIONS[i]).length() <= MINI_BELL_RADIUS + BossPinballBeetle.PINBALL_RADIUS:
+			trigger_mini_bell(i)
+
+
+func trigger_mini_bell(idx: int) -> bool:
+	if idx < 0 or idx >= MINI_BELL_POSITIONS.size() or boss == null or not boss.is_player_launched():
+		return false
+	if _mini_bell_cd[idx] > 0.0:
+		return false
+	_mini_bell_cd[idx] = MINI_BELL_COOLDOWN
+	mini_bell_hit_count += 1
+	var to_jackpot: Vector3 = (JACKPOT_POS - MINI_BELL_POSITIONS[idx]).normalized()
+	boss.set_pinball_velocity(to_jackpot * 25.0)
+	var dmg: int = 6 if fever_timer > 0.0 else MINI_BELL_DAMAGE
+	var dealt: int = boss.apply_damage_with_phase_lock(dmg, &"mini_bell")
+	if dealt > 0:
+		boss.spawn_wave_popup("伴鸣 -%d!" % dealt, Color(1.0, 0.90, 0.34))
+	_pulse_node(_mini_bell_nodes[idx], Vector3(1.28, 1.28, 1.28))
+	if audio_chime != null:
+		audio_chime.play_parry_ding()
+		audio_chime.play_bumper_pentatonic(9)
+	_spawn_resonance_ring(MINI_BELL_POSITIONS[idx], 3.8, Color(1.0, 0.88, 0.32))
+	_on_camera_shake(0.22, 0.14)
+	return true
+
+
+func _check_jackpot_bell() -> void:
+	if boss != null and boss.is_player_launched() and jackpot_cooldown_timer <= 0.0:
+		var dist: float = (boss.get_hit_center() - JACKPOT_POS).length()
+		if dist <= JACKPOT_RADIUS + BossPinballBeetle.PINBALL_RADIUS:
+			trigger_boss_jackpot()
+
+
+func trigger_boss_jackpot() -> bool:
+	if jackpot_cooldown_timer > 0.0 or boss == null or not boss.is_player_launched():
+		return false
+	jackpot_cooldown_timer = JACKPOT_COOLDOWN
+	jackpot_hit_count += 1
+
+	var raw_dmg: int = JACKPOT_DAMAGE_BASE
+	var fever_dur: float = FEVER_DURATION_BASE
+	var tier_label: String = "JACKPOT"
+	if jackpot_boost_tier >= 2:
+		raw_dmg = JACKPOT_DAMAGE_ALL
+		fever_dur = FEVER_DURATION_ALL
+		tier_label = "SUPER JACKPOT"
+	elif jackpot_boost_tier == 1:
+		raw_dmg = JACKPOT_DAMAGE_PAIR
+		fever_dur = FEVER_DURATION_PAIR
+		tier_label = "BOOST JACKPOT"
+	jackpot_boost_tier = 0
+	last_jackpot_fever_dur = fever_dur
+	fever_timer = fever_dur
+
+	boss.set_pinball_velocity(Vector3(randf_range(-11.0, 11.0), -19.0, 0.0))
+	var dealt: int = boss.apply_damage_with_phase_lock(raw_dmg, &"jackpot")
+	last_jackpot_damage = dealt
+	if dealt > 0:
+		boss.spawn_wave_popup("%s -%d!" % [tier_label, dealt], Color(1.0, 0.94, 0.34))
+	player.normal_energy = player.max_normal_energy
+	player.energy_exhausted = false
+	player.gain_overcharge(1)
+	if audio_chime != null:
+		audio_chime.play_jackpot_chime()
+	_on_hitstop(JACKPOT_HITSTOP)
+	_on_camera_shake(0.45, 0.28)
+	last_jackpot_particle_count = _spawn_jackpot_gold_flakes(JACKPOT_POS)
+	_spawn_resonance_ring(JACKPOT_POS, 6.2, Color(1.0, 0.92, 0.34))
+	_show_toast("%s！！重弹 -%d HP · 满蓝+1爆槽 · %.1fs 双倍狂热！" % [tier_label, dealt, fever_dur], Color(1.0, 0.94, 0.34))
+	_refresh_meta_hud()
+	return true
+
+
+## ── 2 个高处非阻挡 one_way 钢制落脚跳台（绝不阻挡 Boss！）──
+func _build_oneway_platforms() -> void:
+	if oneway_root == null:
+		return
+	_oneway_bodies.clear()
+	var steel_mat := StandardMaterial3D.new()
+	steel_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	steel_mat.albedo_color = Color(0.32, 0.48, 0.58, 0.72)
+	steel_mat.metallic = 0.65
+	steel_mat.roughness = 0.34
+
+	for spec in ONEWAY_PLATFORM_SPECS:
+		var pos: Vector3 = spec["pos"]
+		var sz: Vector3 = spec["size"]
+		var body := StaticBody3D.new()
+		body.name = String(spec["name"])
+		body.position = pos
+		body.set_script(preload("res://scripts/wall_surface.gd"))
+		body.set("surface_kind", WallSurface.SurfaceKind.SOLID)
+		oneway_root.add_child(body)
+
+		var col := CollisionShape3D.new()
+		var box := BoxShape3D.new()
+		box.size = sz
+		col.shape = box
+		body.add_child(col)
+
+		var mesh := MeshInstance3D.new()
+		var bm := BoxMesh.new()
+		bm.size = sz
+		mesh.mesh = bm
+		mesh.set_surface_override_material(0, steel_mat)
+		body.add_child(mesh)
+
+		_oneway_bodies.append({"body": body, "col": col, "top_y": pos.y + sz.y * 0.5})
+
+
+func _update_oneway_platforms() -> void:
+	var drop_pressed: bool = Input.is_action_pressed(&"move_down")
+	var p_y: float = player.global_position.y
+	var p_vy: float = player.velocity.y
+	for item in _oneway_bodies:
+		var col := item["col"] as CollisionShape3D
+		var top_y: float = float(item["top_y"])
+		# 仅当玩家脚在跳台上方且非上跳/非按下穿透时才启用碰撞
+		col.disabled = drop_pressed or p_vy > 0.5 or p_y < top_y + 0.25
+
+
+## ── G+E 远景工业大厅（5 座旋转巨型古铜齿轮 + 拱顶钢桁架 + 4 道天窗斜阳 + 流动虚线灯带）──
 func _build_hall_decor() -> void:
 	if hall_decor_root == null:
 		return
@@ -985,11 +2035,12 @@ func _build_hall_decor() -> void:
 	_gear_speeds.clear()
 	_guide_dash_mats.clear()
 
-	# 1) 3 座缓慢旋转的巨型古铜齿轮（远景 z = -3.8 ~ -4.8）
 	var gear_configs: Array[Dictionary] = [
-		{"pos": Vector3(-7.4, 7.6, -4.4), "radius": 3.4, "teeth": 14, "speed": 0.14},
-		{"pos": Vector3(7.6, 7.2, -4.6), "radius": 4.1, "teeth": 18, "speed": -0.11},
-		{"pos": Vector3(0.0, 2.4, -4.8), "radius": 3.0, "teeth": 12, "speed": 0.16},
+		{"pos": Vector3(-13.8, 12.6, -4.6), "radius": 4.6, "teeth": 16, "speed": 0.12},
+		{"pos": Vector3(14.0, 12.2, -4.8), "radius": 5.0, "teeth": 18, "speed": -0.10},
+		{"pos": Vector3(-4.5, 5.2, -5.0), "radius": 3.4, "teeth": 12, "speed": 0.15},
+		{"pos": Vector3(5.0, 4.8, -5.2), "radius": 3.8, "teeth": 14, "speed": -0.13},
+		{"pos": Vector3(0.0, 16.5, -5.4), "radius": 5.4, "teeth": 20, "speed": 0.08},
 	]
 	var bronze_mat := StandardMaterial3D.new()
 	bronze_mat.albedo_color = Color(0.24, 0.18, 0.13)
@@ -1002,48 +2053,47 @@ func _build_hall_decor() -> void:
 		_gear_nodes.append(gear)
 		_gear_speeds.append(float(cfg["speed"]))
 
-	# 2) 纵向铆钉钢桁架柱与斜撑（z = -2.6）
 	var truss_mat := StandardMaterial3D.new()
 	truss_mat.albedo_color = Color(0.11, 0.16, 0.22)
 	truss_mat.metallic = 0.65
 	truss_mat.roughness = 0.50
 	var col_mesh := BoxMesh.new()
-	col_mesh.size = Vector3(0.55, 13.6, 0.55)
+	col_mesh.size = Vector3(0.60, 23.0, 0.55)
 	var rib_mesh := BoxMesh.new()
-	rib_mesh.size = Vector3(24.0, 0.28, 0.42)
-	for tx in [-10.4, -5.2, 0.0, 5.2, 10.4]:
-		var col := MeshInstance3D.new()
-		col.mesh = col_mesh
-		col.position = Vector3(tx, 6.4, -2.8)
-		col.set_surface_override_material(0, truss_mat)
-		hall_decor_root.add_child(col)
-	for ry in [2.6, 6.6, 10.6]:
-		var rib := MeshInstance3D.new()
-		rib.mesh = rib_mesh
-		rib.position = Vector3(0.0, ry, -3.1)
-		rib.set_surface_override_material(0, truss_mat)
-		hall_decor_root.add_child(rib)
+	rib_mesh.size = Vector3(38.0, 0.30, 0.42)
+	for tx in [-15.0, -7.5, 0.0, 7.5, 15.0]:
+		var c := MeshInstance3D.new()
+		c.mesh = col_mesh
+		c.position = Vector3(tx, 11.0, -3.0)
+		c.set_surface_override_material(0, truss_mat)
+		hall_decor_root.add_child(c)
+	for ry in [4.5, 10.5, 16.5, 20.5]:
+		var r := MeshInstance3D.new()
+		r.mesh = rib_mesh
+		r.position = Vector3(0.0, ry, -3.2)
+		r.set_surface_override_material(0, truss_mat)
+		hall_decor_root.add_child(r)
 
-	# 3) 3 道天窗斜射暖阳光束（G+E 标志性冷蓝厅 vs 暖阳体积光片）
+	# 4 道天窗斜射暖阳光束
 	var beam_mat := StandardMaterial3D.new()
 	beam_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	beam_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	beam_mat.albedo_color = Color(1.0, 0.88, 0.60, 0.075)
+	beam_mat.albedo_color = Color(1.0, 0.88, 0.60, 0.07)
 	beam_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
 	var beam_mesh := BoxMesh.new()
-	beam_mesh.size = Vector3(2.8, 16.5, 0.05)
-	for bx in [-6.8, 0.0, 6.8]:
+	beam_mesh.size = Vector3(3.4, 26.0, 0.05)
+	for bx in [-12.0, -4.0, 4.0, 12.0]:
 		var beam := MeshInstance3D.new()
 		beam.mesh = beam_mesh
-		beam.position = Vector3(bx, 6.8, -1.7)
+		beam.position = Vector3(bx, 11.5, -1.9)
 		beam.rotation.z = deg_to_rad(18.0)
 		beam.set_surface_override_material(0, beam_mat)
 		hall_decor_root.add_child(beam)
 
-	# 4) 沿地面、侧墙与顶棚指向金钟的流动发光虚线灯带
+	# 沿边界流动发光虚线灯带
 	var dash_mesh := BoxMesh.new()
-	dash_mesh.size = Vector3(0.9, 0.08, 0.14)
-	for di in range(-9, 10, 2):
+	dash_mesh.size = Vector3(1.1, 0.08, 0.14)
+	for di in range(-14, 15, 2):
 		var m := _make_guide_dash_mat()
 		var d := MeshInstance3D.new()
 		d.mesh = dash_mesh
@@ -1053,9 +2103,9 @@ func _build_hall_decor() -> void:
 		_guide_dash_mats.append(m)
 
 	var vdash_mesh := BoxMesh.new()
-	vdash_mesh.size = Vector3(0.08, 0.72, 0.14)
-	for sx in [-11.94, 11.94]:
-		for vy in [3.2, 4.4, 7.6, 8.8, 10.0]:
+	vdash_mesh.size = Vector3(0.08, 0.90, 0.14)
+	for sx in [-18.92, 18.92]:
+		for vy in [4.0, 9.2, 11.4, 13.6, 15.8]:
 			var mv := _make_guide_dash_mat()
 			var dv := MeshInstance3D.new()
 			dv.mesh = vdash_mesh
@@ -1105,7 +2155,7 @@ func _create_bronze_gear(radius: float, teeth: int, mat: Material) -> Node3D:
 		g.add_child(sp)
 
 	var tooth_mesh := BoxMesh.new()
-	tooth_mesh.size = Vector3(radius * 0.20, radius * 0.24, 0.34)
+	tooth_mesh.size = Vector3(radius * 0.18, radius * 0.24, 0.34)
 	for ti in range(teeth):
 		var ang: float = TAU * float(ti) / float(teeth)
 		var tooth := MeshInstance3D.new()
@@ -1117,76 +2167,70 @@ func _create_bronze_gear(radius: float, teeth: int, mat: Material) -> Node3D:
 	return g
 
 
-## ── 6. 底中青蓝软弹簧垫（玩家按住 B / Boss 可被弹射态 才弹起）──
-func _check_spring_pad() -> void:
-	if is_player_bounceable() and _spring_cd_player <= 0.0 and absf(player.global_position.x - SPRING_PAD_POS.x) <= SPRING_PAD_HALF_W and player.global_position.y <= 1.05 and player.velocity.y <= 1.5:
-		_spring_cd_player = 0.25
-		player.velocity.y = 14.0
-		player._refill_normal_energy(15.0)
-		if audio_chime != null:
-			audio_chime.play_bounce_boing()
-		_pulse_spring_pad()
-
-	if _spring_cd_boss <= 0.0 and boss != null and boss.is_pinball_vulnerable():
-		if absf(boss.global_position.x - SPRING_PAD_POS.x) <= SPRING_PAD_HALF_W and boss.global_position.y <= 0.85 and boss.velocity.y < 2.0:
-			_spring_cd_boss = 0.25
-			var bx: float = boss.velocity.x
-			if absf(bx) < 3.0:
-				bx = -signf(boss.global_position.x) * 6.0 if absf(boss.global_position.x) > 0.2 else 6.0
-			boss.set_pinball_velocity(Vector3(bx, 14.0, 0.0))
-			if audio_chime != null:
-				audio_chime.play_bounce_boing()
-			_pulse_spring_pad()
-
-
-func _pulse_spring_pad() -> void:
-	if spring_pad_mesh == null:
-		return
-	spring_pad_mesh.scale = Vector3(1.15, 0.55, 1.0)
+## ── 特效工具 ──
+func _spawn_pass_dust(origin: Vector3) -> void:
+	var dust := MeshInstance3D.new()
+	var sph := SphereMesh.new()
+	sph.radius = 0.24
+	sph.height = 0.48
+	dust.mesh = sph
+	var mat := StandardMaterial3D.new()
+	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	mat.albedo_color = Color(0.86, 0.82, 0.74, 0.55)
+	dust.set_surface_override_material(0, mat)
+	add_child(dust)
+	dust.global_position = origin + Vector3(0.0, 0.0, 0.38)
 	var tw := create_tween()
-	tw.tween_property(spring_pad_mesh, "scale", Vector3.ONE, 0.22).set_trans(Tween.TRANS_ELASTIC).set_ease(Tween.EASE_OUT)
+	tw.set_parallel(true)
+	tw.tween_property(dust, "scale", Vector3(2.2, 2.2, 1.0), 0.22)
+	tw.tween_property(mat, "albedo_color:a", 0.0, 0.22)
+	tw.chain().tween_callback(dust.queue_free)
 
 
-## ── 7. 顶棚 JACKPOT 金钟（仅 player_launched 触发；受单波 16 HP 封顶保护！）──
-func _check_jackpot_bell() -> void:
-	if boss != null and boss.is_player_launched() and jackpot_cooldown_timer <= 0.0:
-		var dist: float = (boss.get_hit_center() - JACKPOT_POS).length()
-		if dist <= JACKPOT_RADIUS + BossPinballBeetle.PINBALL_RADIUS:
-			trigger_boss_jackpot()
+func _spawn_target_sparks(origin: Vector3) -> void:
+	var mesh := BoxMesh.new()
+	mesh.size = Vector3(0.16, 0.16, 0.08)
+	var mat := StandardMaterial3D.new()
+	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	mat.albedo_color = Color(1.0, 0.80, 0.24)
+	for i in range(10):
+		var sp := MeshInstance3D.new()
+		sp.mesh = mesh
+		sp.set_surface_override_material(0, mat)
+		add_child(sp)
+		sp.global_position = origin + Vector3(0.0, 0.0, 0.4)
+		var ang: float = TAU * float(i) / 10.0 + randf_range(-0.2, 0.2)
+		var target: Vector3 = origin + Vector3(cos(ang), sin(ang), 0.0) * randf_range(1.6, 3.0) + Vector3(0.0, 0.0, 0.4)
+		var tw := create_tween()
+		tw.set_parallel(true)
+		tw.tween_property(sp, "global_position", target, 0.34)
+		tw.tween_property(sp, "scale", Vector3.ZERO, 0.34)
+		tw.chain().tween_callback(sp.queue_free)
 
 
-func trigger_boss_jackpot() -> bool:
-	if jackpot_cooldown_timer > 0.0 or boss == null or not boss.is_player_launched():
-		return false
-	jackpot_cooldown_timer = JACKPOT_COOLDOWN
-	jackpot_hit_count += 1
-	var raw_dmg: int = JACKPOT_DAMAGE_BOOSTED if jackpot_boosted else JACKPOT_DAMAGE_BASE
-	var fever_dur: float = FEVER_DURATION_BOOSTED if jackpot_boosted else FEVER_DURATION_BASE
-	var was_boosted: bool = jackpot_boosted
-	jackpot_boosted = false
-	last_jackpot_fever_dur = fever_dur
-	fever_timer = fever_dur
-
-	# 先设置向下反弹速度，再结算伤害（避免命中 16 HP 封顶收势后覆盖落地速度）
-	boss.set_pinball_velocity(Vector3(randf_range(-10.0, 10.0), -18.0, 0.0))
-	var dealt: int = boss.apply_damage_with_phase_lock(raw_dmg, &"jackpot")
-	last_jackpot_damage = dealt
-	if dealt > 0:
-		boss.spawn_wave_popup("JACKPOT -%d!" % dealt, Color(1.0, 0.94, 0.34))
-	player.normal_energy = player.max_normal_energy
-	player.energy_exhausted = false
-	player.gain_overcharge(1)
-	if audio_chime != null:
-		audio_chime.play_jackpot_chime()
-	_on_hitstop(JACKPOT_HITSTOP)
-	_on_camera_shake(0.45, 0.28)
-	last_jackpot_particle_count = _spawn_jackpot_gold_flakes(JACKPOT_POS)
-	if was_boosted:
-		_show_toast("SUPER JACKPOT！！重弹 -%d HP · 满蓝+1爆槽 · 8.0s 双倍狂热！" % dealt, Color(1.0, 0.94, 0.34))
-	else:
-		_show_toast("JACKPOT！！重弹 -%d HP · 满蓝+1爆槽 · 6.0s 撞柱双倍狂热！" % dealt, Color(1.0, 0.90, 0.26))
-	_refresh_meta_hud()
-	return true
+func _spawn_resonance_ring(origin: Vector3, target_radius: float, col: Color) -> void:
+	var ring := MeshInstance3D.new()
+	var torus := TorusMesh.new()
+	torus.inner_radius = 0.86
+	torus.outer_radius = 1.0
+	torus.rings = 32
+	torus.ring_segments = 8
+	ring.mesh = torus
+	ring.rotation.x = PI * 0.5
+	var mat := StandardMaterial3D.new()
+	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	mat.albedo_color = Color(col.r, col.g, col.b, 0.90)
+	ring.set_surface_override_material(0, mat)
+	add_child(ring)
+	ring.global_position = origin + Vector3(0.0, 0.0, 0.35)
+	ring.scale = Vector3(0.4, 0.4, 0.4)
+	var tw := create_tween()
+	tw.set_parallel(true)
+	tw.tween_property(ring, "scale", Vector3(target_radius, target_radius, 1.0), 0.42).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+	tw.tween_property(mat, "albedo_color:a", 0.0, 0.42)
+	tw.chain().tween_callback(ring.queue_free)
 
 
 func _spawn_jackpot_gold_flakes(origin: Vector3) -> int:
@@ -1204,18 +2248,26 @@ func _spawn_jackpot_gold_flakes(origin: Vector3) -> int:
 		add_child(flake)
 		flake.global_position = origin + Vector3(0.0, 0.0, 0.4)
 		var ang: float = (TAU * float(i) / float(count)) + randf_range(-0.15, 0.15)
-		var dist: float = randf_range(2.2, 5.2)
-		var target: Vector3 = origin + Vector3(cos(ang) * dist, sin(ang) * dist - 1.2, 0.4)
+		var dist: float = randf_range(2.6, 6.2)
+		var target: Vector3 = origin + Vector3(cos(ang) * dist, sin(ang) * dist - 1.5, 0.4)
 		var tw := create_tween()
 		tw.set_parallel(true)
-		tw.tween_property(flake, "global_position", target, 0.65).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
-		tw.tween_property(flake, "rotation:z", randf_range(-6.0, 6.0), 0.65)
-		tw.tween_property(flake, "scale", Vector3(0.15, 0.15, 0.15), 0.65)
+		tw.tween_property(flake, "global_position", target, 0.68).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+		tw.tween_property(flake, "rotation:z", randf_range(-6.0, 6.0), 0.68)
+		tw.tween_property(flake, "scale", Vector3(0.15, 0.15, 0.15), 0.68)
 		tw.chain().tween_callback(flake.queue_free)
 	return count
 
 
-## ── 9. 主角防卡死保底 ──
+func _pulse_node(node: Node3D, peak_scale: Vector3) -> void:
+	if node == null:
+		return
+	node.scale = peak_scale
+	var tw := create_tween()
+	tw.tween_property(node, "scale", Vector3.ONE, 0.22).set_trans(Tween.TRANS_ELASTIC).set_ease(Tween.EASE_OUT)
+
+
+## ── 主角防卡死保底 ──
 func _check_player_anti_stuck(delta: float) -> void:
 	if not player.is_pinball_rally_active():
 		_player_stuck_timer = 0.0
@@ -1237,7 +2289,7 @@ func rescue_player_to_center() -> void:
 	var to_center := Vector3(HALL_CENTER.x - player.global_position.x, HALL_CENTER.y - player.global_position.y, 0.0)
 	if to_center.length_squared() < 0.04:
 		to_center = Vector3(-1.0, 1.0, 0.0)
-	player.velocity = to_center.normalized() * 18.0
+	player.velocity = to_center.normalized() * 19.0
 
 
 ## ── 脱战 & R 秒重打 ──
@@ -1250,15 +2302,16 @@ func escape_reset() -> void:
 	Engine.time_scale = 1.0
 	_hitstop_active = false
 	_clear_projectiles()
-	player.reset_for_playground(Vector3(-7.6, 0.85, 0.0))
+	player.reset_for_playground(Vector3(-8.4, 0.85, 0.0))
 	if boss != null:
 		boss.reset_to_full()
 	bumper_hits_this_wave = 0
 	jackpot_cooldown_timer = 0.0
-	jackpot_boosted = false
-	target_lit[0] = false
-	target_lit[1] = false
+	jackpot_boost_tier = 0
+	target_lit.assign([false, false, false, false])
 	fever_timer = 0.0
+	cam_panorama_active = false
+	cam_zoom_hold_timer = 0.0
 	_refresh_player_hud()
 	_refresh_boss_hud()
 	_show_toast("已脱战回满血（D-32）· 已击败的 Boss 不会误复活", Color(0.64, 0.90, 0.98))
@@ -1270,22 +2323,35 @@ func full_retry_reset() -> void:
 	_clear_projectiles()
 	bumper_hits_this_wave = 0
 	jackpot_cooldown_timer = 0.0
-	jackpot_boosted = false
+	jackpot_boost_tier = 0
 	last_jackpot_damage = 0
 	last_jackpot_fever_dur = 0.0
 	fever_timer = 0.0
 	jackpot_hit_count = 0
+	mini_bell_hit_count = 0
 	slingshot_hit_count = 0
 	player_spring_hit_count = 0
+	spinner_hit_count = 0
+	vent_launch_count = 0
 	target_boost_triggers = 0
-	target_lit[0] = false
-	target_lit[1] = false
-	player.reset_for_playground(Vector3(-7.6, 0.85, 0.0))
+	drop_clear_count = 0
+	target_lit.assign([false, false, false, false])
+	reset_drop_targets()
+	for wall in _brittle_walls:
+		if is_instance_valid(wall):
+			wall.reset_surface()
+	for orb in _vault_orbs:
+		if is_instance_valid(orb):
+			orb.reset_orb()
+	cam_panorama_active = false
+	cam_zoom_hold_timer = 0.0
+	cam_zoom_t = 0.0
+	player.reset_for_playground(Vector3(-8.4, 0.85, 0.0))
 	player.flipper_override_active = false
 	boss.force_retry_reset()
 	_refresh_player_hud()
 	_refresh_boss_hud()
-	_show_toast("已重打！60/60 HP · 按住 B 才吃弹射，B+LB 击飞 Boss 借机关输出！", Color(0.35, 0.96, 1.0))
+	_show_toast("已重打！100/100 HP · 40 机关与金库已复原！", Color(0.35, 0.96, 1.0))
 
 
 func _clear_projectiles() -> void:
@@ -1293,45 +2359,51 @@ func _clear_projectiles() -> void:
 		node.queue_free()
 
 
-## ── 视觉、镜头与 HUD ──
-func _setup_bumper_refs() -> void:
-	if bumper_root == null:
-		return
-	_bumper_nodes.clear()
-	_bumper_mats.clear()
-	_bumper_player_cd.clear()
-	_bumper_boss_cd.clear()
-	_bumper_pass_cd.clear()
-	for child in bumper_root.get_children():
-		if child is Node3D:
-			var n := child as Node3D
-			_bumper_nodes.append(n)
-			_bumper_player_cd.append(0.0)
-			_bumper_boss_cd.append(0.0)
-			_bumper_pass_cd.append(0.0)
-			var cap := n.get_node_or_null("Cap") as MeshInstance3D
-			if cap != null:
-				var m := cap.get_surface_override_material(0) as StandardMaterial3D
-				if m != null:
-					var dup := m.duplicate() as StandardMaterial3D
-					cap.set_surface_override_material(0, dup)
-					_bumper_mats.append(dup)
-
-
-func _setup_jackpot_mats() -> void:
-	if jackpot_bell != null:
-		var body_mesh := jackpot_bell.get_node_or_null("BellBody") as MeshInstance3D
-		if body_mesh != null:
-			_jackpot_mat = body_mesh.get_surface_override_material(0) as StandardMaterial3D
-	if jackpot_ring_mat_node != null:
-		_jackpot_ring_mat = jackpot_ring_mat_node.get_surface_override_material(0) as StandardMaterial3D
-
-
+## ── 动态防晕跟镜（0.35s 拉远全景 / 0.80s 滞回防抖 / 0.65s 缓回跟镜）──
 func _update_camera(delta: float) -> void:
-	var follow_x: float = clampf(player.global_position.x * 0.05, -CAM_FOLLOW_MAX, CAM_FOLLOW_MAX)
-	var follow_y: float = clampf((player.global_position.y - 6.4) * 0.05, -CAM_FOLLOW_MAX, CAM_FOLLOW_MAX)
-	var desired := CAM_BASE_POS + Vector3(follow_x, follow_y, 0.0)
-	camera.position = camera.position.lerp(desired, minf(1.0, delta * 5.0))
+	var want_panorama: bool = (boss != null and boss.is_pinball_vulnerable()) or player.is_pinball_rally_active()
+	if want_panorama:
+		cam_panorama_active = true
+		cam_zoom_hold_timer = CAM_ZOOM_HYSTERESIS
+	else:
+		cam_zoom_hold_timer = maxf(0.0, cam_zoom_hold_timer - delta)
+		if cam_zoom_hold_timer <= 0.0:
+			cam_panorama_active = false
+
+	if cam_panorama_active:
+		cam_zoom_t = move_toward(cam_zoom_t, 1.0, delta / CAM_ZOOM_OUT_TIME)
+	else:
+		cam_zoom_t = move_toward(cam_zoom_t, 0.0, delta / CAM_ZOOM_IN_TIME)
+
+	var eased_t: float = cam_zoom_t * cam_zoom_t * (3.0 - 2.0 * cam_zoom_t)
+	var cur_z: float = lerpf(CAM_BATTLE_Z, CAM_PANORAMA_Z, eased_t)
+	var half_h: float = tan(deg_to_rad(CAM_FOV_DEG * 0.5)) * cur_z
+	var vp := get_viewport()
+	var aspect: float = 16.0 / 9.0
+	if vp != null:
+		var vrect: Rect2 = vp.get_visible_rect()
+		if vrect.size.y > 1.0:
+			aspect = vrect.size.x / vrect.size.y
+	var half_w: float = half_h * aspect
+
+	# 战斗态柔和跟镜（偏一点 Boss 方向保持双焦点可读性），且严格钳制不露黑边
+	var focus_x: float = player.global_position.x
+	var focus_y: float = player.global_position.y + 3.2
+	if boss != null and not boss.is_defeated:
+		focus_x = lerpf(player.global_position.x, boss.global_position.x, 0.22)
+		focus_y = lerpf(player.global_position.y + 3.4, boss.global_position.y + 4.4, 0.16)
+
+	var battle_x: float = 0.0 if half_w >= (HALL_OUTER_MAX_X - HALL_OUTER_MIN_X) * 0.5 else clampf(focus_x, HALL_OUTER_MIN_X + half_w, HALL_OUTER_MAX_X - half_w)
+	var battle_y: float = 11.0 if half_h >= (HALL_OUTER_MAX_Y - HALL_OUTER_MIN_Y) * 0.5 else clampf(focus_y, HALL_OUTER_MIN_Y + half_h, HALL_OUTER_MAX_Y - half_h)
+
+	var desired := Vector3(
+		lerpf(battle_x, CAM_PANORAMA_POS.x, eased_t),
+		lerpf(battle_y, CAM_PANORAMA_POS.y, eased_t),
+		cur_z
+	)
+	camera.position = camera.position.lerp(desired, minf(1.0, delta * 9.0))
+	camera.position.z = cur_z
+
 	if _shake_timer > 0.0:
 		_shake_timer = maxf(0.0, _shake_timer - delta)
 		var falloff: float = _shake_timer / maxf(0.01, _shake_duration)
@@ -1343,12 +2415,22 @@ func _update_camera(delta: float) -> void:
 
 
 func _update_visuals(delta: float) -> void:
-	# 背景巨型古铜齿轮缓慢旋转
 	for i in range(_gear_nodes.size()):
 		_gear_nodes[i].rotation.z += _gear_speeds[i] * delta
 
-	# 狂热氛围与撞柱归属高光（仅玩家击飞 Boss 后全厅机关亮起高能金光！）
-	var in_fever: bool = fever_timer > 0.0
+	# 6 个高速风车叶惯性旋转
+	for i in range(_spinner_blades.size()):
+		_spinner_blades[i].rotation.z += _spinner_vel[i] * delta
+		_spinner_vel[i] = move_toward(_spinner_vel[i], 0.8, 18.0 * delta)
+
+	# 喷口常驻微弱提示蒸汽
+	_vent_steam_timer -= delta
+	if _vent_steam_timer <= 0.0:
+		_vent_steam_timer = 0.55
+		for vp in VENT_POSITIONS:
+			_spawn_vent_steam(vp, 1)
+
+	var in_fever: bool = fever_timer > 0.0 or drop_bonus_timer > 0.0
 	var boss_launched: bool = boss != null and boss.is_player_launched()
 	for m in _bumper_mats:
 		if in_fever:
@@ -1364,7 +2446,6 @@ func _update_visuals(delta: float) -> void:
 			m.emission = Color(0.85, 0.38, 0.16)
 			m.emission_energy_multiplier = 0.36
 
-	# 流动导向虚线灯带
 	_guide_phase += delta * (7.5 if in_fever else 3.2)
 	for i in range(_guide_dash_mats.size()):
 		var wave: float = 0.45 + 0.55 * maxf(0.0, sin(_guide_phase - float(i) * 0.6))
@@ -1373,7 +2454,6 @@ func _update_visuals(delta: float) -> void:
 		else:
 			_guide_dash_mats[i].albedo_color = Color(0.14, 0.38, 0.46).lerp(Color(0.38, 0.96, 1.0), wave)
 
-	# 锻铁破甲灯靶亮灯更新
 	for i in range(_target_bulb_mats.size()):
 		var lit: bool = target_lit[i] or _target_flash_timer > 0.0
 		for bmat in _target_bulb_mats[i]:
@@ -1394,16 +2474,15 @@ func _update_visuals(delta: float) -> void:
 			hall_light.light_color = hall_light.light_color.lerp(_base_light_color, minf(1.0, delta * 4.0))
 			hall_light.light_energy = lerpf(hall_light.light_energy, _base_light_energy, minf(1.0, delta * 4.0))
 
-	# 大奖钟就绪/升倍/冷却指示
 	if _jackpot_mat != null:
 		if jackpot_cooldown_timer <= 0.0:
-			var base_e: float = 2.9 if jackpot_boosted else 1.6
-			_jackpot_mat.emission = Color(1.0, 0.94, 0.52) if jackpot_boosted else Color(1.0, 0.82, 0.22)
+			var base_e: float = 3.1 if jackpot_boost_tier >= 2 else (2.3 if jackpot_boost_tier == 1 else 1.6)
+			_jackpot_mat.emission = Color(1.0, 0.95, 0.56) if jackpot_boost_tier >= 1 else Color(1.0, 0.82, 0.22)
 			_jackpot_mat.emission_energy_multiplier = base_e + 0.5 * sin(Time.get_ticks_msec() * 0.010)
 		else:
 			_jackpot_mat.emission_energy_multiplier = 0.22
 	if _jackpot_ring_mat != null:
-		_jackpot_ring_mat.albedo_color = Color(1.0, 0.98, 0.62, 0.96) if jackpot_boosted else Color(1.0, 0.90, 0.34, 0.92 if jackpot_cooldown_timer <= 0.0 else 0.18)
+		_jackpot_ring_mat.albedo_color = Color(1.0, 0.98, 0.62, 0.96) if jackpot_boost_tier >= 1 else Color(1.0, 0.90, 0.34, 0.92 if jackpot_cooldown_timer <= 0.0 else 0.18)
 
 
 func _on_camera_shake(strength: float, duration: float) -> void:
@@ -1464,7 +2543,7 @@ func _refresh_player_hud() -> void:
 	var oc_float: float = player.overcharge_energy / 100.0
 	overcharge_text.text = "爆槽 %.1f / %d" % [oc_float, player.overcharge_max]
 	if player.is_pinball_rally_active():
-		state_label.text = "状态：双向弹球狂欢！（按住 B 吃机关弹射）"
+		state_label.text = "状态：全景弹球狂欢！（按住 B 吃弹射）"
 	elif is_player_bounceable():
 		state_label.text = "状态：" + player.get_state_label_text() + "（可被弹射）"
 	else:
@@ -1494,13 +2573,24 @@ func _refresh_meta_hud() -> void:
 		var wd: int = boss.wave_damage_dealt if boss != null else 0
 		combo_label.text = "本波 %d/%d · 连撞 %d/%d" % [wd, BossPinballBeetle.WAVE_DAMAGE_CAP, bumper_hits_this_wave, BUMPER_WAVE_HIT_CAP]
 	if target_label != null:
-		var lit_count: int = (1 if target_lit[0] else 0) + (1 if target_lit[1] else 0)
-		if jackpot_boosted:
-			target_label.text = "灯靶 UP!"
-			target_label.add_theme_color_override("font_color", Color(1.0, 0.94, 0.34))
+		var lit_count: int = _count_lit_targets()
+		if jackpot_boost_tier >= 2:
+			target_label.text = "灯靶 MAX!"
+			target_label.add_theme_color_override("font_color", Color(1.0, 0.95, 0.34))
+		elif jackpot_boost_tier == 1:
+			target_label.text = "灯靶 %d/4 UP" % lit_count
+			target_label.add_theme_color_override("font_color", Color(1.0, 0.86, 0.30))
 		else:
-			target_label.text = "灯靶 %d / 2" % lit_count
+			target_label.text = "灯靶 %d/4" % lit_count
 			target_label.add_theme_color_override("font_color", Color(1.0, 0.68, 0.30))
+	if drop_label != null:
+		var down_c: int = _count_drop_down()
+		if drop_bonus_timer > 0.0:
+			drop_label.text = "金灯 %.0fs" % drop_bonus_timer
+			drop_label.add_theme_color_override("font_color", Color(1.0, 0.96, 0.42))
+		else:
+			drop_label.text = "坠靶 %d/4" % down_c
+			drop_label.add_theme_color_override("font_color", Color(0.96, 0.86, 0.34))
 	if fever_label != null:
 		if fever_timer > 0.0:
 			fever_label.text = "狂热 %.1fs (×2伤)" % fever_timer
@@ -1512,9 +2602,12 @@ func _refresh_meta_hud() -> void:
 		if jackpot_cooldown_timer > 0.0:
 			jackpot_label.text = "金钟 %.1fs" % jackpot_cooldown_timer
 			jackpot_label.add_theme_color_override("font_color", Color(0.74, 0.72, 0.64))
-		elif jackpot_boosted:
-			jackpot_label.text = "金钟 14伤/8s!"
+		elif jackpot_boost_tier >= 2:
+			jackpot_label.text = "金钟 16伤/8s!"
 			jackpot_label.add_theme_color_override("font_color", Color(1.0, 0.96, 0.42))
+		elif jackpot_boost_tier == 1:
+			jackpot_label.text = "金钟 12伤/7s!"
+			jackpot_label.add_theme_color_override("font_color", Color(1.0, 0.92, 0.34))
 		else:
 			jackpot_label.text = "金钟 就绪!"
 			jackpot_label.add_theme_color_override("font_color", Color(1.0, 0.88, 0.28))
@@ -1525,7 +2618,7 @@ func _show_toast(message: String, color: Color) -> void:
 		return
 	toast_label.text = message
 	toast_label.add_theme_color_override("font_color", color)
-	_toast_timer = 2.8
+	_toast_timer = 3.0
 
 
 func _create_cjk_system_font() -> SystemFont:
