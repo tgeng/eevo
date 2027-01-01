@@ -1323,10 +1323,10 @@ func enter_pinball_rally(launch_vel: Vector3, duration: float = PINBALL_DEFAULT_
 	velocity = v.normalized() * spd
 	_apply_collider_mode(false)
 	current_state = MoveState.NORMAL
-	state_feedback.emit("双向弹球狂欢！摇杆可拉香蕉弧 · Y 拍拨板", Color(0.35, 0.96, 1.0))
+	state_feedback.emit("双向弹球狂欢！摇杆可拉香蕉弧 · 松 B 立刻停弹", Color(0.35, 0.96, 1.0))
 
 
-## 延长当前狂欢态时长（手动 Y 拍中拨板 +1.0s，封顶 5.0s）
+## 延长当前狂欢态时长（命中高能弹射机关 +1.0s，封顶 5.0s）
 func extend_pinball_rally(extra_sec: float = 1.0) -> void:
 	if _pinball_rally_active:
 		_pinball_rally_duration = minf(PINBALL_MAX_DURATION, _pinball_rally_duration + extra_sec)
