@@ -1,27 +1,28 @@
 class_name BossBilliards
 extends CharacterBody3D
 
-## A4 Boss「星盘司球翁」（F7 · 永久 0.0g 失重斯诺克台球厅版）
-## 独立老物件剪影：浮空星盘铜老翁 + 双层反向旋转浑天仪金环 + 翡翠绒遮光罩 + 黄铜单片放大镜 + 一对可伸缩羊脂玉球杆！
-## 性格反差：与 F6 铆钉滚筒兽（1.0g 吵闹狂欢）彻底相反——儒雅安静、一杆定胜负！
+## 06 / F7 Boss「司镜棱翁」（D-75 去皮重写 · 永久 0.0g 八角星核共振舱 · 镜子飞蛾！）
+## 独立老物件剪影：瓷白 × 青铜浑天仪飞蛾 + 双层反向旋转浑天仪金环 + 彩绘玻璃蛾翼 + 琥珀聚光胸镜 + 可碎晶核护罩
 ##
-## 数值与阶段（72 HP = 36 + 36 硬锁转阶段）：
-## - P1（72 -> 36 HP）：开局摆出 1 母球 + 6 彩玉球 + 1 锁封黑 8 球
-## - 转阶段触发 P2（36 HP）：「重摆残局」，再摆出 4 颗彩玉球（4×8=32 HP -> 留 4 HP，正好让黑 8 亮金 20 HP 核爆清台！）
-## - 彩玉球入袋：8 HP（2.2s 内连袋暴击 12 HP！）；清光彩球后黑 8 亮金解锁，进任意袋 = 20 HP 核爆清台！
+## 数值与硬锁转阶段（108 HP = 54 + 54）：
+## - P1（108 -> 54 HP）：常压 0.0g 光学舱
+## - P2（54 -> 0 HP）：开启「有气 12s ↔ 真空 8s」呼吸周期 + 晶核护罩 + 更密集碎星/螺旋
 ##
-## 四大招式（循环节奏：玉杆点射 -> 直线清台扫杆 -> 玉杆点射 -> 蓄力弧线重推，P2 转阶段插播「重摆残局」）：
-## 1. 玉杆点射（JADE_SHOT）：发出可吞可反吐的星玉弹（EnemyProjectile，can_swallow = true）
-## 2. 直线清台扫杆（CUE_SWEEP_LIGHT）：闪亮金横扫预警，0 耗轻 LB 直接弹反震晕 1.8s，接 X/J 每刀 2 HP！
-## 3. 蓄力弧线重推（HEAVY_ARC_PUSH）：绯红重蓄力预警，B+LB 重钟弹反直接把母球轰成 28 m/s 超级破阵球！
-## 4. 重摆残局（RE_RACK）：P2 半血时轻叩玉杆，优雅补上一轮新彩玉球残局！
+## 6 大互斥招式（严格保证 PRISM_BOLT 与 SHARD_FAN / SHARD_SPIRAL 不抢 LB！）：
+## 1. SHARD_FAN：3~5 发青白碎星扇弹（can_swallow=false，LB 容错连弹无 0.16s 后摇；直击 1 / 穿晶 4 HP）
+## 2. PRISM_BOLT：金琥珀主星核棱弹（can_swallow=true → 触发 1.6s 真时停 D-60 穿晶折射狙击！4/9/14/18 HP + 2.0s 晕）
+## 3. SHARD_SPIRAL：缓慢展开的青白螺旋星雨（同样可连弹）
+## 4. ANCHOR_HEAVY：D-83 红色激光锁定黑曜重锚核（B+LB 反轰 28 m/s → 10 HP + 碎盾 + 2.2s 大晕！）
+## 5. BEAM_SWEEP：120° 聚光扫射幕（与玩家棱弹共用 trace_optical_ray，同样借四角 45° 铜镜折返！）
+## 6. OVERHEAT_REST：散热停机 1.6s（X/J 砍胸镜 2 HP/刀！）
 
 signal hp_changed(hp_left: int, max_hp_val: int, phase_val: int)
 signal phase_changed(new_phase: int)
-signal re_rack_requested(ball_count: int)
-signal jade_orb_fired(origin: Vector3, dir: Vector3)
-signal heavy_arc_parried(launch_dir: Vector3)
-signal sweep_parried()
+signal shard_volley_requested(origin: Vector3, directions: Array[Vector2], speed: float, tag: StringName)
+signal prism_bolt_requested(origin: Vector3, dir: Vector3, speed: float)
+signal anchor_heavy_requested(origin: Vector3, dir: Vector3, speed: float)
+signal beam_sweep_updated(active: bool, telegraph: bool, origin: Vector2, dir: Vector2)
+signal shield_shattered()
 signal defeated_signal()
 signal boss_feedback(message: String, color: Color)
 signal camera_shake_requested(strength: float, duration: float)
@@ -29,57 +30,58 @@ signal hitstop_requested(duration: float)
 
 enum BossState {
 	DORMANT,
-	IDLE_DRIFT,
-	JADE_TELEGRAPH,
-	JADE_SHOT,
-	SWEEP_TELEGRAPH,
-	SWEEP_ACTIVE,
-	HEAVY_TELEGRAPH,
-	HEAVY_CHARGE,
-	RE_RACK,
+	IDLE_HOVER,
+	SHARD_FAN_TELEGRAPH,
+	SHARD_FAN_FIRE,
+	PRISM_BOLT_TELEGRAPH,
+	PRISM_BOLT_FIRE,
+	SHARD_SPIRAL_ACTIVE,
+	ANCHOR_TELEGRAPH,
+	ANCHOR_FIRE,
+	BEAM_TELEGRAPH,
+	BEAM_SWEEP,
+	OVERHEAT_REST,
 	STUNNED,
+	AIR_STAGGERED,
 	PHASE_TRANSITION,
 	DEFEATED,
 }
 
-const MAX_HP: int = 72
-const PHASE_2_THRESHOLD: int = 36
-const COLOR_BALL_DMG: int = 8
-const COLOR_COMBO_DMG: int = 12
-const BLACK8_DMG: int = 20
-const P2_RERACK_COUNT: int = 4
+const MAX_HP: int = 108
+const PHASE_2_THRESHOLD: int = 54
 
-# 球厅安全悬浮边界（26m × 14m，离四边库留足空间不遮挡球袋）
-const FLOAT_MIN_X: float = -10.2
-const FLOAT_MAX_X: float = 10.2
-const FLOAT_MIN_Y: float = 2.0
-const FLOAT_MAX_Y: float = 11.8
-const HIT_HALF_EXTENTS := Vector2(1.05, 1.18)
+const SHARD_DIRECT_DMG: int = 1
+const SHARD_CRYSTAL_DMG: int = 4
+const WHIP_NORMAL_DMG: int = 1
+const WHIP_REST_DMG: int = 2
+const CRYSTAL_SMASH_DMG: int = 6
+const HEAVY_ANCHOR_DMG: int = 10
+const HEAVY_ANCHOR_STUN: float = 2.2
+const PRISM_3PLUS_STUN: float = 2.0
+const AIR_GUST_STAGGER: float = 1.1
+const OVERHEAT_REST_DURATION: float = 1.6
+
+const BEAM_SWEEP_ARC_DEG: float = 120.0
+const BEAM_TELEGRAPH_DUR: float = 0.85
+const BEAM_SWEEP_DUR_P1: float = 2.15
+const BEAM_SWEEP_DUR_P2: float = 1.85
+
+const FLOAT_MIN_X: float = -9.6
+const FLOAT_MAX_X: float = 9.6
+const FLOAT_MIN_Y: float = 2.8
+const FLOAT_MAX_Y: float = 13.2
+const HIT_HALF_EXTENTS := Vector2(1.25, 1.25)
 
 const MOVE_CYCLE: Array[StringName] = [
-	&"JADE_SHOT",
-	&"CUE_SWEEP_LIGHT",
-	&"JADE_SHOT",
-	&"HEAVY_ARC_PUSH",
+	&"SHARD_FAN",
+	&"PRISM_BOLT",
+	&"BEAM_SWEEP",
+	&"OVERHEAT_REST",
+	&"SHARD_SPIRAL",
+	&"ANCHOR_HEAVY",
+	&"PRISM_BOLT",
+	&"OVERHEAT_REST",
 ]
-
-# 招式时长与速度参数
-const JADE_TELEGRAPH_P1: float = 0.62
-const JADE_TELEGRAPH_P2: float = 0.50
-const JADE_ORB_SPEED_P1: float = 10.2
-const JADE_ORB_SPEED_P2: float = 12.2
-
-const SWEEP_TELEGRAPH_P1: float = 0.65
-const SWEEP_TELEGRAPH_P2: float = 0.52
-const SWEEP_ACTIVE_DUR: float = 0.34
-const SWEEP_SPEED: float = 15.5
-const SWEEP_PARRY_STUN: float = 1.80
-
-const HEAVY_TELEGRAPH_P1: float = 0.92
-const HEAVY_TELEGRAPH_P2: float = 0.78
-const HEAVY_CHARGE_DUR: float = 0.56
-const HEAVY_CHARGE_SPEED_P1: float = 19.5
-const HEAVY_CHARGE_SPEED_P2: float = 22.8
 
 # 对外鸭子类型契约（与 eevo_player.gd 完全兼容，绝不 extends TestEnemy）
 var hp: int = MAX_HP
@@ -93,18 +95,29 @@ var is_grabbed: bool = false
 var is_flung: bool = false
 var stun_timer: float = 0.0
 var attack_weight: StringName = &"light"
+var crystal_shield_active: bool = false
+var air_gust_flipped: bool = false
 
 var audio_chime: AudioChime = null
-var state: BossState = BossState.IDLE_DRIFT
-var jade_shots_fired: int = 0
-var sweep_count: int = 0
-var heavy_push_count: int = 0
-var re_rack_count: int = 0
+var state: BossState = BossState.IDLE_HOVER
 var last_damage_source: StringName = &""
 var action_history: Array[StringName] = []
+var shard_volleys_fired: int = 0
+var prism_bolts_fired: int = 0
+var spiral_shots_fired: int = 0
+var heavy_anchors_fired: int = 0
+var beam_sweeps_performed: int = 0
+var beam_sweep_active: bool = false
+var beam_sweep_telegraph: bool = false
+var beam_current_dir: Vector2 = Vector2.LEFT
+
+# 外部注入的互斥查询回调（由主控脚本提供，杜绝 PRISM_BOLT 与 SHARD_FAN 抢 LB）
+var _has_active_prism_bolt_cb: Callable = Callable()
+var _has_active_shards_cb: Callable = Callable()
 
 var _player_ref: Node3D = null
-var _home_pos := Vector3(7.6, 7.0, 0.0)
+var _home_pos := Vector3(7.6, 8.0, 0.0)
+var _target_hover_pos := Vector3(7.6, 8.0, 0.0)
 var _facing: float = -1.0
 var _state_timer: float = 0.0
 var _state_duration: float = 1.0
@@ -112,29 +125,26 @@ var _anim_time: float = 0.0
 var _hurt_flash_timer: float = 0.0
 var _hit_cooldown: float = 0.0
 var _next_action_idx: int = 0
-var _target_drift_pos := Vector3(7.6, 7.0, 0.0)
-var _charge_dir := Vector3.LEFT
-var _jade_orbs_left: int = 0
-var _jade_shot_cd: float = 0.0
-var _arc_phase: float = 0.0
-var _chalk_puff_done: bool = false
-var _pending_p2_rerack: bool = false
+var _spiral_remaining: int = 0
+var _spiral_cd: float = 0.0
+var _spiral_angle: float = 0.0
+var _beam_start_angle: float = PI
+var _beam_end_angle: float = PI
+var _anchor_dir: Vector3 = Vector3.LEFT
+var _pending_p2_shield: bool = false
 var _sys_font: SystemFont = null
 
-# 纯几何老物件模型节点（零外部美术依赖）
+# 纯几何视觉节点（瓷白 × 青铜浑天仪蛾）
 var _visual_root: Node3D = null
 var _body_pivot: Node3D = null
+var _wing_left: Node3D = null
+var _wing_right: Node3D = null
 var _ring_outer: Node3D = null
 var _ring_inner: Node3D = null
-var _monocle_pivot: Node3D = null
-var _cue_left: Node3D = null
-var _cue_right: Node3D = null
-var _aim_sight_mesh: MeshInstance3D = null
-var _aim_sight_mat: StandardMaterial3D = null
-var _heavy_ring: MeshInstance3D = null
-var _brass_mat: StandardMaterial3D = null
-var _emerald_mat: StandardMaterial3D = null
-var _monocle_mat: StandardMaterial3D = null
+var _lens_mat: StandardMaterial3D = null
+var _shield_ring: MeshInstance3D = null
+var _laser_sight: MeshInstance3D = null
+var _laser_mat: StandardMaterial3D = null
 var _prompt_label: Label3D = null
 var _defeat_label: Label3D = null
 
@@ -144,8 +154,8 @@ func _ready() -> void:
 	add_to_group(&"bosses")
 	axis_lock_linear_z = true
 	_sys_font = _create_cjk_font()
-	_build_astrolabe_elder_visuals()
-	_enter_state(BossState.IDLE_DRIFT, 1.55)
+	_build_prism_moth_visuals()
+	_enter_state(BossState.IDLE_HOVER, 1.15)
 	hp_changed.emit(hp, max_hp, phase)
 
 
@@ -153,7 +163,11 @@ func set_player_ref(p: Node3D) -> void:
 	_player_ref = p
 
 
-## ── 对外鸭子类型契约 ──
+func set_mutex_callbacks(has_prism_cb: Callable, has_shards_cb: Callable) -> void:
+	_has_active_prism_bolt_cb = has_prism_cb
+	_has_active_shards_cb = has_shards_cb
+
+
 func get_hit_center() -> Vector3:
 	return Vector3(global_position.x, global_position.y, 0.0)
 
@@ -176,19 +190,27 @@ func get_heavy_impact_response() -> Dictionary:
 
 func get_state_label() -> String:
 	match state:
-		BossState.DORMANT: return "待机观测"
-		BossState.IDLE_DRIFT: return "星盘踱步（X/J 可打 · 靠近球瞄准）"
-		BossState.JADE_TELEGRAPH: return "玉杆擦粉 · 准备点射（LB 可吞）"
-		BossState.JADE_SHOT: return "玉杆点射！（LB 吞弹→2次反库）"
-		BossState.SWEEP_TELEGRAPH: return "亮金横扫预警！（轻 LB 弹反晕 1.8s）"
-		BossState.SWEEP_ACTIVE: return "直线清台扫杆！"
-		BossState.HEAVY_TELEGRAPH: return "蓄力弧线重推！（B+LB 重钟顶飞母球！）"
-		BossState.HEAVY_CHARGE: return "重推冲锋！（按住 B+LB！）"
-		BossState.RE_RACK: return "重摆残局 · 补齐彩玉阵"
-		BossState.STUNNED: return "破绽失衡！（X/J 每刀 2 HP！）"
-		BossState.PHASE_TRANSITION: return "P2 星盘转轨 · 残局重摆中"
-		BossState.DEFEATED: return "已俯首致意（失重练球台已开放）"
-	return "星盘司球翁"
+		BossState.DORMANT: return "星舱静候"
+		BossState.IDLE_HOVER: return "棱翼巡游（X/J 可斩 · 等招反制）"
+		BossState.SHARD_FAN_TELEGRAPH: return "青白碎星扇蓄力！（LB 容错连弹）"
+		BossState.SHARD_FAN_FIRE: return "青白碎星扇！（LB 顺滑连弹 *叮叮叮*）"
+		BossState.PRISM_BOLT_TELEGRAPH: return "主星核棱弹凝聚！（LB 1.6s 穿晶狙击）"
+		BossState.PRISM_BOLT_FIRE: return "金琥珀主星核在空！（禁碎星 · LB 必接）"
+		BossState.SHARD_SPIRAL_ACTIVE: return "青白螺旋星雨！（LB 连弹 / 撞晶核清弹）"
+		BossState.ANCHOR_TELEGRAPH: return "⚠ D-83 红激光黑曜重锚！（B+LB 反轰10伤 / 喷气脱锁）"
+		BossState.ANCHOR_FIRE: return "黑曜重锚飞来！（按住 B+LB 28m/s 轰回！）"
+		BossState.BEAM_TELEGRAPH: return "120° 聚光扫射预警（借 45° 铜镜折返）"
+		BossState.BEAM_SWEEP: return "120° 聚光折返扫射！（RT 锚柱 / 0g 规避）"
+		BossState.OVERHEAT_REST: return "散热停机 1.6s！（X/J 砍胸镜 2 HP/刀！）"
+		BossState.STUNNED: return "重创失衡！（X/J 砍胸镜 2 HP/刀！）"
+		BossState.AIR_STAGGERED: return "气流掀翼硬直 1.1s！（X/J 2 HP/刀！）"
+		BossState.PHASE_TRANSITION: return "P2 星核裂变 · 开启周期真空与晶核护罩"
+		BossState.DEFEATED: return "星环致礼（八角光学舱已开放）"
+	return "司镜棱翁"
+
+
+func is_vulnerable_for_double_slash() -> bool:
+	return state == BossState.OVERHEAT_REST or state == BossState.STUNNED or state == BossState.AIR_STAGGERED
 
 
 func _physics_process(delta: float) -> void:
@@ -197,319 +219,374 @@ func _physics_process(delta: float) -> void:
 	_hurt_flash_timer = maxf(0.0, _hurt_flash_timer - delta)
 	_update_visuals(delta)
 
-	if is_defeated or state == BossState.DEFEATED:
+	if is_defeated or state == BossState.DEFEATED or state == BossState.DORMANT:
 		velocity = Vector3.ZERO
-		return
-
-	if state == BossState.DORMANT:
-		velocity = Vector3.ZERO
+		if beam_sweep_active or beam_sweep_telegraph:
+			_stop_beam_sweep()
 		return
 
 	_state_timer = maxf(0.0, _state_timer - delta)
 
 	match state:
-		BossState.IDLE_DRIFT:
-			_process_idle_drift(delta)
-		BossState.JADE_TELEGRAPH:
-			_process_jade_telegraph(delta)
-		BossState.JADE_SHOT:
-			_process_jade_shot(delta)
-		BossState.SWEEP_TELEGRAPH:
-			_process_sweep_telegraph(delta)
-		BossState.SWEEP_ACTIVE:
-			_process_sweep_active(delta)
-		BossState.HEAVY_TELEGRAPH:
-			_process_heavy_telegraph(delta)
-		BossState.HEAVY_CHARGE:
-			_process_heavy_charge(delta)
-		BossState.RE_RACK:
-			_process_re_rack(delta)
-		BossState.STUNNED:
+		BossState.IDLE_HOVER:
+			_process_idle_hover(delta)
+		BossState.SHARD_FAN_TELEGRAPH:
+			_process_shard_fan_telegraph(delta)
+		BossState.SHARD_FAN_FIRE:
+			_process_shard_fan_fire(delta)
+		BossState.PRISM_BOLT_TELEGRAPH:
+			_process_prism_bolt_telegraph(delta)
+		BossState.PRISM_BOLT_FIRE:
+			_process_prism_bolt_fire(delta)
+		BossState.SHARD_SPIRAL_ACTIVE:
+			_process_shard_spiral(delta)
+		BossState.ANCHOR_TELEGRAPH:
+			_process_anchor_telegraph(delta)
+		BossState.ANCHOR_FIRE:
+			_process_anchor_fire(delta)
+		BossState.BEAM_TELEGRAPH:
+			_process_beam_telegraph(delta)
+		BossState.BEAM_SWEEP:
+			_process_beam_sweep(delta)
+		BossState.OVERHEAT_REST:
+			_process_overheat_rest(delta)
+		BossState.STUNNED, BossState.AIR_STAGGERED:
 			_process_stunned(delta)
 		BossState.PHASE_TRANSITION:
 			_process_phase_transition(delta)
 
-	_clamp_to_table()
+	_clamp_to_chamber()
 
 
-func _process_idle_drift(delta: float) -> void:
+func _process_idle_hover(delta: float) -> void:
 	_face_player()
-	var target := _target_drift_pos + Vector3(0.0, sin(_anim_time * 1.4) * 0.65, 0.0)
-	global_position = global_position.lerp(target, minf(1.0, delta * 2.2))
+	var target := _target_hover_pos + Vector3(0.0, sin(_anim_time * 1.6) * 0.55, 0.0)
+	global_position = global_position.lerp(target, minf(1.0, delta * 2.4))
 	velocity = Vector3.ZERO
 	if _state_timer <= 0.0:
-		var mv: StringName = _pick_next_attack()
-		action_history.append(mv)
-		match mv:
-			&"JADE_SHOT":
-				_start_jade_shot()
-			&"CUE_SWEEP_LIGHT":
-				_start_sweep_telegraph()
-			&"HEAVY_ARC_PUSH":
-				_start_heavy_telegraph()
-			_:
-				_start_jade_shot()
+		var mv: StringName = pick_next_move()
+		execute_move(mv)
 
 
-## 轮转选择下一招（不连续重复同一招，保持舒缓优雅的“静→亮→静→重”节奏）
-func _pick_next_attack() -> StringName:
-	var mv: StringName = MOVE_CYCLE[_next_action_idx % MOVE_CYCLE.size()]
-	_next_action_idx += 1
-	return mv
+## 根据互斥铁律选下一招：棱弹在空禁碎星/螺旋，碎星在空延后棱弹防抢 LB！
+func pick_next_move() -> StringName:
+	var prism_busy: bool = _has_active_prism_bolt_cb.is_valid() and bool(_has_active_prism_bolt_cb.call())
+	var shard_busy: bool = _has_active_shards_cb.is_valid() and bool(_has_active_shards_cb.call())
+	for offset in range(MOVE_CYCLE.size()):
+		var candidate: StringName = MOVE_CYCLE[(_next_action_idx + offset) % MOVE_CYCLE.size()]
+		if prism_busy and (candidate == &"SHARD_FAN" or candidate == &"SHARD_SPIRAL" or candidate == &"PRISM_BOLT"):
+			continue
+		if shard_busy and candidate == &"PRISM_BOLT":
+			continue
+		_next_action_idx = (_next_action_idx + offset + 1) % MOVE_CYCLE.size()
+		return candidate
+	return &"OVERHEAT_REST"
 
 
-func _start_jade_shot() -> void:
+func execute_move(mv: StringName) -> void:
+	action_history.append(mv)
+	match mv:
+		&"SHARD_FAN":
+			start_shard_fan()
+		&"PRISM_BOLT":
+			start_prism_bolt()
+		&"SHARD_SPIRAL":
+			start_shard_spiral()
+		&"ANCHOR_HEAVY":
+			start_anchor_heavy()
+		&"BEAM_SWEEP":
+			start_beam_sweep()
+		&"OVERHEAT_REST":
+			start_overheat_rest()
+		_:
+			start_overheat_rest()
+
+
+func start_shard_fan() -> void:
+	# 严格互斥：若主星核棱弹仍在空中，禁止发出碎星扇抢占 LB！
+	if _has_active_prism_bolt_cb.is_valid() and bool(_has_active_prism_bolt_cb.call()):
+		start_overheat_rest()
+		return
 	_face_player()
-	_chalk_puff_done = false
-	_jade_orbs_left = 2 if phase >= 2 else 1
-	_jade_shot_cd = 0.0
-	var dur: float = JADE_TELEGRAPH_P2 if phase >= 2 else JADE_TELEGRAPH_P1
-	_enter_state(BossState.JADE_TELEGRAPH, dur)
 	attack_weight = &"light"
 	is_telegraphing = true
 	is_parryable = false
-	_show_prompt("擦粉 · 玉杆点射（LB 吞弹）", Color(0.46, 0.96, 0.88))
+	_enter_state(BossState.SHARD_FAN_TELEGRAPH, 0.52 if phase >= 2 else 0.62)
+	_show_prompt("青白碎星扇 · LB 连弹!", Color(0.56, 0.96, 1.0))
 
 
-func _process_jade_telegraph(delta: float) -> void:
+func _process_shard_fan_telegraph(_delta: float) -> void:
 	_face_player()
-	if not _chalk_puff_done and _state_timer <= _state_duration * 0.65:
-		_chalk_puff_done = true
-		_spawn_chalk_puff()
-	global_position = global_position.lerp(_target_drift_pos, minf(1.0, delta * 2.0))
 	if _state_timer <= 0.0:
-		_enter_state(BossState.JADE_SHOT, 0.65 if phase >= 2 else 0.42)
 		is_telegraphing = false
+		_fire_shard_fan_volley()
+		_enter_state(BossState.SHARD_FAN_FIRE, 0.45)
 
 
-func _process_jade_shot(delta: float) -> void:
-	_jade_shot_cd -= delta
-	if _jade_orbs_left > 0 and _jade_shot_cd <= 0.0:
-		_jade_orbs_left -= 1
-		_jade_shot_cd = 0.28
-		_fire_single_jade_orb()
-	if _state_timer <= 0.0 and _jade_orbs_left <= 0:
-		_pick_new_drift_spot()
-		_enter_state(BossState.IDLE_DRIFT, 1.45 if phase >= 2 else 1.75)
+func _fire_shard_fan_volley() -> void:
+	shard_volleys_fired += 1
+	var count: int = 5 if phase >= 2 else 3
+	var spread_deg: float = 42.0 if phase >= 2 else 28.0
+	var base_dir: Vector2 = _dir_to_player_2d()
+	var dirs: Array[Vector2] = []
+	for i in range(count):
+		var frac: float = 0.0 if count <= 1 else (float(i) / float(count - 1)) * 2.0 - 1.0
+		dirs.append(base_dir.rotated(deg_to_rad(frac * spread_deg * 0.5)).normalized())
+	var speed: float = 12.8 if phase >= 2 else 11.2
+	shard_volley_requested.emit(get_hit_center() + Vector3(base_dir.x * 1.15, base_dir.y * 1.15, 0.0), dirs, speed, &"shard_fan")
 
 
-func _fire_single_jade_orb() -> void:
-	jade_shots_fired += 1
-	var origin: Vector3 = get_hit_center() + Vector3(_facing * 1.15, 0.0, 0.0)
-	var target_pos: Vector3 = _player_ref.global_position if is_instance_valid(_player_ref) else Vector3(-6.0, 7.0, 0.0)
-	var dir := Vector3(target_pos.x - origin.x, target_pos.y - origin.y, 0.0)
-	if dir.length_squared() < 0.01:
-		dir = Vector3(_facing, 0.0, 0.0)
-	dir = dir.normalized()
-	# P2 第 2 颗略微偏角 8° 增加立体感
-	if phase >= 2 and _jade_orbs_left == 0:
-		dir = dir.rotated(Vector3.BACK, deg_to_rad(8.0 * (-1.0 if (jade_shots_fired % 2 == 0) else 1.0)))
-
-	var parent_node: Node = get_parent()
-	if parent_node != null:
-		var proj := EnemyProjectile.new()
-		proj.name = "StarJadeOrb_%d" % jade_shots_fired
-		proj.can_swallow = true
-		proj.owner_enemy = self
-		proj.hit_source = &"jade_orb"
-
-		var col := CollisionShape3D.new()
-		var sph := SphereShape3D.new()
-		sph.radius = 0.36
-		col.shape = sph
-		proj.add_child(col)
-
-		var mesh_inst := MeshInstance3D.new()
-		mesh_inst.name = "OrbMesh"
-		var sph_m := SphereMesh.new()
-		sph_m.radius = 0.34
-		sph_m.height = 0.68
-		mesh_inst.mesh = sph_m
-		var mat := StandardMaterial3D.new()
-		mat.albedo_color = Color(0.28, 0.96, 0.80)
-		mat.roughness = 0.14
-		mat.emission_enabled = true
-		mat.emission = Color(0.24, 0.92, 0.78)
-		mat.emission_energy_multiplier = 2.4
-		mesh_inst.set_surface_override_material(0, mat)
-		proj.add_child(mesh_inst)
-
-		parent_node.add_child(proj)
-		proj.global_position = origin
-		var spd: float = JADE_ORB_SPEED_P2 if phase >= 2 else JADE_ORB_SPEED_P1
-		proj.velocity = dir * spd
-
-	jade_orb_fired.emit(origin, dir)
+func _process_shard_fan_fire(_delta: float) -> void:
+	if _state_timer <= 0.0:
+		_pick_new_hover_spot()
+		_enter_state(BossState.IDLE_HOVER, 0.95 if phase >= 2 else 1.25)
 
 
-func _start_sweep_telegraph() -> void:
+func start_prism_bolt() -> void:
+	if _has_active_shards_cb.is_valid() and bool(_has_active_shards_cb.call()):
+		start_beam_sweep()
+		return
 	_face_player()
-	sweep_count += 1
-	var target_pos: Vector3 = _player_ref.global_position if is_instance_valid(_player_ref) else Vector3(0.0, 7.0, 0.0)
-	_charge_dir = Vector3(target_pos.x - global_position.x, target_pos.y - global_position.y, 0.0)
-	if _charge_dir.length_squared() < 0.01:
-		_charge_dir = Vector3(_facing, 0.0, 0.0)
-	_charge_dir = _charge_dir.normalized()
-
-	var dur: float = SWEEP_TELEGRAPH_P2 if phase >= 2 else SWEEP_TELEGRAPH_P1
-	_enter_state(BossState.SWEEP_TELEGRAPH, dur)
 	attack_weight = &"light"
 	is_telegraphing = true
-	is_parryable = true
-	_show_prompt("轻 LB 弹反清台扫杆！", Color(1.0, 0.90, 0.34))
+	is_parryable = false
+	_enter_state(BossState.PRISM_BOLT_TELEGRAPH, 0.62 if phase >= 2 else 0.72)
+	_show_prompt("主星核棱弹 · LB 1.6s 穿晶狙击!", Color(1.0, 0.86, 0.28))
 
 
-func _process_sweep_telegraph(_delta: float) -> void:
-	if _state_timer <= 0.0:
-		_enter_state(BossState.SWEEP_ACTIVE, SWEEP_ACTIVE_DUR)
-		attack_weight = &"light"
-		is_telegraphing = true
-		is_parryable = true
-
-
-func _process_sweep_active(delta: float) -> void:
-	velocity = _charge_dir * SWEEP_SPEED
-	global_position += velocity * delta
-	if _state_timer <= 0.0:
-		is_telegraphing = false
-		is_parryable = false
-		velocity = Vector3.ZERO
-		_pick_new_drift_spot()
-		_enter_state(BossState.IDLE_DRIFT, 1.35 if phase >= 2 else 1.65)
-
-
-func _start_heavy_telegraph() -> void:
+func _process_prism_bolt_telegraph(_delta: float) -> void:
 	_face_player()
-	heavy_push_count += 1
-	_chalk_puff_done = false
-	_arc_phase = 0.0
-	var target_pos: Vector3 = _player_ref.global_position if is_instance_valid(_player_ref) else Vector3(0.0, 7.0, 0.0)
-	_charge_dir = Vector3(target_pos.x - global_position.x, target_pos.y - global_position.y, 0.0)
-	if _charge_dir.length_squared() < 0.01:
-		_charge_dir = Vector3(_facing, 0.0, 0.0)
-	_charge_dir = _charge_dir.normalized()
-
-	var dur: float = HEAVY_TELEGRAPH_P2 if phase >= 2 else HEAVY_TELEGRAPH_P1
-	_enter_state(BossState.HEAVY_TELEGRAPH, dur)
-	attack_weight = &"heavy"
-	is_telegraphing = true
-	is_parryable = true
-	_show_prompt("[B+LB] 重钟顶飞母球！", Color(1.0, 0.56, 0.24))
-
-
-func _process_heavy_telegraph(_delta: float) -> void:
-	if not _chalk_puff_done and _state_timer <= _state_duration * 0.55:
-		_chalk_puff_done = true
-		_spawn_chalk_puff()
-	if _state_timer <= 0.0:
-		_enter_state(BossState.HEAVY_CHARGE, HEAVY_CHARGE_DUR)
-		attack_weight = &"heavy"
-		is_telegraphing = true
-		is_parryable = true
-
-
-func _process_heavy_charge(delta: float) -> void:
-	_arc_phase += delta * 5.6
-	var perp := Vector3(-_charge_dir.y, _charge_dir.x, 0.0)
-	var spd: float = HEAVY_CHARGE_SPEED_P2 if phase >= 2 else HEAVY_CHARGE_SPEED_P1
-	velocity = _charge_dir * spd + perp * (sin(_arc_phase) * 4.5)
-	global_position += velocity * delta
 	if _state_timer <= 0.0:
 		is_telegraphing = false
-		is_parryable = false
-		velocity = Vector3.ZERO
-		_pick_new_drift_spot()
-		_enter_state(BossState.IDLE_DRIFT, 1.50 if phase >= 2 else 1.85)
+		_fire_prism_bolt()
+		_enter_state(BossState.PRISM_BOLT_FIRE, 0.80)
 
 
-func _start_re_rack(count: int) -> void:
-	re_rack_count += 1
-	_enter_state(BossState.RE_RACK, 1.15)
+func _fire_prism_bolt() -> void:
+	prism_bolts_fired += 1
+	var dir2: Vector2 = _dir_to_player_2d()
+	var origin: Vector3 = get_hit_center() + Vector3(dir2.x * 1.35, dir2.y * 1.35, 0.0)
+	var speed: float = 11.0 if phase >= 2 else 9.6
+	prism_bolt_requested.emit(origin, Vector3(dir2.x, dir2.y, 0.0), speed)
+
+
+func _process_prism_bolt_fire(_delta: float) -> void:
+	# 主星核棱弹在空期间拉长等待，绝不切碎星扇抢键
+	if _state_timer <= 0.0:
+		_pick_new_hover_spot()
+		_enter_state(BossState.IDLE_HOVER, 1.35)
+
+
+func start_shard_spiral() -> void:
+	if _has_active_prism_bolt_cb.is_valid() and bool(_has_active_prism_bolt_cb.call()):
+		start_overheat_rest()
+		return
+	_face_player()
+	_spiral_remaining = 8 if phase >= 2 else 6
+	_spiral_cd = 0.0
+	_spiral_angle = atan2(_dir_to_player_2d().y, _dir_to_player_2d().x) - 0.8
 	attack_weight = &"light"
 	is_telegraphing = false
 	is_parryable = false
-	_show_prompt("重摆残局 · %d 颗彩玉！" % count, Color(0.98, 0.88, 0.42))
-	re_rack_requested.emit(count)
-	boss_feedback.emit("星盘司球翁轻叩玉杆——「重摆残局」！%d 颗彩玉落位！" % count, Color(1.0, 0.88, 0.44))
-	if audio_chime != null:
-		audio_chime.play_save_bell()
+	_enter_state(BossState.SHARD_SPIRAL_ACTIVE, float(_spiral_remaining) * 0.24 + 0.35)
+	_show_prompt("青白螺旋星雨 · LB 连弹 / B+RB 撞晶清弹", Color(0.56, 0.96, 1.0))
 
 
-func _process_re_rack(delta: float) -> void:
-	global_position = global_position.lerp(_home_pos, minf(1.0, delta * 4.5))
+func _process_shard_spiral(delta: float) -> void:
+	_spiral_cd -= delta
+	if _spiral_remaining > 0 and _spiral_cd <= 0.0:
+		_spiral_remaining -= 1
+		_spiral_cd = 0.21 if phase >= 2 else 0.26
+		spiral_shots_fired += 1
+		var d := Vector2(cos(_spiral_angle), sin(_spiral_angle))
+		_spiral_angle += 0.42
+		var dirs: Array[Vector2] = [d]
+		var spd: float = 10.6 if phase >= 2 else 9.4
+		shard_volley_requested.emit(get_hit_center() + Vector3(d.x * 1.15, d.y * 1.15, 0.0), dirs, spd, &"shard_spiral")
+	if _state_timer <= 0.0 and _spiral_remaining <= 0:
+		_pick_new_hover_spot()
+		_enter_state(BossState.IDLE_HOVER, 0.95)
+
+
+func start_anchor_heavy() -> void:
+	_face_player()
+	var dir2: Vector2 = _dir_to_player_2d()
+	_anchor_dir = Vector3(dir2.x, dir2.y, 0.0)
+	attack_weight = &"heavy"
+	is_telegraphing = true
+	is_parryable = true
+	_enter_state(BossState.ANCHOR_TELEGRAPH, 0.82 if phase >= 2 else 0.95)
+	_show_prompt("[B+LB] 轰回黑曜重锚！(10伤+碎盾)", Color(1.0, 0.36, 0.26))
+
+
+func _process_anchor_telegraph(_delta: float) -> void:
+	# D-83 红激光紧盯玩家慢速位移，直到发射瞬间定格！
+	var dir2: Vector2 = _dir_to_player_2d()
+	_anchor_dir = Vector3(dir2.x, dir2.y, 0.0)
 	if _state_timer <= 0.0:
-		_pick_new_drift_spot()
-		_enter_state(BossState.IDLE_DRIFT, 1.35)
+		heavy_anchors_fired += 1
+		is_telegraphing = false
+		is_parryable = false
+		var origin: Vector3 = get_hit_center() + _anchor_dir * 1.35
+		var spd: float = 14.5 if phase >= 2 else 12.8
+		anchor_heavy_requested.emit(origin, _anchor_dir, spd)
+		_enter_state(BossState.ANCHOR_FIRE, 0.58)
+
+
+func _process_anchor_fire(_delta: float) -> void:
+	if _state_timer <= 0.0:
+		_pick_new_hover_spot()
+		_enter_state(BossState.IDLE_HOVER, 1.05 if phase >= 2 else 1.25)
+
+
+func start_beam_sweep() -> void:
+	_face_player()
+	beam_sweeps_performed += 1
+	var aim2: Vector2 = _dir_to_player_2d()
+	var center_ang: float = atan2(aim2.y, aim2.x)
+	var half_arc: float = deg_to_rad(BEAM_SWEEP_ARC_DEG * 0.5)
+	var sweep_sign: float = 1.0 if (beam_sweeps_performed % 2 == 1) else -1.0
+	_beam_start_angle = center_ang - half_arc * sweep_sign
+	_beam_end_angle = center_ang + half_arc * sweep_sign
+	beam_current_dir = Vector2(cos(_beam_start_angle), sin(_beam_start_angle))
+	beam_sweep_telegraph = true
+	beam_sweep_active = false
+	attack_weight = &"light"
+	is_telegraphing = true
+	is_parryable = false
+	_enter_state(BossState.BEAM_TELEGRAPH, BEAM_TELEGRAPH_DUR)
+	_show_prompt("120° 聚光折返扫射！(借 45° 铜镜)", Color(1.0, 0.88, 0.34))
+	beam_sweep_updated.emit(false, true, Vector2(global_position.x, global_position.y), beam_current_dir)
+
+
+func _process_beam_telegraph(_delta: float) -> void:
+	beam_sweep_updated.emit(false, true, Vector2(global_position.x, global_position.y), beam_current_dir)
+	if _state_timer <= 0.0:
+		beam_sweep_telegraph = false
+		beam_sweep_active = true
+		is_telegraphing = false
+		var dur: float = BEAM_SWEEP_DUR_P2 if phase >= 2 else BEAM_SWEEP_DUR_P1
+		_enter_state(BossState.BEAM_SWEEP, dur)
+
+
+func _process_beam_sweep(_delta: float) -> void:
+	var progress: float = clampf(1.0 - (_state_timer / maxf(0.01, _state_duration)), 0.0, 1.0)
+	var ang: float = lerpf(_beam_start_angle, _beam_end_angle, progress)
+	beam_current_dir = Vector2(cos(ang), sin(ang)).normalized()
+	beam_sweep_updated.emit(true, false, Vector2(global_position.x, global_position.y), beam_current_dir)
+	if _state_timer <= 0.0:
+		_stop_beam_sweep()
+		start_overheat_rest()
+
+
+func _stop_beam_sweep() -> void:
+	beam_sweep_active = false
+	beam_sweep_telegraph = false
+	beam_sweep_updated.emit(false, false, Vector2(global_position.x, global_position.y), beam_current_dir)
+
+
+func start_overheat_rest() -> void:
+	_stop_beam_sweep()
+	attack_weight = &"light"
+	is_telegraphing = false
+	is_parryable = false
+	_enter_state(BossState.OVERHEAT_REST, OVERHEAT_REST_DURATION)
+	_show_prompt("散热停机 1.6s · X/J 斩胸镜 2 HP!", Color(0.56, 1.0, 0.78))
+
+
+func _process_overheat_rest(delta: float) -> void:
+	velocity = velocity.move_toward(Vector3.ZERO, 18.0 * delta)
+	if _state_timer <= 0.0:
+		_pick_new_hover_spot()
+		_enter_state(BossState.IDLE_HOVER, 0.85 if phase >= 2 else 1.15)
 
 
 func _process_stunned(delta: float) -> void:
 	stun_timer = maxf(0.0, stun_timer - delta)
-	velocity = velocity.move_toward(Vector3.ZERO, 24.0 * delta)
+	velocity = velocity.move_toward(Vector3.ZERO, 22.0 * delta)
 	global_position += velocity * delta
 	if stun_timer <= 0.0:
-		_pick_new_drift_spot()
-		_enter_state(BossState.IDLE_DRIFT, 1.15)
+		air_gust_flipped = false
+		_pick_new_hover_spot()
+		_enter_state(BossState.IDLE_HOVER, 0.90)
 
 
 func _process_phase_transition(delta: float) -> void:
-	global_position = global_position.lerp(_home_pos, minf(1.0, delta * 4.0))
+	global_position = global_position.lerp(_home_pos, minf(1.0, delta * 4.2))
 	velocity = Vector3.ZERO
 	if _state_timer <= 0.0:
-		if _pending_p2_rerack:
-			_pending_p2_rerack = false
-			_start_re_rack(P2_RERACK_COUNT)
-		else:
-			_enter_state(BossState.IDLE_DRIFT, 1.2)
+		if _pending_p2_shield:
+			_pending_p2_shield = false
+			crystal_shield_active = true
+		_enter_state(BossState.IDLE_HOVER, 0.90)
 
 
-## ── 弹反响应 ──
+## 手动复压手轮阀骤然涌入的气流掀翻蛾翼，强制 1.1s 硬直！
+func apply_air_gust_stagger(duration: float = AIR_GUST_STAGGER, push_dir: Vector2 = Vector2.RIGHT) -> void:
+	if is_defeated:
+		return
+	_stop_beam_sweep()
+	air_gust_flipped = true
+	_enter_state(BossState.AIR_STAGGERED, duration)
+	stun_timer = duration
+	is_telegraphing = false
+	is_parryable = false
+	velocity = Vector3(push_dir.x * 5.2, push_dir.y * 2.5, 0.0)
+	_show_prompt("气流掀翼硬直 %.1fs! X/J 2 HP!" % duration, Color(0.46, 0.98, 0.94))
+	boss_feedback.emit("嘶——！复压气流掀翻司镜棱翁浮翼，硬直 %.1fs！" % duration, Color(0.48, 0.98, 0.94))
+	camera_shake_requested.emit(0.18, 0.14)
+
+
+func shatter_crystal_shield() -> void:
+	if not crystal_shield_active:
+		return
+	crystal_shield_active = false
+	shield_shattered.emit()
+	boss_feedback.emit("咔嚓！晶核护罩粉碎！", Color(1.0, 0.88, 0.34))
+
+
 func on_parried(from_pos: Vector3, parry_tier: StringName = &"light") -> void:
 	if is_defeated:
 		return
-	var away := Vector3(global_position.x - from_pos.x, global_position.y - from_pos.y, 0.0)
-	if away.length_squared() < 0.01:
-		away = Vector3(-_facing, 0.0, 0.0)
-	away = away.normalized()
-
 	if attack_weight == &"heavy" and parry_tier == &"heavy":
-		on_heavy_parried(from_pos, away)
+		on_heavy_parried(from_pos, (global_position - from_pos).normalized())
 		return
-
-	# 轻 LB 成功弹反「直线清台扫杆」：震晕 1.8s，接 X/J 每刀 2 HP！
-	apply_stun(SWEEP_PARRY_STUN, away)
-	sweep_parried.emit()
-	_show_prompt("失衡 1.8s！快接 X/J 2 HP 连斩！", Color(1.0, 0.92, 0.34))
-	boss_feedback.emit("叮！轻 LB 完美弹开扫杆！司球翁失衡 1.8s，X/J 连斩 2 HP！", Color(1.0, 0.92, 0.34))
+	var away := (global_position - from_pos)
+	away.z = 0.0
+	apply_stun(1.2, away.normalized() if away.length_squared() > 0.01 else Vector3.RIGHT)
 
 
-func on_heavy_parried(from_pos: Vector3, aim_dir: Vector3) -> void:
+func on_heavy_parried(from_pos: Vector3, _aim_dir: Vector3) -> void:
 	if is_defeated:
 		return
-	var launch_dir := Vector3(aim_dir.x, aim_dir.y, 0.0)
-	if launch_dir.length_squared() < 0.01:
-		launch_dir = Vector3(global_position.x - from_pos.x, global_position.y - from_pos.y, 0.0)
-	if launch_dir.length_squared() < 0.01:
-		launch_dir = Vector3.RIGHT
-	launch_dir = launch_dir.normalized()
-
-	apply_stun(1.25, -launch_dir * 0.5)
-	heavy_arc_parried.emit(launch_dir)
-	_show_prompt("重钟破招！母球 28 m/s 出膛！", Color(1.0, 0.84, 0.24))
-	boss_feedback.emit("当——！B+LB 重钟顶飞重推，银白母球化作高速破阵球！", Color(1.0, 0.86, 0.28))
+	var away := global_position - from_pos
+	away.z = 0.0
+	if state == BossState.ANCHOR_TELEGRAPH:
+		_stop_beam_sweep()
+		var dealt: int = apply_damage_with_phase_lock(HEAVY_ANCHOR_DMG, &"heavy_anchor_return")
+		shatter_crystal_shield()
+		if not is_defeated and state != BossState.PHASE_TRANSITION:
+			apply_stun(HEAVY_ANCHOR_STUN, away.normalized() if away.length_squared() > 0.01 else Vector3.RIGHT)
+		if audio_chime != null:
+			audio_chime.play_heavy_clash_boom()
+		hitstop_requested.emit(0.07)
+		camera_shake_requested.emit(0.32, 0.22)
+		boss_feedback.emit("当——！B+LB 重锚反轰胸口！-%d HP + 碎盾 + 2.2s 大晕！" % dealt, Color(1.0, 0.84, 0.24))
 
 
 func apply_stun(duration: float, knock_dir: Vector3 = Vector3.ZERO) -> void:
 	if is_defeated:
 		return
+	_stop_beam_sweep()
 	_enter_state(BossState.STUNNED, duration)
 	stun_timer = duration
 	is_telegraphing = false
 	is_parryable = false
 	if knock_dir.length_squared() > 0.01:
-		velocity = knock_dir.normalized() * 6.0
+		velocity = knock_dir.normalized() * 4.5
 
 
-## ── 统一扣血入口（含 36 HP 硬锁转阶段 + D-68 零自杀）──
+## 统一扣血入口（54 HP 硬锁转阶段 + P2 触发 12s/8s 真空循环与晶核护罩）
 func apply_damage_with_phase_lock(amount: int, hit_source: StringName = &"") -> int:
 	if is_defeated or amount <= 0:
 		return 0
@@ -523,7 +600,7 @@ func apply_damage_with_phase_lock(amount: int, hit_source: StringName = &"") -> 
 	hp = target_hp
 	var dealt: int = old_hp - hp
 	last_damage_source = hit_source
-	_hurt_flash_timer = 0.22
+	_hurt_flash_timer = 0.24
 	hp_changed.emit(hp, max_hp, phase)
 
 	if hp <= 0:
@@ -534,7 +611,7 @@ func apply_damage_with_phase_lock(amount: int, hit_source: StringName = &"") -> 
 	return dealt
 
 
-## 兼容 eevo_player.gd 的 5 参数 take_damage（X/J、D-60 反吐、B 铁球、LT 大招）
+## 兼容 eevo_player.gd 的 5 参数 take_damage（X/J 平时 1 / 停机·硬直·眩晕 2 HP）
 func take_damage(amount: int, hit_dir: Vector3, cause_stun: bool = false, ignore_cooldown: bool = false, hit_source: StringName = &"") -> bool:
 	if is_defeated:
 		return false
@@ -545,17 +622,12 @@ func take_damage(amount: int, hit_dir: Vector3, cause_stun: bool = false, ignore
 	var auto_stun_dur: float = 0.0
 
 	if hit_source == &"whip":
-		if state == BossState.STUNNED or state == BossState.RE_RACK:
-			actual_dmg = 2
-		else:
-			actual_dmg = 1
+		actual_dmg = WHIP_REST_DMG if is_vulnerable_for_double_slash() else WHIP_NORMAL_DMG
 	elif hit_source == &"swallow_shot":
 		actual_dmg = 4
 		auto_stun_dur = 1.0
 	elif hit_source == &"iron_ball":
 		actual_dmg = 2
-	elif hit_source == &"orange_bounce" or hit_source == &"orange_parry_boost":
-		actual_dmg = 3
 	elif hit_source == &"ultimate_shockwave" or hit_source == &"ultimate_cannon" or hit_source == &"ultimate_meteor":
 		actual_dmg = maxi(3, amount)
 
@@ -566,25 +638,26 @@ func take_damage(amount: int, hit_dir: Vector3, cause_stun: bool = false, ignore
 	_hit_cooldown = 0.14
 	if auto_stun_dur > 0.0 and not is_defeated and state != BossState.PHASE_TRANSITION:
 		apply_stun(auto_stun_dur, hit_dir)
-	elif cause_stun and state != BossState.STUNNED and state != BossState.PHASE_TRANSITION and not is_defeated and hit_source != &"whip":
+	elif cause_stun and not is_defeated and state != BossState.PHASE_TRANSITION and hit_source != &"whip":
 		apply_stun(0.75, hit_dir)
 
 	if audio_chime != null and hit_source == &"whip":
 		audio_chime.play_iron_clang()
-	camera_shake_requested.emit(0.12, 0.09)
+	camera_shake_requested.emit(0.11, 0.08)
 	return true
 
 
 func _enter_phase_2() -> void:
 	phase = 2
-	_pending_p2_rerack = true
+	_pending_p2_shield = true
+	_stop_beam_sweep()
 	is_telegraphing = false
 	is_parryable = false
 	stun_timer = 0.0
-	_enter_state(BossState.PHASE_TRANSITION, 0.90)
+	_enter_state(BossState.PHASE_TRANSITION, 0.85)
 	phase_changed.emit(2)
 	hp_changed.emit(hp, max_hp, phase)
-	boss_feedback.emit("半血转阶段！星盘司球翁扶正单片镜——准备「重摆残局」!", Color(1.0, 0.84, 0.34))
+	boss_feedback.emit("半血转阶段！P2 开启「有气 12s ↔ 真空 8s」周期与晶核护罩！", Color(1.0, 0.84, 0.34))
 	camera_shake_requested.emit(0.24, 0.22)
 	hitstop_requested.emit(0.06)
 
@@ -593,6 +666,9 @@ func _trigger_defeat() -> void:
 	hp = 0
 	is_defeated = true
 	permanently_defeated = true
+	crystal_shield_active = false
+	air_gust_flipped = false
+	_stop_beam_sweep()
 	is_telegraphing = false
 	is_parryable = false
 	stun_timer = 0.0
@@ -607,44 +683,47 @@ func _trigger_defeat() -> void:
 		audio_chime.play_save_bell()
 	defeated_signal.emit()
 	hp_changed.emit(hp, max_hp, phase)
-	boss_feedback.emit("清台谢幕！司球翁横杆致礼——整张失重星盘台永留给你练球。", Color(0.98, 0.96, 0.78))
+	boss_feedback.emit("星环致礼！司镜棱翁收翼俯首——八角星核共振舱永留给你赏镜。", Color(0.98, 0.96, 0.78))
 
 
-## R 键秒重打：彻底重置到 72/72 P1（含清除 permanently_defeated！）
 func force_retry_reset() -> void:
 	hp = MAX_HP
 	max_hp = MAX_HP
 	phase = 1
 	is_defeated = false
 	permanently_defeated = false
+	crystal_shield_active = false
+	air_gust_flipped = false
 	is_telegraphing = false
 	is_parryable = false
 	stun_timer = 0.0
 	attack_weight = &"light"
 	_next_action_idx = 0
-	_pending_p2_rerack = false
+	_pending_p2_shield = false
 	_hit_cooldown = 0.0
 	_hurt_flash_timer = 0.0
-	jade_shots_fired = 0
-	sweep_count = 0
-	heavy_push_count = 0
-	re_rack_count = 0
+	shard_volleys_fired = 0
+	prism_bolts_fired = 0
+	spiral_shots_fired = 0
+	heavy_anchors_fired = 0
+	beam_sweeps_performed = 0
 	last_damage_source = &""
 	action_history.clear()
+	_stop_beam_sweep()
 	global_position = _home_pos
-	_target_drift_pos = _home_pos
+	_target_hover_pos = _home_pos
 	velocity = Vector3.ZERO
 	if _defeat_label != null:
 		_defeat_label.visible = false
-	_enter_state(BossState.IDLE_DRIFT, 1.45)
+	_enter_state(BossState.IDLE_HOVER, 1.15)
 	hp_changed.emit(hp, max_hp, phase)
 
 
-## 逃跑脱战重置（D-32 / D-05）：绝不复活已 permanently_defeated 的 Boss！
 func on_escape_reset() -> void:
 	if permanently_defeated:
 		is_defeated = true
 		hp = 0
+		_stop_beam_sweep()
 		_enter_state(BossState.DEFEATED, 0.0)
 		return
 	force_retry_reset()
@@ -654,11 +733,20 @@ func _enter_state(new_state: BossState, duration: float) -> void:
 	state = new_state
 	_state_duration = maxf(0.01, duration)
 	_state_timer = duration
-	if new_state != BossState.SWEEP_TELEGRAPH and new_state != BossState.SWEEP_ACTIVE and new_state != BossState.HEAVY_TELEGRAPH and new_state != BossState.HEAVY_CHARGE:
-		is_telegraphing = false
+	if new_state != BossState.ANCHOR_TELEGRAPH:
 		is_parryable = false
-	if new_state == BossState.IDLE_DRIFT and _prompt_label != null:
+	if new_state != BossState.SHARD_FAN_TELEGRAPH and new_state != BossState.PRISM_BOLT_TELEGRAPH and new_state != BossState.ANCHOR_TELEGRAPH and new_state != BossState.BEAM_TELEGRAPH:
+		is_telegraphing = false
+	if new_state == BossState.IDLE_HOVER and _prompt_label != null:
 		_prompt_label.visible = false
+
+
+func _dir_to_player_2d() -> Vector2:
+	if _player_ref != null and is_instance_valid(_player_ref):
+		var d := Vector2(_player_ref.global_position.x - global_position.x, _player_ref.global_position.y - global_position.y)
+		if d.length_squared() > 0.001:
+			return d.normalized()
+	return Vector2(_facing, 0.0)
 
 
 func _face_player() -> void:
@@ -666,14 +754,14 @@ func _face_player() -> void:
 		_facing = -1.0 if _player_ref.global_position.x <= global_position.x else 1.0
 
 
-func _pick_new_drift_spot() -> void:
-	var side_x: float = 8.4 if (_next_action_idx % 2 == 0) else -8.4
+func _pick_new_hover_spot() -> void:
+	var side_x: float = 7.6 if (_next_action_idx % 2 == 0) else -7.6
 	if _player_ref != null and is_instance_valid(_player_ref):
-		side_x = 8.6 if _player_ref.global_position.x < 0.0 else -8.6
-	_target_drift_pos = Vector3(side_x, randf_range(4.2, 9.8), 0.0)
+		side_x = 7.8 if _player_ref.global_position.x < 0.0 else -7.8
+	_target_hover_pos = Vector3(side_x, randf_range(4.8, 11.4), 0.0)
 
 
-func _clamp_to_table() -> void:
+func _clamp_to_chamber() -> void:
 	global_position.x = clampf(global_position.x, FLOAT_MIN_X, FLOAT_MAX_X)
 	global_position.y = clampf(global_position.y, FLOAT_MIN_Y, FLOAT_MAX_Y)
 	global_position.z = 0.0
@@ -687,8 +775,8 @@ func _show_prompt(msg: String, color: Color) -> void:
 	_prompt_label.visible = true
 
 
-## ── 独立老物件纯几何建构：浮空星盘铜老翁 + 单片放大镜 + 羊脂玉杆 ──
-func _build_astrolabe_elder_visuals() -> void:
+## ── 纯几何建构：瓷白 × 青铜浑天仪蛾 + 彩绘玻璃翼 + 琥珀胸镜 ──
+func _build_prism_moth_visuals() -> void:
 	_visual_root = Node3D.new()
 	_visual_root.name = "VisualRoot"
 	add_child(_visual_root)
@@ -697,320 +785,292 @@ func _build_astrolabe_elder_visuals() -> void:
 	_body_pivot.name = "BodyPivot"
 	_visual_root.add_child(_body_pivot)
 
-	_brass_mat = StandardMaterial3D.new()
-	_brass_mat.albedo_color = Color(0.86, 0.70, 0.36)
-	_brass_mat.metallic = 0.82
-	_brass_mat.roughness = 0.28
-
-	_emerald_mat = StandardMaterial3D.new()
-	_emerald_mat.albedo_color = Color(0.08, 0.34, 0.26)
-	_emerald_mat.roughness = 0.62
-
 	var porcelain_mat := StandardMaterial3D.new()
-	porcelain_mat.albedo_color = Color(0.95, 0.96, 0.94)
+	porcelain_mat.albedo_color = Color(0.95, 0.96, 0.98)
 	porcelain_mat.roughness = 0.24
 
-	var jade_cue_mat := StandardMaterial3D.new()
-	jade_cue_mat.albedo_color = Color(0.76, 0.96, 0.86)
-	jade_cue_mat.roughness = 0.16
-	jade_cue_mat.emission_enabled = true
-	jade_cue_mat.emission = Color(0.28, 0.88, 0.72)
-	jade_cue_mat.emission_energy_multiplier = 0.45
+	var bronze_mat := StandardMaterial3D.new()
+	bronze_mat.albedo_color = Color(0.76, 0.56, 0.28)
+	bronze_mat.metallic = 0.84
+	bronze_mat.roughness = 0.28
 
-	# 1. 瓷白测星筒躯干（清瘦修长，与甲虫彻底拉开轮廓！）
-	var torso := MeshInstance3D.new()
-	var t_mesh := CylinderMesh.new()
-	t_mesh.top_radius = 0.34
-	t_mesh.bottom_radius = 0.56
+	var glass_teal_mat := StandardMaterial3D.new()
+	glass_teal_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	glass_teal_mat.albedo_color = Color(0.24, 0.84, 0.90, 0.72)
+	glass_teal_mat.roughness = 0.14
+	glass_teal_mat.emission_enabled = true
+	glass_teal_mat.emission = Color(0.18, 0.68, 0.78)
+	glass_teal_mat.emission_energy_multiplier = 0.85
+
+	var glass_amber_mat := StandardMaterial3D.new()
+	glass_amber_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	glass_amber_mat.albedo_color = Color(0.98, 0.74, 0.28, 0.72)
+	glass_amber_mat.roughness = 0.14
+	glass_amber_mat.emission_enabled = true
+	glass_amber_mat.emission = Color(0.95, 0.64, 0.18)
+	glass_amber_mat.emission_energy_multiplier = 0.80
+
+	# 1. 瓷白蛾身纺锤躯干
+	var thorax := MeshInstance3D.new()
+	var t_mesh := CapsuleMesh.new()
+	t_mesh.radius = 0.44
 	t_mesh.height = 1.65
-	t_mesh.radial_segments = 20
-	torso.mesh = t_mesh
-	torso.position = Vector3(0.0, -0.08, 0.0)
-	torso.set_surface_override_material(0, porcelain_mat)
-	_body_pivot.add_child(torso)
+	thorax.mesh = t_mesh
+	thorax.set_surface_override_material(0, porcelain_mat)
+	_body_pivot.add_child(thorax)
 
-	# 2. 翡翠绿绒面遮光帽檐 + 黄铜顶冠
-	var hat := MeshInstance3D.new()
-	var h_mesh := CylinderMesh.new()
-	h_mesh.top_radius = 0.22
-	h_mesh.bottom_radius = 0.72
-	h_mesh.height = 0.34
-	h_mesh.radial_segments = 20
-	hat.mesh = h_mesh
-	hat.position = Vector3(0.0, 0.86, 0.0)
-	hat.set_surface_override_material(0, _emerald_mat)
-	_body_pivot.add_child(hat)
+	# 青铜领饰与双羽触须
+	var collar := MeshInstance3D.new()
+	var c_mesh := TorusMesh.new()
+	c_mesh.inner_radius = 0.34
+	c_mesh.outer_radius = 0.48
+	collar.mesh = c_mesh
+	collar.position = Vector3(0.0, 0.56, 0.0)
+	collar.rotation.x = PI * 0.5
+	collar.set_surface_override_material(0, bronze_mat)
+	_body_pivot.add_child(collar)
 
-	var finial := MeshInstance3D.new()
-	var f_mesh := SphereMesh.new()
-	f_mesh.radius = 0.14
-	f_mesh.height = 0.28
-	finial.mesh = f_mesh
-	finial.position = Vector3(0.0, 1.12, 0.0)
-	finial.set_surface_override_material(0, _brass_mat)
-	_body_pivot.add_child(finial)
+	for side in [-1.0, 1.0]:
+		var ant := MeshInstance3D.new()
+		var am := BoxMesh.new()
+		am.size = Vector3(0.08, 0.86, 0.06)
+		ant.mesh = am
+		ant.position = Vector3(side * 0.34, 1.15, 0.10)
+		ant.rotation.z = -side * 0.44
+		ant.set_surface_override_material(0, bronze_mat)
+		_body_pivot.add_child(ant)
 
-	# 3. 标志性黄铜单片放大镜单眸
-	_monocle_pivot = Node3D.new()
-	_monocle_pivot.position = Vector3(0.0, 0.36, 0.48)
-	_body_pivot.add_child(_monocle_pivot)
+	# 2. 琥珀聚光胸镜（核心情绪/预警灯）
+	_lens_mat = StandardMaterial3D.new()
+	_lens_mat.albedo_color = Color(1.0, 0.80, 0.28)
+	_lens_mat.emission_enabled = true
+	_lens_mat.emission = Color(1.0, 0.72, 0.18)
+	_lens_mat.emission_energy_multiplier = 2.4
 
-	var rim := MeshInstance3D.new()
-	var r_mesh := TorusMesh.new()
-	r_mesh.inner_radius = 0.20
-	r_mesh.outer_radius = 0.26
-	r_mesh.rings = 24
-	r_mesh.ring_segments = 10
-	rim.mesh = r_mesh
-	rim.rotation.x = PI * 0.5
-	rim.set_surface_override_material(0, _brass_mat)
-	_monocle_pivot.add_child(rim)
+	var lens_rim := MeshInstance3D.new()
+	var lr_t := TorusMesh.new()
+	lr_t.inner_radius = 0.26
+	lr_t.outer_radius = 0.36
+	lens_rim.mesh = lr_t
+	lens_rim.position = Vector3(0.0, 0.10, 0.42)
+	lens_rim.rotation.x = PI * 0.5
+	lens_rim.set_surface_override_material(0, bronze_mat)
+	_body_pivot.add_child(lens_rim)
 
 	var lens := MeshInstance3D.new()
-	var l_mesh := SphereMesh.new()
-	l_mesh.radius = 0.20
-	l_mesh.height = 0.12
-	lens.mesh = l_mesh
-	_monocle_mat = StandardMaterial3D.new()
-	_monocle_mat.albedo_color = Color(0.54, 0.98, 0.88, 0.90)
-	_monocle_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	_monocle_mat.emission_enabled = true
-	_monocle_mat.emission = Color(0.42, 0.96, 0.84)
-	_monocle_mat.emission_energy_multiplier = 2.0
-	lens.set_surface_override_material(0, _monocle_mat)
-	_monocle_pivot.add_child(lens)
+	var ls_m := SphereMesh.new()
+	ls_m.radius = 0.26
+	ls_m.height = 0.20
+	lens.mesh = ls_m
+	lens.position = Vector3(0.0, 0.10, 0.44)
+	lens.set_surface_override_material(0, _lens_mat)
+	_body_pivot.add_child(lens)
 
-	# 4. 背后双层反向旋转星盘浑天仪铜环
+	# 3. 左右彩绘玻璃蛾翼（青铜翼框 + 透光棱片）
+	_wing_left = _build_stained_wing(-1.0, bronze_mat, glass_teal_mat, glass_amber_mat)
+	_wing_right = _build_stained_wing(1.0, bronze_mat, glass_teal_mat, glass_amber_mat)
+
+	# 4. 双层反向旋转青铜浑天仪环
 	_ring_outer = Node3D.new()
-	_ring_outer.position = Vector3(0.0, 0.08, -0.22)
+	_ring_outer.position = Vector3(0.0, 0.05, -0.26)
 	_visual_root.add_child(_ring_outer)
 	var ro_mesh := MeshInstance3D.new()
 	var ro_t := TorusMesh.new()
-	ro_t.inner_radius = 1.06
-	ro_t.outer_radius = 1.15
+	ro_t.inner_radius = 1.24
+	ro_t.outer_radius = 1.34
 	ro_t.rings = 40
 	ro_t.ring_segments = 10
 	ro_mesh.mesh = ro_t
 	ro_mesh.rotation.x = PI * 0.5
-	ro_mesh.set_surface_override_material(0, _brass_mat)
+	ro_mesh.set_surface_override_material(0, bronze_mat)
 	_ring_outer.add_child(ro_mesh)
 
 	_ring_inner = Node3D.new()
-	_ring_inner.position = Vector3(0.0, 0.08, -0.22)
+	_ring_inner.position = Vector3(0.0, 0.05, -0.26)
 	_visual_root.add_child(_ring_inner)
 	var ri_mesh := MeshInstance3D.new()
 	var ri_t := TorusMesh.new()
-	ri_t.inner_radius = 0.78
-	ri_t.outer_radius = 0.85
+	ri_t.inner_radius = 0.90
+	ri_t.outer_radius = 0.98
 	ri_t.rings = 32
 	ri_t.ring_segments = 8
 	ri_mesh.mesh = ri_t
-	ri_mesh.rotation = Vector3(PI * 0.5, 0.45, 0.0)
-	ri_mesh.set_surface_override_material(0, _brass_mat)
+	ri_mesh.rotation = Vector3(PI * 0.5, 0.5, 0.0)
+	ri_mesh.set_surface_override_material(0, bronze_mat)
 	_ring_inner.add_child(ri_mesh)
 
-	# 5. 左右可伸缩羊脂玉球杆长臂
-	_cue_left = _build_cue_arm(-1.0, jade_cue_mat)
-	_cue_right = _build_cue_arm(1.0, jade_cue_mat)
+	# 5. P2 晶核护罩光环（被 B+LB 黑曜重锚击碎！）
+	_shield_ring = MeshInstance3D.new()
+	var sh_t := TorusMesh.new()
+	sh_t.inner_radius = 1.50
+	sh_t.outer_radius = 1.66
+	sh_t.rings = 24
+	sh_t.ring_segments = 6
+	_shield_ring.mesh = sh_t
+	_shield_ring.rotation.x = PI * 0.5
+	var sh_mat := StandardMaterial3D.new()
+	sh_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	sh_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	sh_mat.albedo_color = Color(0.62, 0.94, 1.0, 0.78)
+	_shield_ring.set_surface_override_material(0, sh_mat)
+	_shield_ring.visible = false
+	_visual_root.add_child(_shield_ring)
 
-	# 6. 招式瞄准激光预警线（扫杆亮金 / 点射青绿 / 重推绯红）
-	_aim_sight_mesh = MeshInstance3D.new()
-	var s_box := BoxMesh.new()
-	s_box.size = Vector3(12.0, 0.08, 0.05)
-	_aim_sight_mesh.mesh = s_box
-	_aim_sight_mat = StandardMaterial3D.new()
-	_aim_sight_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	_aim_sight_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	_aim_sight_mat.albedo_color = Color(1.0, 0.90, 0.34, 0.85)
-	_aim_sight_mesh.set_surface_override_material(0, _aim_sight_mat)
-	_aim_sight_mesh.visible = false
-	_visual_root.add_child(_aim_sight_mesh)
+	# 6. D-83 红色激光锁定线（仅 ANCHOR_TELEGRAPH 亮起！）
+	_laser_sight = MeshInstance3D.new()
+	var l_box := BoxMesh.new()
+	l_box.size = Vector3(26.0, 0.09, 0.05)
+	_laser_sight.mesh = l_box
+	_laser_mat = StandardMaterial3D.new()
+	_laser_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	_laser_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	_laser_mat.albedo_color = Color(1.0, 0.16, 0.14, 0.94)
+	_laser_sight.set_surface_override_material(0, _laser_mat)
+	_laser_sight.visible = false
+	_visual_root.add_child(_laser_sight)
 
-	# 7. 重推猩红预警大光环
-	_heavy_ring = MeshInstance3D.new()
-	var hr_t := TorusMesh.new()
-	hr_t.inner_radius = 1.28
-	hr_t.outer_radius = 1.46
-	hr_t.rings = 36
-	hr_t.ring_segments = 10
-	_heavy_ring.mesh = hr_t
-	_heavy_ring.rotation.x = PI * 0.5
-	var hr_mat := StandardMaterial3D.new()
-	hr_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	hr_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	hr_mat.albedo_color = Color(1.0, 0.40, 0.18, 0.92)
-	_heavy_ring.set_surface_override_material(0, hr_mat)
-	_heavy_ring.visible = false
-	_visual_root.add_child(_heavy_ring)
-
-	# 8. 极简提示与谢幕字幕
+	# 7. 极简提示与星环致礼字幕
 	_prompt_label = Label3D.new()
-	_prompt_label.position = Vector3(0.0, 1.85, 0.35)
+	_prompt_label.position = Vector3(0.0, 2.05, 0.45)
 	_prompt_label.billboard = BaseMaterial3D.BILLBOARD_ENABLED
 	_prompt_label.no_depth_test = true
 	_prompt_label.font_size = 34
 	_prompt_label.pixel_size = 0.011
 	_prompt_label.outline_size = 7
-	_prompt_label.outline_modulate = Color(0.04, 0.06, 0.08, 0.95)
+	_prompt_label.outline_modulate = Color(0.04, 0.05, 0.10, 0.95)
 	if _sys_font != null:
 		_prompt_label.font = _sys_font
 	_prompt_label.visible = false
 	add_child(_prompt_label)
 
 	_defeat_label = Label3D.new()
-	_defeat_label.position = Vector3(0.0, 1.95, 0.35)
-	_defeat_label.text = "✓ 清台 · 横杆致礼"
+	_defeat_label.position = Vector3(0.0, 2.15, 0.45)
+	_defeat_label.text = "✓ 星环致礼 · 收翼俯首"
 	_defeat_label.billboard = BaseMaterial3D.BILLBOARD_ENABLED
 	_defeat_label.no_depth_test = true
 	_defeat_label.font_size = 38
 	_defeat_label.pixel_size = 0.012
 	_defeat_label.modulate = Color(1.0, 0.95, 0.72)
 	_defeat_label.outline_size = 8
-	_defeat_label.outline_modulate = Color(0.04, 0.08, 0.08, 0.95)
+	_defeat_label.outline_modulate = Color(0.04, 0.06, 0.10, 0.95)
 	if _sys_font != null:
 		_defeat_label.font = _sys_font
 	_defeat_label.visible = false
 	add_child(_defeat_label)
 
 
-func _build_cue_arm(side: float, cue_mat: StandardMaterial3D) -> Node3D:
-	var arm := Node3D.new()
-	arm.position = Vector3(side * 0.78, -0.05, 0.12)
-	_body_pivot.add_child(arm)
+func _build_stained_wing(side: float, bronze_mat: StandardMaterial3D, glass_teal: StandardMaterial3D, glass_amber: StandardMaterial3D) -> Node3D:
+	var wing := Node3D.new()
+	wing.position = Vector3(side * 0.46, 0.12, -0.06)
+	_body_pivot.add_child(wing)
 
-	var shaft := MeshInstance3D.new()
-	var s_mesh := CylinderMesh.new()
-	s_mesh.top_radius = 0.038
-	s_mesh.bottom_radius = 0.072
-	s_mesh.height = 2.4
-	s_mesh.radial_segments = 12
-	shaft.mesh = s_mesh
-	shaft.rotation.z = PI * 0.5
-	shaft.set_surface_override_material(0, cue_mat)
-	arm.add_child(shaft)
+	# 上主翼彩绘玻璃 + 铜框
+	var upper_pane := MeshInstance3D.new()
+	var up_box := BoxMesh.new()
+	up_box.size = Vector3(1.85, 0.92, 0.08)
+	upper_pane.mesh = up_box
+	upper_pane.position = Vector3(side * 0.96, 0.42, 0.0)
+	upper_pane.rotation.z = side * 0.28
+	upper_pane.set_surface_override_material(0, glass_teal)
+	wing.add_child(upper_pane)
 
-	var tip := MeshInstance3D.new()
-	var tip_m := SphereMesh.new()
-	tip_m.radius = 0.075
-	tip_m.height = 0.15
-	tip.mesh = tip_m
-	tip.position = Vector3(-side * 1.2, 0.0, 0.0)
-	var tip_mat := StandardMaterial3D.new()
-	tip_mat.albedo_color = Color(0.26, 0.84, 0.98)
-	tip_mat.emission_enabled = true
-	tip_mat.emission = Color(0.26, 0.88, 1.0)
-	tip_mat.emission_energy_multiplier = 1.6
-	tip.set_surface_override_material(0, tip_mat)
-	arm.add_child(tip)
-	return arm
+	var upper_spar := MeshInstance3D.new()
+	var sp_box := BoxMesh.new()
+	sp_box.size = Vector3(2.02, 0.09, 0.12)
+	upper_spar.mesh = sp_box
+	upper_spar.position = Vector3(side * 0.98, 0.86, 0.02)
+	upper_spar.rotation.z = side * 0.28
+	upper_spar.set_surface_override_material(0, bronze_mat)
+	wing.add_child(upper_spar)
+
+	# 下副翼琥珀玻璃
+	var lower_pane := MeshInstance3D.new()
+	var lp_box := BoxMesh.new()
+	lp_box.size = Vector3(1.18, 0.72, 0.07)
+	lower_pane.mesh = lp_box
+	lower_pane.position = Vector3(side * 0.62, -0.44, -0.04)
+	lower_pane.rotation.z = -side * 0.34
+	lower_pane.set_surface_override_material(0, glass_amber)
+	wing.add_child(lower_pane)
+
+	return wing
 
 
 func _update_visuals(delta: float) -> void:
 	if _ring_outer != null:
-		var spd: float = 0.45 if not is_defeated else 0.14
-		if state == BossState.HEAVY_TELEGRAPH or state == BossState.SWEEP_TELEGRAPH:
-			spd = 2.8
-		elif state == BossState.RE_RACK:
-			spd = 3.6
+		var spd: float = 0.50 if not is_defeated else 0.12
+		if state == BossState.BEAM_SWEEP or state == BossState.PRISM_BOLT_TELEGRAPH:
+			spd = 2.6
+		elif state == BossState.ANCHOR_TELEGRAPH:
+			spd = 3.4
 		_ring_outer.rotation.z += spd * delta
 	if _ring_inner != null:
-		_ring_inner.rotation.z -= (0.72 if not is_defeated else 0.18) * delta
-		_ring_inner.rotation.y += 0.36 * delta
+		_ring_inner.rotation.z -= (0.76 if not is_defeated else 0.16) * delta
+		_ring_inner.rotation.y += 0.40 * delta
 
-	if _monocle_pivot != null and _player_ref != null and is_instance_valid(_player_ref):
-		var offset_x: float = clampf((_player_ref.global_position.x - global_position.x) * 0.025, -0.22, 0.22)
-		var offset_y: float = clampf((_player_ref.global_position.y - global_position.y) * 0.020, -0.14, 0.14)
-		_monocle_pivot.position = Vector3(offset_x, 0.36 + offset_y, 0.48)
+	if _shield_ring != null:
+		_shield_ring.visible = crystal_shield_active and not is_defeated
+		if _shield_ring.visible:
+			_shield_ring.rotation.z += 1.4 * delta
+			var s: float = 1.0 + 0.06 * sin(_anim_time * 7.0)
+			_shield_ring.scale = Vector3(s, s, 1.0)
+
+	if _wing_left != null and _wing_right != null:
+		var flap: float = sin(_anim_time * 3.6) * 0.16
+		if is_defeated:
+			_wing_left.rotation.y = lerp_angle(_wing_left.rotation.y, 0.78, minf(1.0, delta * 3.0))
+			_wing_right.rotation.y = lerp_angle(_wing_right.rotation.y, -0.78, minf(1.0, delta * 3.0))
+			_wing_left.rotation.x = lerp_angle(_wing_left.rotation.x, 0.2, minf(1.0, delta * 3.0))
+			_wing_right.rotation.x = lerp_angle(_wing_right.rotation.x, 0.2, minf(1.0, delta * 3.0))
+		elif state == BossState.AIR_STAGGERED or air_gust_flipped:
+			# 气流猛掀浮翼，直观表达 1.1s 破绽！
+			_wing_left.rotation.x = lerp_angle(_wing_left.rotation.x, 2.35, minf(1.0, delta * 14.0))
+			_wing_right.rotation.x = lerp_angle(_wing_right.rotation.x, -2.35, minf(1.0, delta * 14.0))
+			_wing_left.rotation.y = lerp_angle(_wing_left.rotation.y, -0.42, minf(1.0, delta * 12.0))
+			_wing_right.rotation.y = lerp_angle(_wing_right.rotation.y, 0.42, minf(1.0, delta * 12.0))
+		else:
+			_wing_left.rotation.x = lerp_angle(_wing_left.rotation.x, 0.0, minf(1.0, delta * 6.0))
+			_wing_right.rotation.x = lerp_angle(_wing_right.rotation.x, 0.0, minf(1.0, delta * 6.0))
+			var amp: float = 0.26 if state == BossState.BEAM_SWEEP else 0.14
+			_wing_left.rotation.y = flap * (amp / 0.16)
+			_wing_right.rotation.y = -flap * (amp / 0.16)
 
 	if _body_pivot != null:
 		if is_defeated:
-			# 温柔谢幕：优雅俯首 18°
 			_body_pivot.rotation.z = lerp_angle(_body_pivot.rotation.z, deg_to_rad(18.0), minf(1.0, delta * 3.0))
-		elif state == BossState.STUNNED:
-			_body_pivot.rotation.z = sin(_anim_time * 18.0) * 0.24
+		elif state == BossState.STUNNED or state == BossState.AIR_STAGGERED:
+			_body_pivot.rotation.z = sin(_anim_time * 18.0) * 0.26
+		elif state == BossState.OVERHEAT_REST:
+			_body_pivot.rotation.z = lerp_angle(_body_pivot.rotation.z, -0.10, minf(1.0, delta * 5.0))
 		else:
-			_body_pivot.rotation.z = lerp_angle(_body_pivot.rotation.z, sin(_anim_time * 1.6) * 0.05, minf(1.0, delta * 6.0))
+			_body_pivot.rotation.z = lerp_angle(_body_pivot.rotation.z, sin(_anim_time * 1.4) * 0.05, minf(1.0, delta * 6.0))
 
-	if _cue_left != null and _cue_right != null:
-		if is_defeated:
-			# 谢幕时双杆平放致礼
-			_cue_left.rotation.z = lerp_angle(_cue_left.rotation.z, 0.0, minf(1.0, delta * 4.0))
-			_cue_right.rotation.z = lerp_angle(_cue_right.rotation.z, 0.0, minf(1.0, delta * 4.0))
-			_cue_left.position = _cue_left.position.lerp(Vector3(0.0, -0.65, 0.22), minf(1.0, delta * 4.0))
-			_cue_right.position = _cue_right.position.lerp(Vector3(0.0, -0.82, 0.22), minf(1.0, delta * 4.0))
-		elif state == BossState.JADE_TELEGRAPH or state == BossState.HEAVY_TELEGRAPH:
-			var pull: float = 0.55 if state == BossState.HEAVY_TELEGRAPH else 0.35
-			_cue_left.position = _cue_left.position.lerp(Vector3(-0.78 - pull, -0.05, 0.12), minf(1.0, delta * 8.0))
-			_cue_right.position = _cue_right.position.lerp(Vector3(0.78 + pull, -0.05, 0.12), minf(1.0, delta * 8.0))
-		else:
-			_cue_left.position = _cue_left.position.lerp(Vector3(-0.78, -0.05 + sin(_anim_time * 2.0) * 0.06, 0.12), minf(1.0, delta * 6.0))
-			_cue_right.position = _cue_right.position.lerp(Vector3(0.78, -0.05 - sin(_anim_time * 2.0) * 0.06, 0.12), minf(1.0, delta * 6.0))
+	if _laser_sight != null:
+		var show_laser: bool = state == BossState.ANCHOR_TELEGRAPH and not is_defeated
+		_laser_sight.visible = show_laser
+		if show_laser:
+			_laser_sight.rotation = Vector3(0.0, 0.0, atan2(_anchor_dir.y, _anchor_dir.x))
+			_laser_sight.position = _anchor_dir * 13.0 + Vector3(0.0, 0.0, -0.05)
 
-	if _aim_sight_mesh != null:
-		var show_sight: bool = state == BossState.SWEEP_TELEGRAPH or state == BossState.HEAVY_TELEGRAPH or state == BossState.JADE_TELEGRAPH
-		_aim_sight_mesh.visible = show_sight
-		if show_sight:
-			var dir: Vector3 = _charge_dir
-			if state == BossState.JADE_TELEGRAPH and _player_ref != null and is_instance_valid(_player_ref):
-				dir = Vector3(_player_ref.global_position.x - global_position.x, _player_ref.global_position.y - global_position.y, 0.0)
-				dir = dir.normalized() if dir.length_squared() > 0.01 else Vector3(_facing, 0.0, 0.0)
-			_aim_sight_mesh.rotation = Vector3(0.0, 0.0, atan2(dir.y, dir.x))
-			_aim_sight_mesh.position = dir * 6.0 + Vector3(0.0, 0.0, -0.08)
-			if state == BossState.HEAVY_TELEGRAPH:
-				_aim_sight_mat.albedo_color = Color(1.0, 0.34, 0.18, 0.90)
-			elif state == BossState.SWEEP_TELEGRAPH:
-				_aim_sight_mat.albedo_color = Color(1.0, 0.92, 0.30, 0.90)
-			else:
-				_aim_sight_mat.albedo_color = Color(0.32, 0.96, 0.84, 0.72)
-
-	if _heavy_ring != null:
-		_heavy_ring.visible = state == BossState.HEAVY_TELEGRAPH or state == BossState.HEAVY_CHARGE
-		if _heavy_ring.visible:
-			var s: float = 1.0 + 0.16 * sin(_anim_time * 18.0)
-			_heavy_ring.scale = Vector3(s, s, 1.0)
-
-	if _monocle_mat != null:
+	if _lens_mat != null:
 		if _hurt_flash_timer > 0.0:
-			_monocle_mat.emission = Color(1.0, 0.96, 0.88)
-			_monocle_mat.emission_energy_multiplier = 4.2
-		elif state == BossState.HEAVY_TELEGRAPH or state == BossState.HEAVY_CHARGE:
-			_monocle_mat.emission = Color(1.0, 0.36, 0.18)
-			_monocle_mat.emission_energy_multiplier = 3.6
-		elif state == BossState.SWEEP_TELEGRAPH:
-			_monocle_mat.emission = Color(1.0, 0.92, 0.28)
-			_monocle_mat.emission_energy_multiplier = 3.2
-		elif state == BossState.STUNNED:
-			_monocle_mat.emission = Color(0.95, 0.82, 0.44)
-			_monocle_mat.emission_energy_multiplier = 1.4
+			_lens_mat.emission = Color(1.0, 0.98, 0.92)
+			_lens_mat.emission_energy_multiplier = 4.6
+		elif state == BossState.ANCHOR_TELEGRAPH or state == BossState.ANCHOR_FIRE:
+			_lens_mat.emission = Color(1.0, 0.18, 0.16)
+			_lens_mat.emission_energy_multiplier = 4.0
+		elif state == BossState.SHARD_FAN_TELEGRAPH or state == BossState.SHARD_SPIRAL_ACTIVE:
+			_lens_mat.emission = Color(0.42, 0.96, 1.0)
+			_lens_mat.emission_energy_multiplier = 3.2
+		elif state == BossState.BEAM_TELEGRAPH or state == BossState.BEAM_SWEEP:
+			_lens_mat.emission = Color(1.0, 0.92, 0.34)
+			_lens_mat.emission_energy_multiplier = 3.8
+		elif is_vulnerable_for_double_slash():
+			_lens_mat.emission = Color(0.48, 1.0, 0.72)
+			_lens_mat.emission_energy_multiplier = 2.6
 		else:
-			_monocle_mat.emission = Color(0.42, 0.96, 0.84)
-			_monocle_mat.emission_energy_multiplier = 2.0
-
-
-func _spawn_chalk_puff() -> void:
-	var parent_node: Node = get_parent()
-	if parent_node == null:
-		return
-	var origin: Vector3 = get_hit_center() + Vector3(_facing * 1.15, 0.25, 0.35)
-	for i in range(6):
-		var puff := MeshInstance3D.new()
-		var sm := SphereMesh.new()
-		sm.radius = randf_range(0.08, 0.14)
-		sm.height = sm.radius * 2.0
-		puff.mesh = sm
-		var mat := StandardMaterial3D.new()
-		mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-		mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-		mat.albedo_color = Color(0.36, 0.94, 0.98, 0.82)
-		puff.set_surface_override_material(0, mat)
-		parent_node.add_child(puff)
-		puff.global_position = origin
-		var scatter := Vector3(randf_range(-0.9, 0.9), randf_range(-0.4, 0.9), randf_range(-0.2, 0.2))
-		var tw := create_tween()
-		tw.set_parallel(true)
-		tw.tween_property(puff, "global_position", origin + scatter, 0.48).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
-		tw.tween_property(mat, "albedo_color:a", 0.0, 0.48)
-		tw.chain().tween_callback(puff.queue_free)
+			_lens_mat.emission = Color(1.0, 0.74, 0.22)
+			_lens_mat.emission_energy_multiplier = 2.4
 
 
 func _create_cjk_font() -> SystemFont:

@@ -1,4 +1,4 @@
-[gd_scene load_steps=44 format=3]
+[gd_scene load_steps=50 format=3]
 
 [ext_resource type="Script" path="res://scripts/proto_boss_minesweeper.gd" id="1_ctrl"]
 [ext_resource type="Script" path="res://scripts/audio_chime.gd" id="2_audio"]
@@ -7,41 +7,52 @@
 [ext_resource type="Script" path="res://scripts/boss_minesweeper.gd" id="5_boss"]
 [ext_resource type="Script" path="res://scripts/grapple_anchor.gd" id="6_grapple"]
 
-[sub_resource type="Environment" id="Env_chart_hall"]
+[sub_resource type="Environment" id="Env_bilge"]
 background_mode = 1
-background_color = Color(0.62, 0.81, 0.9, 1)
+background_color = Color(0.11, 0.24, 0.27, 1)
 ambient_light_source = 2
-ambient_light_color = Color(0.84, 0.9, 0.94, 1)
-ambient_light_energy = 0.82
+ambient_light_color = Color(0.58, 0.78, 0.8, 1)
+ambient_light_energy = 0.78
 
-[sub_resource type="StandardMaterial3D" id="Mat_wall_solid"]
-albedo_color = Color(0.32, 0.42, 0.49, 1)
-roughness = 0.68
-
-[sub_resource type="StandardMaterial3D" id="Mat_floor_sand"]
-albedo_color = Color(0.82, 0.78, 0.66, 1)
+[sub_resource type="StandardMaterial3D" id="Mat_bulkhead"]
+albedo_color = Color(0.15, 0.27, 0.31, 1)
 roughness = 0.72
+
+[sub_resource type="StandardMaterial3D" id="Mat_deck_steel"]
+albedo_color = Color(0.22, 0.31, 0.34, 1)
+metallic = 0.55
+roughness = 0.48
+
+[sub_resource type="StandardMaterial3D" id="Mat_orange_pad"]
+albedo_color = Color(0.95, 0.44, 0.12, 1)
+roughness = 0.36
+emission_enabled = true
+emission = Color(0.95, 0.42, 0.08, 1)
+emission_energy_multiplier = 0.55
+
+[sub_resource type="StandardMaterial3D" id="Mat_steel_catwalk"]
+albedo_color = Color(0.32, 0.44, 0.49, 1)
+metallic = 0.72
+roughness = 0.36
+
+[sub_resource type="StandardMaterial3D" id="Mat_steel_pillar"]
+albedo_color = Color(0.28, 0.38, 0.44, 1)
+metallic = 0.74
+roughness = 0.4
 
 [sub_resource type="StandardMaterial3D" id="Mat_brass_trim"]
 albedo_color = Color(0.84, 0.66, 0.3, 1)
 metallic = 0.72
 roughness = 0.28
 
-[sub_resource type="StandardMaterial3D" id="Mat_ledge_teal"]
-albedo_color = Color(0.24, 0.56, 0.6, 1)
-roughness = 0.46
+[sub_resource type="StandardMaterial3D" id="Mat_backdrop_bilge"]
+albedo_color = Color(0.1, 0.2, 0.24, 1)
+roughness = 0.88
 
-[sub_resource type="StandardMaterial3D" id="Mat_compass_bg"]
-albedo_color = Color(0.76, 0.62, 0.32, 1)
-metallic = 0.65
-roughness = 0.35
-emission_enabled = true
-emission = Color(0.88, 0.72, 0.34, 1)
-emission_energy_multiplier = 0.22
-
-[sub_resource type="StandardMaterial3D" id="Mat_backdrop_panel"]
-albedo_color = Color(0.46, 0.67, 0.76, 1)
-roughness = 0.85
+[sub_resource type="StandardMaterial3D" id="Mat_backdrop_rib"]
+albedo_color = Color(0.16, 0.29, 0.33, 1)
+metallic = 0.45
+roughness = 0.6
 
 [sub_resource type="StandardMaterial3D" id="Mat_escape_door"]
 transparency = 1
@@ -118,28 +129,46 @@ emission = Color(1, 0.62, 0.16, 1)
 emission_energy_multiplier = 2.6
 
 [sub_resource type="BoxShape3D" id="Shape_wall_v"]
-size = Vector3(1.5, 19, 4)
+size = Vector3(1.5, 18, 4)
 
 [sub_resource type="BoxMesh" id="Mesh_wall_v"]
-size = Vector3(1.5, 19, 4)
+size = Vector3(1.5, 18, 4)
 
 [sub_resource type="BoxShape3D" id="Shape_wall_h"]
-size = Vector3(31, 1.5, 4)
+size = Vector3(35, 1.5, 4)
 
-[sub_resource type="BoxMesh" id="Mesh_wall_h"]
-size = Vector3(31, 1.5, 4)
+[sub_resource type="BoxMesh" id="Mesh_deck_strip"]
+size = Vector3(32.2, 0.36, 2.8)
 
-[sub_resource type="BoxShape3D" id="Shape_ledge"]
-size = Vector3(3.6, 0.42, 2.2)
+[sub_resource type="BoxMesh" id="Mesh_ceiling_bar"]
+size = Vector3(35, 1.5, 4)
 
-[sub_resource type="BoxMesh" id="Mesh_ledge"]
-size = Vector3(3.6, 0.42, 2.2)
+[sub_resource type="BoxShape3D" id="Shape_orange_pad"]
+size = Vector3(0.56, 5.4, 2.6)
+
+[sub_resource type="BoxMesh" id="Mesh_orange_pad"]
+size = Vector3(0.56, 5.4, 2.6)
+
+[sub_resource type="BoxShape3D" id="Shape_catwalk"]
+size = Vector3(14, 0.36, 2.2)
+
+[sub_resource type="BoxMesh" id="Mesh_catwalk"]
+size = Vector3(14, 0.36, 2.2)
+
+[sub_resource type="BoxMesh" id="Mesh_pillar"]
+size = Vector3(0.42, 7.1, 0.52)
+
+[sub_resource type="BoxShape3D" id="Shape_step_ledge"]
+size = Vector3(3.6, 0.36, 2.2)
+
+[sub_resource type="BoxMesh" id="Mesh_step_ledge"]
+size = Vector3(3.6, 0.36, 2.2)
 
 [sub_resource type="BoxShape3D" id="Shape_escape_floor"]
-size = Vector3(3, 0.45, 2.4)
+size = Vector3(3.2, 0.45, 2.4)
 
 [sub_resource type="BoxMesh" id="Mesh_escape_floor"]
-size = Vector3(3, 0.45, 2.4)
+size = Vector3(3.2, 0.45, 2.4)
 
 [sub_resource type="BoxShape3D" id="Shape_guardrail"]
 size = Vector3(0.32, 0.92, 2.4)
@@ -154,14 +183,10 @@ size = Vector3(1.8, 2.6, 2.2)
 size = Vector3(1.6, 2.5, 0.24)
 
 [sub_resource type="BoxMesh" id="Mesh_backdrop_plane"]
-size = Vector3(28, 16, 0.2)
+size = Vector3(33, 18, 0.2)
 
-[sub_resource type="TorusMesh" id="Mesh_compass_ring"]
-inner_radius = 6.2
-outer_radius = 6.65
-
-[sub_resource type="BoxMesh" id="Mesh_compass_bar"]
-size = Vector3(0.38, 14.2, 0.14)
+[sub_resource type="BoxMesh" id="Mesh_backdrop_rib"]
+size = Vector3(0.65, 16, 0.35)
 
 [sub_resource type="CapsuleShape3D" id="Shape_player_normal"]
 radius = 0.34
@@ -211,19 +236,19 @@ content_margin_left = 10.0
 content_margin_top = 8.0
 content_margin_right = 10.0
 content_margin_bottom = 8.0
-bg_color = Color(0.08, 0.14, 0.2, 0.76)
+bg_color = Color(0.05, 0.13, 0.16, 0.8)
 border_width_left = 1
 border_width_top = 1
 border_width_right = 1
 border_width_bottom = 1
-border_color = Color(0.84, 0.68, 0.34, 0.7)
+border_color = Color(0.84, 0.66, 0.32, 0.72)
 corner_radius_top_left = 8
 corner_radius_top_right = 8
 corner_radius_bottom_right = 8
 corner_radius_bottom_left = 8
 
 [sub_resource type="StyleBoxFlat" id="Style_bar_bg"]
-bg_color = Color(0.14, 0.18, 0.24, 0.9)
+bg_color = Color(0.11, 0.17, 0.21, 0.9)
 corner_radius_top_left = 4
 corner_radius_top_right = 4
 corner_radius_bottom_right = 4
@@ -237,7 +262,7 @@ corner_radius_bottom_right = 4
 corner_radius_bottom_left = 4
 
 [sub_resource type="StyleBoxFlat" id="Style_boss_hp_fill"]
-bg_color = Color(0.92, 0.34, 0.18, 1)
+bg_color = Color(0.92, 0.42, 0.16, 1)
 corner_radius_top_left = 5
 corner_radius_top_right = 5
 corner_radius_bottom_right = 5
@@ -247,52 +272,55 @@ corner_radius_bottom_left = 5
 script = ExtResource("1_ctrl")
 
 [node name="WorldEnvironment" type="WorldEnvironment" parent="."]
-environment = SubResource("Env_chart_hall")
+environment = SubResource("Env_bilge")
 
 [node name="SunLight" type="DirectionalLight3D" parent="."]
 transform = Transform3D(0.866025, -0.353553, 0.353553, 0, 0.707107, 0.707107, -0.5, -0.612372, 0.612372, 0, 18, 12)
-light_color = Color(1, 0.95, 0.84, 1)
-light_energy = 1.45
+light_color = Color(0.84, 0.96, 0.98, 1)
+light_energy = 1.32
 
 [node name="Camera3D" type="Camera3D" parent="."]
-position = Vector3(0, 7.6, 23.5)
+position = Vector3(0, 6.2, 26.8)
 current = true
-fov = 42.0
+fov = 44.0
 
 [node name="AudioChime" type="Node" parent="."]
 script = ExtResource("2_audio")
 
 [node name="Backdrop" type="Node3D" parent="."]
 
-[node name="BackChartWall" type="MeshInstance3D" parent="Backdrop"]
-position = Vector3(0, 8, -2.1)
+[node name="BilgeBackWall" type="MeshInstance3D" parent="Backdrop"]
+position = Vector3(0, 7.2, -2.4)
 mesh = SubResource("Mesh_backdrop_plane")
-surface_material_override/0 = SubResource("Mat_backdrop_panel")
+surface_material_override/0 = SubResource("Mat_backdrop_bilge")
 
-[node name="CompassRose" type="Node3D" parent="Backdrop"]
-position = Vector3(0, 5.8, -1.7)
+[node name="Rib_0" type="MeshInstance3D" parent="Backdrop"]
+position = Vector3(-12, 7.5, -2.05)
+mesh = SubResource("Mesh_backdrop_rib")
+surface_material_override/0 = SubResource("Mat_backdrop_rib")
 
-[node name="OuterRing" type="MeshInstance3D" parent="Backdrop/CompassRose"]
-rotation = Vector3(1.5708, 0, 0)
-mesh = SubResource("Mesh_compass_ring")
-surface_material_override/0 = SubResource("Mat_compass_bg")
+[node name="Rib_1" type="MeshInstance3D" parent="Backdrop"]
+position = Vector3(-4, 7.5, -2.05)
+mesh = SubResource("Mesh_backdrop_rib")
+surface_material_override/0 = SubResource("Mat_backdrop_rib")
 
-[node name="AxisV" type="MeshInstance3D" parent="Backdrop/CompassRose"]
-mesh = SubResource("Mesh_compass_bar")
-surface_material_override/0 = SubResource("Mat_compass_bg")
+[node name="Rib_2" type="MeshInstance3D" parent="Backdrop"]
+position = Vector3(4, 7.5, -2.05)
+mesh = SubResource("Mesh_backdrop_rib")
+surface_material_override/0 = SubResource("Mat_backdrop_rib")
 
-[node name="AxisH" type="MeshInstance3D" parent="Backdrop/CompassRose"]
-rotation = Vector3(0, 0, 1.5708)
-mesh = SubResource("Mesh_compass_bar")
-surface_material_override/0 = SubResource("Mat_compass_bg")
+[node name="Rib_3" type="MeshInstance3D" parent="Backdrop"]
+position = Vector3(12, 7.5, -2.05)
+mesh = SubResource("Mesh_backdrop_rib")
+surface_material_override/0 = SubResource("Mat_backdrop_rib")
 
 [node name="Geometry" type="Node3D" parent="."]
 
 [node name="WallLeft" type="StaticBody3D" parent="Geometry"]
-position = Vector3(-14.75, 8, 0)
+position = Vector3(-16.75, 7.5, 0)
 script = ExtResource("4_wall")
 surface_kind = 0
-block_size = Vector3(1.5, 19, 4)
+block_size = Vector3(1.5, 18, 4)
 
 [node name="CollisionShape3D" type="CollisionShape3D" parent="Geometry/WallLeft"]
 shape = SubResource("Shape_wall_v")
@@ -301,13 +329,13 @@ shape = SubResource("Shape_wall_v")
 
 [node name="Mesh" type="MeshInstance3D" parent="Geometry/WallLeft/VisualRoot"]
 mesh = SubResource("Mesh_wall_v")
-surface_material_override/0 = SubResource("Mat_wall_solid")
+surface_material_override/0 = SubResource("Mat_bulkhead")
 
 [node name="WallRight" type="StaticBody3D" parent="Geometry"]
-position = Vector3(14.75, 8, 0)
+position = Vector3(16.75, 7.5, 0)
 script = ExtResource("4_wall")
 surface_kind = 0
-block_size = Vector3(1.5, 19, 4)
+block_size = Vector3(1.5, 18, 4)
 
 [node name="CollisionShape3D" type="CollisionShape3D" parent="Geometry/WallRight"]
 shape = SubResource("Shape_wall_v")
@@ -316,28 +344,29 @@ shape = SubResource("Shape_wall_v")
 
 [node name="Mesh" type="MeshInstance3D" parent="Geometry/WallRight/VisualRoot"]
 mesh = SubResource("Mesh_wall_v")
-surface_material_override/0 = SubResource("Mat_wall_solid")
+surface_material_override/0 = SubResource("Mat_bulkhead")
 
 [node name="Floor" type="StaticBody3D" parent="Geometry"]
 position = Vector3(0, -0.75, 0)
 script = ExtResource("4_wall")
 surface_kind = 0
-block_size = Vector3(31, 1.5, 4)
+block_size = Vector3(35, 1.5, 4)
 
 [node name="CollisionShape3D" type="CollisionShape3D" parent="Geometry/Floor"]
 shape = SubResource("Shape_wall_h")
 
 [node name="VisualRoot" type="Node3D" parent="Geometry/Floor"]
 
-[node name="Mesh" type="MeshInstance3D" parent="Geometry/Floor/VisualRoot"]
-mesh = SubResource("Mesh_wall_h")
-surface_material_override/0 = SubResource("Mat_floor_sand")
+[node name="DeckPlateMesh" type="MeshInstance3D" parent="Geometry/Floor/VisualRoot"]
+position = Vector3(0, 0.57, -0.05)
+mesh = SubResource("Mesh_deck_strip")
+surface_material_override/0 = SubResource("Mat_deck_steel")
 
 [node name="Ceiling" type="StaticBody3D" parent="Geometry"]
-position = Vector3(0, 16.75, 0)
+position = Vector3(0, 15.75, 0)
 script = ExtResource("4_wall")
 surface_kind = 0
-block_size = Vector3(31, 1.5, 4)
+block_size = Vector3(35, 1.5, 4)
 
 [node name="CollisionShape3D" type="CollisionShape3D" parent="Geometry/Ceiling"]
 shape = SubResource("Shape_wall_h")
@@ -345,74 +374,132 @@ shape = SubResource("Shape_wall_h")
 [node name="VisualRoot" type="Node3D" parent="Geometry/Ceiling"]
 
 [node name="Mesh" type="MeshInstance3D" parent="Geometry/Ceiling/VisualRoot"]
-mesh = SubResource("Mesh_wall_h")
-surface_material_override/0 = SubResource("Mat_wall_solid")
+mesh = SubResource("Mesh_ceiling_bar")
+surface_material_override/0 = SubResource("Mat_bulkhead")
 
-[node name="LedgeLeftLow" type="StaticBody3D" parent="Geometry"]
-position = Vector3(-12.2, 4, 0)
+[node name="OrangeBounceLeft" type="StaticBody3D" parent="Geometry"]
+position = Vector3(-15.72, 2.7, 0)
+script = ExtResource("4_wall")
+surface_kind = 3
+block_size = Vector3(0.56, 5.4, 2.6)
+
+[node name="CollisionShape3D" type="CollisionShape3D" parent="Geometry/OrangeBounceLeft"]
+shape = SubResource("Shape_orange_pad")
+
+[node name="VisualRoot" type="Node3D" parent="Geometry/OrangeBounceLeft"]
+
+[node name="Mesh" type="MeshInstance3D" parent="Geometry/OrangeBounceLeft/VisualRoot"]
+mesh = SubResource("Mesh_orange_pad")
+surface_material_override/0 = SubResource("Mat_orange_pad")
+
+[node name="OrangeBounceRight" type="StaticBody3D" parent="Geometry"]
+position = Vector3(15.72, 2.7, 0)
+script = ExtResource("4_wall")
+surface_kind = 3
+block_size = Vector3(0.56, 5.4, 2.6)
+
+[node name="CollisionShape3D" type="CollisionShape3D" parent="Geometry/OrangeBounceRight"]
+shape = SubResource("Shape_orange_pad")
+
+[node name="VisualRoot" type="Node3D" parent="Geometry/OrangeBounceRight"]
+
+[node name="Mesh" type="MeshInstance3D" parent="Geometry/OrangeBounceRight/VisualRoot"]
+mesh = SubResource("Mesh_orange_pad")
+surface_material_override/0 = SubResource("Mat_orange_pad")
+
+[node name="CatwalkCenter" type="StaticBody3D" parent="Geometry"]
+position = Vector3(0, 4.82, 0)
 script = ExtResource("4_wall")
 surface_kind = 0
-block_size = Vector3(3.6, 0.42, 2.2)
+block_size = Vector3(14, 0.36, 2.2)
+
+[node name="CollisionShape3D" type="CollisionShape3D" parent="Geometry/CatwalkCenter"]
+shape = SubResource("Shape_catwalk")
+
+[node name="VisualRoot" type="Node3D" parent="Geometry/CatwalkCenter"]
+
+[node name="Mesh" type="MeshInstance3D" parent="Geometry/CatwalkCenter/VisualRoot"]
+mesh = SubResource("Mesh_catwalk")
+surface_material_override/0 = SubResource("Mat_steel_catwalk")
+
+[node name="Pillar_0" type="Node3D" parent="Geometry"]
+position = Vector3(-6.2, 1.45, -0.78)
+
+[node name="Mesh" type="MeshInstance3D" parent="Geometry/Pillar_0"]
+mesh = SubResource("Mesh_pillar")
+surface_material_override/0 = SubResource("Mat_steel_pillar")
+
+[node name="Pillar_1" type="Node3D" parent="Geometry"]
+position = Vector3(-2.0, 1.45, -0.78)
+
+[node name="Mesh" type="MeshInstance3D" parent="Geometry/Pillar_1"]
+mesh = SubResource("Mesh_pillar")
+surface_material_override/0 = SubResource("Mat_steel_pillar")
+
+[node name="Pillar_2" type="Node3D" parent="Geometry"]
+position = Vector3(2.0, 1.45, -0.78)
+
+[node name="Mesh" type="MeshInstance3D" parent="Geometry/Pillar_2"]
+mesh = SubResource("Mesh_pillar")
+surface_material_override/0 = SubResource("Mat_steel_pillar")
+
+[node name="Pillar_3" type="Node3D" parent="Geometry"]
+position = Vector3(6.2, 1.45, -0.78)
+
+[node name="Mesh" type="MeshInstance3D" parent="Geometry/Pillar_3"]
+mesh = SubResource("Mesh_pillar")
+surface_material_override/0 = SubResource("Mat_steel_pillar")
+
+[node name="LedgeLeftLow" type="StaticBody3D" parent="Geometry"]
+position = Vector3(-11.8, 2.45, 0)
+script = ExtResource("4_wall")
+surface_kind = 0
+block_size = Vector3(3.6, 0.36, 2.2)
 
 [node name="CollisionShape3D" type="CollisionShape3D" parent="Geometry/LedgeLeftLow"]
-shape = SubResource("Shape_ledge")
+shape = SubResource("Shape_step_ledge")
 
 [node name="VisualRoot" type="Node3D" parent="Geometry/LedgeLeftLow"]
 
 [node name="Mesh" type="MeshInstance3D" parent="Geometry/LedgeLeftLow/VisualRoot"]
-mesh = SubResource("Mesh_ledge")
-surface_material_override/0 = SubResource("Mat_ledge_teal")
-
-[node name="LedgeLeftHigh" type="StaticBody3D" parent="Geometry"]
-position = Vector3(-12.2, 8, 0)
-script = ExtResource("4_wall")
-surface_kind = 0
-block_size = Vector3(3.6, 0.42, 2.2)
-
-[node name="CollisionShape3D" type="CollisionShape3D" parent="Geometry/LedgeLeftHigh"]
-shape = SubResource("Shape_ledge")
-
-[node name="VisualRoot" type="Node3D" parent="Geometry/LedgeLeftHigh"]
-
-[node name="Mesh" type="MeshInstance3D" parent="Geometry/LedgeLeftHigh/VisualRoot"]
-mesh = SubResource("Mesh_ledge")
-surface_material_override/0 = SubResource("Mat_ledge_teal")
+mesh = SubResource("Mesh_step_ledge")
+surface_material_override/0 = SubResource("Mat_steel_catwalk")
 
 [node name="LedgeRightLow" type="StaticBody3D" parent="Geometry"]
-position = Vector3(12.2, 4, 0)
+position = Vector3(11.8, 2.45, 0)
 script = ExtResource("4_wall")
 surface_kind = 0
-block_size = Vector3(3.6, 0.42, 2.2)
+block_size = Vector3(3.6, 0.36, 2.2)
 
 [node name="CollisionShape3D" type="CollisionShape3D" parent="Geometry/LedgeRightLow"]
-shape = SubResource("Shape_ledge")
+shape = SubResource("Shape_step_ledge")
 
 [node name="VisualRoot" type="Node3D" parent="Geometry/LedgeRightLow"]
 
 [node name="Mesh" type="MeshInstance3D" parent="Geometry/LedgeRightLow/VisualRoot"]
-mesh = SubResource("Mesh_ledge")
-surface_material_override/0 = SubResource("Mat_ledge_teal")
+mesh = SubResource("Mesh_step_ledge")
+surface_material_override/0 = SubResource("Mat_steel_catwalk")
 
-[node name="LedgeRightHigh" type="StaticBody3D" parent="Geometry"]
-position = Vector3(12.2, 8, 0)
+[node name="LedgeLeftMid" type="StaticBody3D" parent="Geometry"]
+position = Vector3(-11.8, 7.9, 0)
 script = ExtResource("4_wall")
 surface_kind = 0
-block_size = Vector3(3.6, 0.42, 2.2)
+block_size = Vector3(3.6, 0.36, 2.2)
 
-[node name="CollisionShape3D" type="CollisionShape3D" parent="Geometry/LedgeRightHigh"]
-shape = SubResource("Shape_ledge")
+[node name="CollisionShape3D" type="CollisionShape3D" parent="Geometry/LedgeLeftMid"]
+shape = SubResource("Shape_step_ledge")
 
-[node name="VisualRoot" type="Node3D" parent="Geometry/LedgeRightHigh"]
+[node name="VisualRoot" type="Node3D" parent="Geometry/LedgeLeftMid"]
 
-[node name="Mesh" type="MeshInstance3D" parent="Geometry/LedgeRightHigh/VisualRoot"]
-mesh = SubResource("Mesh_ledge")
-surface_material_override/0 = SubResource("Mat_ledge_teal")
+[node name="Mesh" type="MeshInstance3D" parent="Geometry/LedgeLeftMid/VisualRoot"]
+mesh = SubResource("Mesh_step_ledge")
+surface_material_override/0 = SubResource("Mat_steel_catwalk")
 
 [node name="EscapeFloor" type="StaticBody3D" parent="Geometry"]
-position = Vector3(-12.5, 12.1, 0)
+position = Vector3(-13.8, 10.9, 0)
 script = ExtResource("4_wall")
 surface_kind = 0
-block_size = Vector3(3, 0.45, 2.4)
+block_size = Vector3(3.2, 0.45, 2.4)
 
 [node name="CollisionShape3D" type="CollisionShape3D" parent="Geometry/EscapeFloor"]
 shape = SubResource("Shape_escape_floor")
@@ -424,7 +511,7 @@ mesh = SubResource("Mesh_escape_floor")
 surface_material_override/0 = SubResource("Mat_brass_trim")
 
 [node name="EscapeGuardrail" type="StaticBody3D" parent="Geometry"]
-position = Vector3(-11.16, 12.78, 0)
+position = Vector3(-12.35, 11.58, 0)
 script = ExtResource("4_wall")
 surface_kind = 0
 block_size = Vector3(0.32, 0.92, 2.4)
@@ -438,22 +525,22 @@ shape = SubResource("Shape_guardrail")
 mesh = SubResource("Mesh_guardrail")
 surface_material_override/0 = SubResource("Mat_brass_trim")
 
-[node name="BoardRoot" type="Node3D" parent="."]
+[node name="BilgeCutawayRoot" type="Node3D" parent="."]
 
 [node name="Interactables" type="Node3D" parent="."]
 
 [node name="GrappleAnchor_L" type="Node3D" parent="Interactables"]
-position = Vector3(-5.2, 12.2, 0)
+position = Vector3(-7.8, 8.8, 0)
 script = ExtResource("6_grapple")
 
 [node name="GrappleAnchor_R" type="Node3D" parent="Interactables"]
-position = Vector3(5.2, 12.2, 0)
+position = Vector3(7.8, 8.8, 0)
 script = ExtResource("6_grapple")
 
 [node name="Triggers" type="Node3D" parent="."]
 
 [node name="EscapeDoorTrigger" type="Area3D" parent="Triggers"]
-position = Vector3(-12.8, 13.8, 0)
+position = Vector3(-14.2, 12.6, 0)
 
 [node name="CollisionShape3D" type="CollisionShape3D" parent="Triggers/EscapeDoorTrigger"]
 shape = SubResource("Shape_escape_trigger")
@@ -472,7 +559,7 @@ outline_size = 8
 billboard = 1
 
 [node name="EevoPlayer" type="CharacterBody3D" parent="."]
-position = Vector3(-7.5, 0.85, 0)
+position = Vector3(-9.5, 0.85, 0)
 script = ExtResource("3_player")
 
 [node name="NormalCollider" type="CollisionShape3D" parent="EevoPlayer"]
@@ -600,7 +687,7 @@ mesh = SubResource("Mesh_cone")
 surface_material_override/0 = SubResource("Mat_jet_cone")
 
 [node name="BossMinesweeper" type="CharacterBody3D" parent="."]
-position = Vector3(5.5, 0, 0)
+position = Vector3(6.8, 0, 0)
 script = ExtResource("5_boss")
 
 [node name="HUD" type="CanvasLayer" parent="."]
@@ -612,12 +699,12 @@ anchor_bottom = 1.0
 grow_horizontal = 2
 grow_vertical = 2
 mouse_filter = 2
-color = Color(0.92, 0.96, 1, 0)
+color = Color(0.84, 0.96, 1, 0)
 
 [node name="TopLeft" type="MarginContainer" parent="HUD"]
 offset_left = 14.0
 offset_top = 12.0
-offset_right = 560.0
+offset_right = 620.0
 offset_bottom = 175.0
 
 [node name="Panel" type="PanelContainer" parent="HUD/TopLeft"]
@@ -661,7 +748,7 @@ text = "爆槽 0.0 / 1"
 layout_mode = 2
 theme_override_colors/font_color = Color(0.86, 0.92, 0.96, 1)
 theme_override_font_size = 13
-text = "操作：X/B 掀砖 · Y 插旗/声呐 · LB 拆雷/弹反 · B+LB 踹蟹入雷 · R 重打 · T 脱战"
+text = "操作：Y 声呐预热 · B 压实包抽核 · LB 吞核/弹反 · LT 全管微爆 · B+LB 撞橙墙扫管 · R 重打"
 
 [node name="ToastLabel" type="Label" parent="HUD/TopLeft/Panel/VBox"]
 layout_mode = 2
@@ -694,7 +781,7 @@ grow_horizontal = 2
 grow_vertical = 0
 
 [node name="Panel" type="PanelContainer" parent="HUD/BossBarWrap"]
-custom_minimum_size = Vector2(680, 0)
+custom_minimum_size = Vector2(720, 0)
 layout_mode = 2
 theme_override_styles/panel = SubResource("Style_hud_panel")
 
@@ -710,13 +797,13 @@ layout_mode = 2
 size_flags_horizontal = 3
 theme_override_colors/font_color = Color(1, 0.9, 0.62, 1)
 theme_override_font_size = 16
-text = "测绘铜蟹 · 实时扫雷海图"
+text = "04 · 声呐铁鹭 Boss（潜压测漏鹭）"
 
 [node name="PhaseLabel" type="Label" parent="HUD/BossBarWrap/Panel/VBox/Header"]
 layout_mode = 2
 theme_override_colors/font_color = Color(0.5, 0.94, 1, 1)
 theme_override_font_size = 14
-text = "P1 · 晴空海图"
+text = "P1 · 1.0g 增压"
 
 [node name="HpBarWrap" type="Control" parent="HUD/BossBarWrap/Panel/VBox"]
 custom_minimum_size = Vector2(0, 22)
@@ -731,8 +818,8 @@ grow_horizontal = 2
 grow_vertical = 2
 theme_override_styles/background = SubResource("Style_bar_bg")
 theme_override_styles/fill = SubResource("Style_boss_hp_fill")
-max_value = 76.0
-value = 76.0
+max_value = 88.0
+value = 88.0
 show_percentage = false
 
 [node name="BossHpText" type="Label" parent="HUD/BossBarWrap/Panel/VBox/HpBarWrap"]
@@ -744,7 +831,7 @@ grow_horizontal = 2
 grow_vertical = 2
 theme_override_colors/font_color = Color(1, 0.98, 0.92, 1)
 theme_override_font_size = 14
-text = "76 / 76"
+text = "88 / 88"
 horizontal_alignment = 1
 vertical_alignment = 1
 
@@ -756,10 +843,10 @@ layout_mode = 2
 size_flags_horizontal = 3
 theme_override_colors/font_color = Color(0.95, 0.88, 0.7, 1)
 theme_override_font_size = 13
-text = "测绘巡逻"
+text = "测漏巡航"
 
-[node name="BoardMetaLabel" type="Label" parent="HUD/BossBarWrap/Panel/VBox/MetaRow"]
+[node name="PipeMetaLabel" type="Label" parent="HUD/BossBarWrap/Panel/VBox/MetaRow"]
 layout_mode = 2
 theme_override_colors/font_color = Color(0.56, 0.96, 0.9, 1)
 theme_override_font_size = 13
-text = "余雷 12/12 · 红旗 0 · 已掀 0 · 第 1 盘"
+text = "实包 6 · 已预热 0 · 预热主管 0/2 · 浮核 0"

@@ -1,66 +1,68 @@
 extends Node3D
 
-## W-3「千骨牌督工 · 实时多米诺百连倒」（F11）总控脚本
-## 严守工程纪律：
-## - 绝对不使用 RigidBody3D 模拟百块骨牌（防穿模卡死炸帧）！
-## - 使用确定性链表状态机 + 4 个 MultiMeshInstance3D 渲染 96 块黄铜巨牌 + 1 块 4 吨黑曜锚牌，稳跑 60fps！
-## - 四周厚 1.5m SOLID(0) 实体墙（36m × 20m），零 BRITTLE 承重墙、零尖刺、零深渊！
-## - 高位 D-72 带护栏退门位于 (-16.6, 16.5)，按 T 脱战，按 R 秒重打，退出恢复 Engine.time_scale = 1.0！
+## 05 · 砸锤监工 Boss「应力督工压铆箱」（F11 · D-75 去皮重制 · 32m × 19m 工业铜铁配重竖井）
+## 彻底移除 96 块玩具骨牌与爬墙骨牌，回归 100% 物理诚实的工业配重链：
+## - 2 枚红色剪切栓（x = ±9.2m, y = 5.9m）：可被近战 X/J、D-60 反吐弹、或 Boss 自身瞄准热铆钉打断！
+## - 顶层水平剪切梁链（y = 13.0m，14 根厚 ~1.0m 黄铜剪切梁依次倾倒 + 金色火星 + 升调金属 TING-TING-CLANG！）
+## - 中段悬吊黄铜道岔钟铃（Y 键 0 耗蓝）：可提前预切，也可在 0.95s 崩塌窗口内实时改道左(-6.5m)/右(+6.5m)/P2中(0.0m)！
+## - 3 块黄黑警示条纹 4t 配重块（含气压助落缸，~6.0s 自动绞盘复位）：显式不可弹反（红黑警示阴影 + 拒绝 LB/B+LB 弹反！）
+## - 四周厚 1.5m SOLID(0) 墙，零 BRITTLE、零尖刺、零 RigidBody3D！退出与 R 重打均恢复 Engine.time_scale = 1.0。
 
-const HALL_MIN_X: float = -18.0
-const HALL_MAX_X: float = 18.0
+const HALL_MIN_X: float = -16.0
+const HALL_MAX_X: float = 16.0
 const HALL_MIN_Y: float = 0.0
-const HALL_MAX_Y: float = 20.0
-const HALL_OUTER_MIN_X: float = -19.5
-const HALL_OUTER_MAX_X: float = 19.5
+const HALL_MAX_Y: float = 19.0
+const HALL_OUTER_MIN_X: float = -17.5
+const HALL_OUTER_MAX_X: float = 17.5
 const HALL_OUTER_MIN_Y: float = -1.5
-const HALL_OUTER_MAX_Y: float = 21.5
+const HALL_OUTER_MAX_Y: float = 20.5
 
-# 镜头参数（平时战斗适中跟镜 ↔ 百牌齐倒自动拉远全景！）
 const CAM_FOV_DEG: float = 42.0
-const CAM_BATTLE_Z: float = 25.0
-const CAM_PANORAMA_Z: float = 33.8
-const CAM_PANORAMA_POS := Vector3(0.0, 9.6, CAM_PANORAMA_Z)
+const CAM_BATTLE_Z: float = 24.5
+const CAM_PANORAMA_Z: float = 30.8
+const CAM_PANORAMA_POS := Vector3(0.0, 9.2, CAM_PANORAMA_Z)
 
-# 多米诺骨牌确定性参数（96 块 + 1 块 4 吨锚牌）
-const TOTAL_DOMINOES: int = 96
-const STEP_DELAY: float = 0.032 # 每块连锁间隔 ~0.032s
-const AUTO_RESET_DELAY: float = 4.5 # 倒完/断链 4.5s 自动“哗啦”重立
-const CROSS_CHUTE_DELAY: float = 0.20 # 跨中层铜桥导流脉冲耗时
-const DEFAULT_GAP_INDICES: Array[int] = [18, 28, 60, 70, 86] # 开局固定 5 处缺口（4~6 范围内，易读可达）
-const EXTRA_GAP_POOL: Array[int] = [8, 14, 20, 26, 28, 40, 46, 52, 58, 60, 69, 71, 74, 76, 85, 88, 91, 93]
-const MAX_GAPS: int = 8
-const SEGMENT_CHIP_DAMAGE: int = 2
-const SEGMENT_CHIP_CAP: int = 2 # 每波连续倒牌顺带擦砸 Boss 最多 2 次 × 2 HP = 4 HP
-const ANCHOR_DAMAGE: int = 18
-const ANCHOR_STUN_SEC: float = 2.2
+# 核心工业配重机关参数
+const BEAM_COUNT: int = 14
+const BEAM_Y: float = 13.0
+const BEAM_FIRST_X: float = -9.1
+const BEAM_LAST_X: float = 9.1
+const BEAM_STEP_DELAY: float = 0.068 # 14 * 0.068s = 0.952s 顺序倾倒 + 金色火星升调金属音！
+const REROUTE_WINDOW_SEC: float = 0.95 # 宽裕 0.95s 崩塌中段改道窗口
+const PNEUMATIC_TELEGRAPH_SEC: float = 0.24
+const WEIGHT_DROP_SEC: float = 0.20
+const WEIGHT_DWELL_SEC: float = 0.85
+const WEIGHT_WINCH_RESET_SEC: float = 6.0 # ~6s 自动绞盘复位全系统（块升回 + 14 梁复立 + 双红栓插回）
 
-enum DominoState {
-	STANDING,
-	GAP,
-	FALLING,
-	DOWN,
-	RESETTING,
-}
-
-# 单向落脚铜木栈桥（每层落差均 ≤ 2.8m，纯 0 耗蓝单跳即可轻松可达！）
-const ONEWAY_SPECS: Array[Dictionary] = [
-	{"name": "StepLowL", "pos": Vector3(-7.2, 2.8, 0.0), "size": Vector3(4.6, 0.24, 2.2)},
-	{"name": "StepLowR", "pos": Vector3(7.2, 2.8, 0.0), "size": Vector3(4.6, 0.24, 2.2)},
-	{"name": "MidDeckL", "pos": Vector3(-9.4, 5.5, 0.0), "size": Vector3(7.0, 0.24, 2.2)},
-	{"name": "MidDeckC", "pos": Vector3(0.0, 5.5, 0.0), "size": Vector3(5.6, 0.24, 2.2)},
-	{"name": "MidDeckR", "pos": Vector3(9.4, 5.5, 0.0), "size": Vector3(7.0, 0.24, 2.2)},
-	{"name": "StepUpL", "pos": Vector3(-4.6, 8.0, 0.0), "size": Vector3(4.2, 0.24, 2.2)},
-	{"name": "StepUpR", "pos": Vector3(4.6, 8.0, 0.0), "size": Vector3(4.2, 0.24, 2.2)},
-	{"name": "UpperDeckL", "pos": Vector3(-9.1, 10.5, 0.0), "size": Vector3(14.4, 0.24, 2.2)},
-	{"name": "UpperDeckR", "pos": Vector3(9.1, 10.5, 0.0), "size": Vector3(14.4, 0.24, 2.2)},
-	{"name": "ExitStepL", "pos": Vector3(-14.0, 13.0, 0.0), "size": Vector3(3.6, 0.24, 2.2)},
+const BOLT_POSITIONS: Array[Vector3] = [
+	Vector3(-9.2, 5.9, 0.0),
+	Vector3(9.2, 5.9, 0.0),
 ]
 
-const STARTER_POS := Vector3(0.0, 0.0, 0.0)
-const DIVERTER_L_POS := Vector3(-9.2, 5.6, 0.0)
-const DIVERTER_R_POS := Vector3(9.2, 5.6, 0.0)
-const ANCHOR_HOME_POS := Vector3(0.0, 5.2, 0.0)
+const WELL_X: Array[float] = [-6.5, 0.0, 6.5] # 0=左井(-6.5m), 1=P2中井(0.0m), 2=右井(+6.5m)
+const WELL_NAMES: Array[String] = ["← 左井 -6.5m", "● 中井 0.0m", "→ 右井 +6.5m"]
+const WEIGHT_HOME_Y: float = 8.4
+
+const BELL_POS := Vector3(0.0, 9.8, -0.38)
+
+const PLAYER_SPAWN := Vector3(-12.2, 0.85, 0.0)
+
+# 单向钢格栅栈桥（每层落差 ≤ 2.6m，0 耗单跳轻松触及两枚红栓与 D-72 高位退门，且绝不遮挡三口配重井！）
+const ONEWAY_SPECS: Array[Dictionary] = [
+	{"name": "StepLowL", "pos": Vector3(-13.2, 2.4, 0.0), "size": Vector3(3.8, 0.24, 2.2)},
+	{"name": "BoltDeckL", "pos": Vector3(-10.2, 4.8, 0.0), "size": Vector3(3.4, 0.24, 2.2)},
+	{"name": "StepLowR", "pos": Vector3(13.2, 2.4, 0.0), "size": Vector3(3.8, 0.24, 2.2)},
+	{"name": "BoltDeckR", "pos": Vector3(10.2, 4.8, 0.0), "size": Vector3(3.4, 0.24, 2.2)},
+	{"name": "EscapeStep1", "pos": Vector3(-13.4, 7.4, 0.0), "size": Vector3(3.2, 0.24, 2.2)},
+	{"name": "EscapeStep2", "pos": Vector3(-13.4, 10.0, 0.0), "size": Vector3(3.2, 0.24, 2.2)},
+	{"name": "EscapeStep3", "pos": Vector3(-13.4, 12.6, 0.0), "size": Vector3(3.2, 0.24, 2.2)},
+]
+
+enum BeamState {
+	UPRIGHT,
+	TIPPING,
+	DOWN,
+}
 
 @onready var player: EevoPlayer = $EevoPlayer
 @onready var boss: BossDomino = $BossDomino
@@ -68,12 +70,10 @@ const ANCHOR_HOME_POS := Vector3(0.0, 5.2, 0.0)
 @onready var audio_chime: AudioChime = $AudioChime
 @onready var escape_zone: Area3D = $Arena/EscapeZone
 
-# 动态场景容器
-@onready var decor_root: Node3D = $HallDecor
-@onready var domino_root: Node3D = $DominoSystem
+@onready var decor_root: Node3D = $ShaftDecor
+@onready var cw_root: Node3D = $CounterweightSystem
 @onready var oneway_root: Node3D = $OneWayPlatforms
 
-# HUD 节点
 @onready var hp_row: HBoxContainer = $HUD/TopLeft/Panel/VBox/HpRow
 @onready var energy_bar: ProgressBar = $HUD/TopLeft/Panel/VBox/EnergyRow/EnergyBar
 @onready var energy_label: Label = $HUD/TopLeft/Panel/VBox/EnergyRow/EnergyValue
@@ -84,69 +84,74 @@ const ANCHOR_HOME_POS := Vector3(0.0, 5.2, 0.0)
 @onready var boss_hp_bar: ProgressBar = $HUD/BossBarWrap/Panel/VBox/HpBarWrap/BossHpBar
 @onready var boss_hp_text: Label = $HUD/BossBarWrap/Panel/VBox/HpBarWrap/BossHpText
 @onready var boss_phase_label: Label = $HUD/BossBarWrap/Panel/VBox/Header/PhaseLabel
-@onready var domino_stat_label: Label = $HUD/BossBarWrap/Panel/VBox/MetaRow/DominoStatLabel
-@onready var gap_stat_label: Label = $HUD/BossBarWrap/Panel/VBox/MetaRow/GapStatLabel
-@onready var diverter_stat_label: Label = $HUD/BossBarWrap/Panel/VBox/MetaRow/DiverterStatLabel
+@onready var shaft_stat_label: Label = $HUD/BossBarWrap/Panel/VBox/MetaRow/ShaftStatLabel
+@onready var bolt_stat_label: Label = $HUD/BossBarWrap/Panel/VBox/MetaRow/BoltStatLabel
+@onready var switch_stat_label: Label = $HUD/BossBarWrap/Panel/VBox/MetaRow/SwitchStatLabel
 @onready var boss_state_label: Label = $HUD/BossBarWrap/Panel/VBox/MetaRow/BossStateLabel
 @onready var retry_button: Button = $HUD/TopRight/RetryButton
 @onready var flash_overlay: ColorRect = $HUD/FlashOverlay
 
-# 96 块确定性骨牌状态数组（零 RigidBody3D！）
-var _dominoes: Array[Dictionary] = []
-var _active_pulses: Array[Dictionary] = [] # {idx, timer, wing}
-var _conduit_pulses: Array[Dictionary] = [] # {from, to, t, dur, target_idx, mesh}
-var _lower_wing_triggered: Array[bool] = [false, false] # [lower_l, lower_r]
-
-# 道闸方向：-1 = 导向左半场，+1 = 导向右半场（2 处中层黄铜道闸）
-var diverter_dirs: Array[int] = [-1, -1]
-
 # 公开遥测状态（供 HUD 与冒烟测试核验）
-var cascade_active: bool = false
-var cascade_broken_at: int = -1
-var cascade_fallen_count: int = 0
-var anchor_dropped: bool = false
-var anchor_last_side: int = 0
-var anchor_last_hit_boss: bool = false
-var anchor_last_damage: int = 0
-var segment_hits_this_wave: int = 0
-var domino_reset_timer: float = 0.0
-var total_cascades_launched: int = 0
-var gaps_repaired_total: int = 0
-var diverter_switches_total: int = 0
+var bolt_intact: Array[bool] = [true, true]
+var active_well_idx: int = 0 # 0=左(-6.5m), 1=P2中(0.0m), 2=右(+6.5m)
+var well_unlocked: Array[bool] = [true, false, true] # P1 解锁左右井，P2 解锁中央 4t+ 主井
+var collapse_active: bool = false
+var collapse_dir: int = 1 # +1 从左栓倒向右，-1 从右栓倒向左
+var collapse_source: String = ""
+var reroute_window_timer: float = 0.0
+var reroute_count_this_collapse: int = 0
+var total_collapses_triggered: int = 0
+var boss_bolt_triggers_total: int = 0
+var switch_bells_rung_total: int = 0
+var weight_dropped: bool = false
+var last_drop_well_idx: int = -1
+var last_drop_hit_boss: bool = false
+var last_drop_damage: int = 0
+var winch_reset_timer: float = 0.0
+var player_parry_rejected_by_weight: bool = false
 
-# MultiMesh 高性能渲染（3+1 个 DrawCall 稳跑 60fps）
-var _mm_brass: MultiMeshInstance3D = null
-var _mm_porcelain: MultiMeshInstance3D = null
-var _mm_ghost: MultiMeshInstance3D = null
-var _mm_rail_pad: MultiMeshInstance3D = null
+# 14 根顶层黄铜剪切梁状态
+var _beam_nodes: Array[Node3D] = []
+var _beam_states: Array[int] = []
+var _beam_angles: Array[float] = []
+var _beam_tip_queue_cursor: int = 0
+var _beam_step_timer: float = 0.0
+var _beam_tips_done: bool = false
 
-# 关键舞台部件引用
-var _starter_visual: Node3D = null
-var _starter_mat: StandardMaterial3D = null
-var _diverter_arrows: Array[Node3D] = []
-var _diverter_mats: Array[StandardMaterial3D] = []
-var _rail_glow_l: StandardMaterial3D = null
-var _rail_glow_r: StandardMaterial3D = null
-var _anchor_node: Node3D = null
-var _anchor_anim_active: bool = false
-var _anchor_anim_phase: int = 0 # 0=平移 1=下砸 2=驻留 3=升回
-var _anchor_anim_timer: float = 0.0
-var _anchor_target_side: int = -1
-var _anchor_target_x: float = -6.0
+# 3 块 4t / 4t+ 黄黑条纹配重块 + 警示阴影
+var _weight_nodes: Array[Node3D] = []
+var _weight_shadow_nodes: Array[Node3D] = []
+var _weight_shadow_mats: Array[StandardMaterial3D] = []
+var _weight_shadow_labels: Array[Label3D] = []
+var _weight_lock_bars: Node3D = null
+var _weight_anim_active: bool = false
+var _weight_anim_phase: int = 0 # 0=气压释放预警 1=高速坠落 2=砸地驻留 3=绞盘升回
+var _weight_anim_timer: float = 0.0
+var _dropping_well_idx: int = -1
+
+# 2 枚红栓可视化 & 中段道岔钟可视化
+var _bolt_nodes: Array[Node3D] = []
+var _bolt_mats: Array[StandardMaterial3D] = []
+var _bolt_labels: Array[Label3D] = []
+var _bell_pivot: Node3D = null
+var _bell_swing_vel: float = 0.0
+var _bell_swing_angle: float = 0.0
+var _switch_pointer: Node3D = null
+var _well_arrow_mats: Array[StandardMaterial3D] = []
+
+# 工业背景动画
+var _pulley_nodes: Array[Node3D] = []
+var _pulley_speeds: Array[float] = []
 var _oneway_bodies: Array[Dictionary] = []
-var _gear_nodes: Array[Node3D] = []
-var _gear_speeds: Array[float] = []
 
-# 五音阶木块骨牌预烘焙音库（16 音阶，零外部音频文件）
-var _domino_wavs: Array[AudioStreamWAV] = []
-var _domino_players: Array[AudioStreamPlayer] = []
-var _domino_player_cursor: int = 0
+# 升调金属 TING-TING-CLANG 预烘焙音库（14 音阶）
+var _beam_wavs: Array[AudioStreamWAV] = []
+var _beam_players: Array[AudioStreamPlayer] = []
+var _beam_player_cursor: int = 0
 
-# 通用 UI / 镜头 / 震动状态
+# 通用状态
 var _prev_player_attack_cd: float = 0.0
-var _segment_hit_cd: float = 0.0
-var _starter_hit_cd: float = 0.0
-var _diverter_switch_cd: float = 0.0
+var _switch_bell_cd: float = 0.0
 var _cam_zoom_t: float = 0.0
 var _shake_timer: float = 0.0
 var _shake_strength: float = 0.0
@@ -157,25 +162,25 @@ var _quit_confirm_timer: float = 0.0
 var _hp_pips: Array[ColorRect] = []
 var _sys_font: SystemFont = null
 var _anim_time: float = 0.0
-var _wave_round: int = 0
-var _rising_anim_active: bool = false
-var _rising_anim_timer: float = 0.0
+var _hazard_tex: ImageTexture = null
 
 
 func _ready() -> void:
 	_sys_font = _create_cjk_system_font()
+	_hazard_tex = _build_yellow_black_stripe_texture()
 	_build_hp_pips()
-	_build_domino_sound_bank()
-	_build_domino_graph()
-	_build_domino_multimeshes()
-	_build_stage_props()
+	_build_beam_clang_sound_bank()
+	_build_shaft_decor()
+	_build_beam_chain()
+	_build_shear_bolts()
+	_build_track_switch_bell()
+	_build_counterweights()
 	_build_oneway_platforms()
-	_build_hall_decor()
 	_apply_cjk_system_font()
 
 	player.audio_chime = audio_chime
 	player.flipper_override_active = false
-	player.respawn_position = Vector3(-11.0, 0.85, 0.0)
+	player.respawn_position = PLAYER_SPAWN
 	player.stats_changed.connect(_refresh_player_hud)
 	player.state_feedback.connect(_show_toast)
 	player.chime_started.connect(_on_player_chime_started)
@@ -187,24 +192,26 @@ func _ready() -> void:
 	boss.set_player_ref(player)
 	boss.hp_changed.connect(_on_boss_hp_changed)
 	boss.phase_changed.connect(_on_boss_phase_changed)
-	boss.knock_dominos_requested.connect(_on_boss_knock_dominos)
-	boss.starter_hit_by_boss.connect(_on_boss_hit_starter)
 	boss.defeated_signal.connect(_on_boss_defeated)
 	boss.boss_feedback.connect(_show_toast)
 	boss.camera_shake_requested.connect(_on_camera_shake)
 	boss.hitstop_requested.connect(_on_hitstop)
+	boss.mortar_target_marked.connect(_on_mortar_target_marked)
+	boss.swing_hit_check.connect(_on_boss_swing_hit_check)
+	boss.steam_drop_triggered.connect(_on_boss_steam_drop)
+	boss.skid_settled.connect(_on_boss_skid_settled)
 
 	if escape_zone != null:
 		escape_zone.body_entered.connect(_on_escape_zone_entered)
 	if retry_button != null:
 		retry_button.pressed.connect(full_retry_reset)
 
-	_apply_initial_gaps(DEFAULT_GAP_INDICES)
-	_sync_all_multimeshes()
-	_update_diverter_visuals()
+	_sync_boss_bolt_context()
+	_update_switch_visuals()
 	_refresh_player_hud()
 	_refresh_boss_hud()
-	_show_toast("W-3 千骨牌试炼长廊！X/J 拍立 5 处青金缺口 · Y 切道闸 · B+LB 撞首牌引爆百连倒！", Color(1.0, 0.88, 0.42))
+	_refresh_shaft_hud()
+	_show_toast("F11 铜铁配重竖井！砍红栓 / 抢 Boss 弹 → Y 敲道岔钟(0.95s 窗) 落 4t 砸扁！", Color(1.0, 0.88, 0.40))
 
 
 func _exit_tree() -> void:
@@ -227,33 +234,25 @@ func _unhandled_input(event: InputEvent) -> void:
 
 func _physics_process(delta: float) -> void:
 	_anim_time += delta
-	_segment_hit_cd = maxf(0.0, _segment_hit_cd - delta)
-	_starter_hit_cd = maxf(0.0, _starter_hit_cd - delta)
-	_diverter_switch_cd = maxf(0.0, _diverter_switch_cd - delta)
+	_switch_bell_cd = maxf(0.0, _switch_bell_cd - delta)
 
+	_sync_boss_bolt_context()
 	_update_oneway_platforms()
-	_check_player_whip_interactions()
-	_check_player_iron_ball_interactions()
-	_check_reflected_projectiles()
-	_tick_cascade(delta)
-	_tick_conduit_pulses(delta)
-	_tick_anchor_animation(delta)
-	_tick_auto_reset(delta)
-
-	if cascade_active or _anchor_anim_active or _rising_anim_active:
-		_sync_all_multimeshes()
-	else:
-		_sync_gap_ghosts_only()
+	_check_player_whip_bolt_cuts()
+	_check_projectile_bolt_hits()
+	_tick_beam_collapse(delta)
+	_tick_weight_animation(delta)
+	_tick_winch_reset(delta)
+	_tick_bell_swing(delta)
+	_update_danger_shadows()
 
 
 func _process(delta: float) -> void:
 	_update_camera(delta)
-	_update_hall_decor(delta)
-	_update_starter_visual()
-
+	_update_shaft_decor(delta)
 	if boss != null and boss_state_label != null:
 		boss_state_label.text = boss.get_state_label()
-	_refresh_domino_hud()
+	_refresh_shaft_hud()
 
 	if _toast_timer > 0.0:
 		_toast_timer = maxf(0.0, _toast_timer - delta)
@@ -271,910 +270,803 @@ func _process(delta: float) -> void:
 		_show_toast("1.5 秒内再按一次 Esc / Start 退出", Color(1.0, 0.82, 0.36))
 
 
-# ── 1. 确定性 96 块多米诺图构建（零 RigidBody3D）──
+# ── 1. 程序化黄黑斜纹贴图（4t 配重块）──
 
-func _build_domino_graph() -> void:
-	_dominoes.clear()
-
-	# A) 上左翼 0..23（24 块，y=10.6，x=-16.0 → -2.2，向右倒）
-	for i in range(24):
-		var t: float = float(i) / 23.0
-		var pos := Vector3(lerpf(-16.0, -2.2, t), 10.62, -0.25)
-		var next_arr: Array[int] = [i + 1]
-		_dominoes.append(_make_domino(i, pos, 1.95, 1.0, 0.0, 0, next_arr, i))
-
-	# B) 左弯坡导落 24..31（8 块，从上左翼端斜滑汇入左道闸 D0 (-9.2, 5.6)）
-	for k in range(8):
-		var idx: int = 24 + k
-		var u: float = float(k + 1) / 8.0
-		var p := _quad_bezier(Vector2(-2.0, 10.35), Vector2(-1.6, 6.4), Vector2(-8.2, 5.62), u)
-		var next_arr: Array[int] = []
-		if k != 7:
-			next_arr.append(idx + 1)
-		var slope_tilt: float = lerpf(-0.18, 0.0, u)
-		_dominoes.append(_make_domino(idx, Vector3(p.x, p.y, -0.25), 1.85, -1.0, slope_tilt, 0, next_arr, 24 + k))
-
-	# C) 上右翼 32..55（24 块，y=10.6，x=+16.0 → +2.2，向左倒）
-	for i in range(24):
-		var idx: int = 32 + i
-		var t: float = float(i) / 23.0
-		var pos := Vector3(lerpf(16.0, 2.2, t), 10.62, -0.25)
-		var next_arr: Array[int] = [idx + 1]
-		_dominoes.append(_make_domino(idx, pos, 1.95, -1.0, 0.0, 1, next_arr, i))
-
-	# D) 右弯坡导落 56..63（8 块，从上右翼端斜滑汇入右道闸 D1 (+9.2, 5.6)）
-	for k in range(8):
-		var idx: int = 56 + k
-		var u: float = float(k + 1) / 8.0
-		var p := _quad_bezier(Vector2(2.0, 10.35), Vector2(1.6, 6.4), Vector2(8.2, 5.62), u)
-		var next_arr: Array[int] = []
-		if k != 7:
-			next_arr.append(idx + 1)
-		var slope_tilt: float = lerpf(0.18, 0.0, u)
-		_dominoes.append(_make_domino(idx, Vector3(p.x, p.y, -0.25), 1.85, 1.0, slope_tilt, 1, next_arr, 24 + k))
-
-	# E) 下左攻击轨 64..79（16 块：5 块滑道 + 11 块地面横扫 → 左 4 吨锚牌落点）
-	for k in range(5):
-		var idx: int = 64 + k
-		var u: float = float(k) / 4.0
-		var p := _quad_bezier(Vector2(-10.2, 5.10), Vector2(-14.6, 3.8), Vector2(-13.8, 0.85), u)
-		var chute_next: Array[int] = [idx + 1]
-		_dominoes.append(_make_domino(idx, Vector3(p.x, p.y, -0.25), 1.90, -1.0, 0.14 * (1.0 - u), 2, chute_next, 32 + k))
-	for k in range(11):
-		var idx: int = 69 + k
-		var t: float = float(k) / 10.0
-		var pos := Vector3(lerpf(-12.8, -4.8, t), 0.0, -0.25)
-		var next_arr: Array[int] = []
-		if k != 10:
-			next_arr.append(idx + 1)
-		_dominoes.append(_make_domino(idx, pos, 2.25, 1.0, 0.0, 2, next_arr, 37 + k))
-
-	# F) 下右攻击轨 80..95（16 块：5 块滑道 + 11 块地面横扫 → 右 4 吨锚牌落点）
-	for k in range(5):
-		var idx: int = 80 + k
-		var u: float = float(k) / 4.0
-		var p := _quad_bezier(Vector2(10.2, 5.10), Vector2(14.6, 3.8), Vector2(13.8, 0.85), u)
-		var chute_next: Array[int] = [idx + 1]
-		_dominoes.append(_make_domino(idx, Vector3(p.x, p.y, -0.25), 1.90, 1.0, -0.14 * (1.0 - u), 3, chute_next, 32 + k))
-	for k in range(11):
-		var idx: int = 85 + k
-		var t: float = float(k) / 10.0
-		var pos := Vector3(lerpf(12.8, 4.8, t), 0.0, -0.25)
-		var next_arr: Array[int] = []
-		if k != 10:
-			next_arr.append(idx + 1)
-		_dominoes.append(_make_domino(idx, pos, 2.25, -1.0, 0.0, 3, next_arr, 37 + k))
+func _build_yellow_black_stripe_texture() -> ImageTexture:
+	const SZ: int = 128
+	var img := Image.create(SZ, SZ, false, Image.FORMAT_RGBA8)
+	var yellow := Color(0.98, 0.78, 0.12, 1.0)
+	var charcoal := Color(0.10, 0.10, 0.12, 1.0)
+	for y in range(SZ):
+		for x in range(SZ):
+			var stripe: int = int(floorf(float(x + y) / 22.0)) % 2
+			img.set_pixel(x, y, yellow if stripe == 0 else charcoal)
+	return ImageTexture.create_from_image(img)
 
 
-func _make_domino(idx: int, pos: Vector3, h: float, fall_dir: float, base_tilt: float, wing: int, next_indices: Array[int], chain_step: int) -> Dictionary:
-	return {
-		"idx": idx,
-		"pos": pos,
-		"height": h,
-		"fall_dir": fall_dir,
-		"base_tilt": base_tilt,
-		"wing": wing,
-		"next": next_indices,
-		"chain_step": chain_step,
-		"state": DominoState.STANDING,
-		"fall_angle": 0.0,
-		"gap_error_flash": 0.0,
-	}
+# ── 2. 工业铜铁配重竖井背景装饰 ──
 
-
-func _quad_bezier(p0: Vector2, p1: Vector2, p2: Vector2, t: float) -> Vector2:
-	var inv: float = 1.0 - t
-	return p0 * (inv * inv) + p1 * (2.0 * inv * t) + p2 * (t * t)
-
-
-# ── 2. 高性能 MultiMesh 渲染（96 块骨牌仅 4 个 DrawCall）──
-
-func _build_domino_multimeshes() -> void:
-	var brass_mat := StandardMaterial3D.new()
-	brass_mat.albedo_color = Color(0.88, 0.68, 0.28)
-	brass_mat.metallic = 0.78
-	brass_mat.roughness = 0.28
-
-	var porcelain_mat := StandardMaterial3D.new()
-	porcelain_mat.albedo_color = Color(0.95, 0.92, 0.85)
-	porcelain_mat.roughness = 0.34
-	porcelain_mat.emission_enabled = true
-	porcelain_mat.emission = Color(0.95, 0.84, 0.56)
-	porcelain_mat.emission_energy_multiplier = 0.14
-
-	var ghost_mat := StandardMaterial3D.new()
-	ghost_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	ghost_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	ghost_mat.vertex_color_use_as_albedo = true
-	ghost_mat.albedo_color = Color(1.0, 1.0, 1.0, 1.0)
-
-	var pad_mat := StandardMaterial3D.new()
-	pad_mat.albedo_color = Color(0.55, 0.42, 0.20)
-	pad_mat.metallic = 0.65
-	pad_mat.roughness = 0.40
-
-	_mm_brass = _create_multimesh("DominoBrassMM", Vector3(0.28, 1.0, 0.92), brass_mat, false)
-	_mm_porcelain = _create_multimesh("DominoPorcelainMM", Vector3(0.18, 0.84, 0.98), porcelain_mat, false)
-	_mm_ghost = _create_multimesh("DominoGapGhostMM", Vector3(0.38, 1.06, 1.08), ghost_mat, true)
-	_mm_rail_pad = _create_multimesh("DominoRailPadMM", Vector3(0.64, 0.10, 1.15), pad_mat, false)
-
-
-func _create_multimesh(node_name: String, box_size: Vector3, mat: StandardMaterial3D, use_colors: bool = false) -> MultiMeshInstance3D:
-	var mmi := MultiMeshInstance3D.new()
-	mmi.name = node_name
-	var mm := MultiMesh.new()
-	mm.transform_format = MultiMesh.TRANSFORM_3D
-	mm.use_colors = use_colors
-	mm.instance_count = TOTAL_DOMINOES
-	var box := BoxMesh.new()
-	box.size = box_size
-	mm.mesh = box
-	mmi.multimesh = mm
-	mmi.material_override = mat
-	domino_root.add_child(mmi)
-	return mmi
-
-
-func _sync_all_multimeshes() -> void:
-	if _mm_brass == null:
+func _build_shaft_decor() -> void:
+	if decor_root == null:
 		return
-	var pulse: float = 0.55 + 0.45 * sin(_anim_time * 7.5)
-	for i in range(_dominoes.size()):
-		var d: Dictionary = _dominoes[i]
-		var st: int = int(d["state"])
-		var pos: Vector3 = d["pos"]
-		var h: float = float(d["height"])
-		var fdir: float = float(d["fall_dir"])
-		var tilt: float = float(d["base_tilt"])
-		var fang: float = float(d["fall_angle"])
+	var copper_dark := StandardMaterial3D.new()
+	copper_dark.albedo_color = Color(0.42, 0.24, 0.16)
+	copper_dark.metallic = 0.68
+	copper_dark.roughness = 0.44
 
-		# 底座金垫始终可见，标明该位置属于骨牌槽位
-		var pad_tf := Transform3D(Basis.IDENTITY, pos + Vector3(0.0, 0.04, 0.0))
-		_mm_rail_pad.multimesh.set_instance_transform(i, pad_tf)
+	var iron_rail := StandardMaterial3D.new()
+	iron_rail.albedo_color = Color(0.24, 0.26, 0.30)
+	iron_rail.metallic = 0.78
+	iron_rail.roughness = 0.38
 
-		if st == DominoState.GAP:
-			# 倒伏/缺失态：本体藏起或平躺，青金虚影明显闪烁提示 X/J 拍立补齐！
-			var hidden_tf := Transform3D(Basis.IDENTITY.scaled(Vector3.ZERO), pos)
-			_mm_brass.multimesh.set_instance_transform(i, hidden_tf)
-			_mm_porcelain.multimesh.set_instance_transform(i, hidden_tf)
-			var ghost_basis := Basis(Vector3.BACK, tilt).scaled(Vector3(1.0 + 0.14 * pulse, h * (0.94 + 0.06 * pulse), 1.0))
-			var ghost_tf := Transform3D(ghost_basis, pos + Vector3(0.0, h * 0.5, 0.0))
-			_mm_ghost.multimesh.set_instance_transform(i, ghost_tf)
-			var err_t: float = float(d["gap_error_flash"])
-			if err_t > 0.0:
-				_mm_ghost.multimesh.set_instance_color(i, Color(1.0, 0.28, 0.16, 0.96))
-			else:
-				_mm_ghost.multimesh.set_instance_color(i, Color(0.28, 0.96, 0.92, 0.42 + 0.36 * pulse))
-		else:
-			# 正常/倒落中/已倒：绕底部枢轴旋转 -fdir * fang（+X 右倒为负 Z 旋转）
-			var rot_z: float = tilt - fdir * fang
-			var b_rot := Basis(Vector3.BACK, rot_z)
-			var center_offset: Vector3 = b_rot * Vector3(0.0, h * 0.5, 0.0)
-			var brass_tf := Transform3D(b_rot.scaled(Vector3(1.0, h, 1.0)), pos + center_offset)
-			var porc_tf := Transform3D(b_rot.scaled(Vector3(1.0, h, 1.0)), pos + center_offset + Vector3(0.0, 0.0, 0.01))
-			_mm_brass.multimesh.set_instance_transform(i, brass_tf)
-			_mm_porcelain.multimesh.set_instance_transform(i, porc_tf)
-			_mm_ghost.multimesh.set_instance_transform(i, Transform3D(Basis.IDENTITY.scaled(Vector3.ZERO), pos))
+	var brass_wheel := StandardMaterial3D.new()
+	brass_wheel.albedo_color = Color(0.74, 0.54, 0.22)
+	brass_wheel.metallic = 0.78
+	brass_wheel.roughness = 0.34
+
+	# 左右与中央 3 条竖井导轨柱
+	for wx in WELL_X:
+		for sx in [-1.52, 1.52]:
+			var rail := MeshInstance3D.new()
+			var rm := BoxMesh.new()
+			rm.size = Vector3(0.26, 19.0, 0.45)
+			rail.mesh = rm
+			rail.position = Vector3(wx + sx, 9.5, -1.35)
+			rail.set_surface_override_material(0, iron_rail)
+			decor_root.add_child(rail)
+
+	# 顶层水平支撑大工字梁（承托 14 根黄铜剪切梁）
+	var top_girder := MeshInstance3D.new()
+	var gm := BoxMesh.new()
+	gm.size = Vector3(22.5, 0.48, 1.45)
+	top_girder.mesh = gm
+	top_girder.position = Vector3(0.0, BEAM_Y - 0.24, -0.45)
+	top_girder.set_surface_override_material(0, iron_rail)
+	decor_root.add_child(top_girder)
+
+	# 两侧竖直铜管与背景大型铆接铜柱
+	for px in [-13.6, -10.8, 10.8, 13.6]:
+		var col := MeshInstance3D.new()
+		var cm := CylinderMesh.new()
+		cm.top_radius = 0.38
+		cm.bottom_radius = 0.38
+		cm.height = 19.0
+		col.mesh = cm
+		col.position = Vector3(px, 9.5, -2.9)
+		col.set_surface_override_material(0, copper_dark)
+		decor_root.add_child(col)
+
+	# 3 只缓慢旋转的顶层黄铜滑轮
+	_pulley_nodes.clear()
+	_pulley_speeds.clear()
+	for i in range(WELL_X.size()):
+		var wheel := Node3D.new()
+		wheel.position = Vector3(WELL_X[i], 16.8, -1.8)
+		var ring := MeshInstance3D.new()
+		var tm := TorusMesh.new()
+		tm.inner_radius = 1.15
+		tm.outer_radius = 1.48
+		tm.rings = 24
+		tm.ring_segments = 8
+		ring.mesh = tm
+		ring.rotation.x = PI * 0.5
+		ring.set_surface_override_material(0, brass_wheel)
+		wheel.add_child(ring)
+		for sp in range(4):
+			var bar := MeshInstance3D.new()
+			var bbm := BoxMesh.new()
+			bbm.size = Vector3(2.5, 0.22, 0.18)
+			bar.mesh = bbm
+			bar.rotation.z = float(sp) * (PI / 4.0)
+			bar.set_surface_override_material(0, brass_wheel)
+			wheel.add_child(bar)
+		decor_root.add_child(wheel)
+		_pulley_nodes.append(wheel)
+		_pulley_speeds.append(0.32 if (i % 2 == 0) else -0.26)
 
 
-func _sync_gap_ghosts_only() -> void:
-	if _mm_ghost == null:
-		return
-	var pulse: float = 0.55 + 0.45 * sin(_anim_time * 7.5)
-	for i in range(_dominoes.size()):
-		var d: Dictionary = _dominoes[i]
-		if int(d["state"]) == DominoState.GAP:
-			var pos: Vector3 = d["pos"]
-			var h: float = float(d["height"])
-			var tilt: float = float(d["base_tilt"])
-			var ghost_basis := Basis(Vector3.BACK, tilt).scaled(Vector3(1.0 + 0.14 * pulse, h * (0.94 + 0.06 * pulse), 1.0))
-			_mm_ghost.multimesh.set_instance_transform(i, Transform3D(ghost_basis, pos + Vector3(0.0, h * 0.5, 0.0)))
-			var err_t: float = float(d["gap_error_flash"])
-			if err_t > 0.0:
-				d["gap_error_flash"] = maxf(0.0, err_t - get_physics_process_delta_time())
-				_mm_ghost.multimesh.set_instance_color(i, Color(1.0, 0.28, 0.16, 0.96))
-			else:
-				_mm_ghost.multimesh.set_instance_color(i, Color(0.28, 0.96, 0.92, 0.42 + 0.36 * pulse))
+func _update_shaft_decor(delta: float) -> void:
+	for i in range(_pulley_nodes.size()):
+		var mult: float = 4.2 if (_weight_anim_active and _weight_anim_phase == 3) else 1.0
+		_pulley_nodes[i].rotation.z += _pulley_speeds[i] * mult * delta
 
 
-# ── 3. 首牌发射器 / 双黄铜道闸 / 4 吨黑曜锚牌 ──
+# ── 3. 顶层水平剪切梁链（y = 13.0m，14 根厚 ~1.0m 黄铜梁）──
 
-func _build_stage_props() -> void:
-	# A) 中央朱红首牌发射器（StarterPedestal）
-	_starter_visual = Node3D.new()
-	_starter_visual.name = "StarterPedestal"
-	_starter_visual.position = STARTER_POS
-	domino_root.add_child(_starter_visual)
+func _build_beam_chain() -> void:
+	var chain_root := Node3D.new()
+	chain_root.name = "BeamChainRoot"
+	cw_root.add_child(chain_root)
 
-	_starter_mat = StandardMaterial3D.new()
-	_starter_mat.albedo_color = Color(0.92, 0.28, 0.18)
-	_starter_mat.emission_enabled = true
-	_starter_mat.emission = Color(1.0, 0.48, 0.18)
-	_starter_mat.emission_energy_multiplier = 1.6
+	var brass_beam_mat := StandardMaterial3D.new()
+	brass_beam_mat.albedo_color = Color(0.90, 0.68, 0.24)
+	brass_beam_mat.metallic = 0.84
+	brass_beam_mat.roughness = 0.24
+	brass_beam_mat.emission_enabled = true
+	brass_beam_mat.emission = Color(0.88, 0.62, 0.14)
+	brass_beam_mat.emission_energy_multiplier = 0.18
 
-	var starter_plate := MeshInstance3D.new()
-	var spm := BoxMesh.new()
-	spm.size = Vector3(1.5, 2.35, 0.65)
-	starter_plate.mesh = spm
-	starter_plate.position = Vector3(0.0, 1.18, -0.35)
-	starter_plate.set_surface_override_material(0, _starter_mat)
-	_starter_visual.add_child(starter_plate)
+	var cap_mat := StandardMaterial3D.new()
+	cap_mat.albedo_color = Color(0.24, 0.22, 0.20)
+	cap_mat.metallic = 0.72
+	cap_mat.roughness = 0.36
 
-	var starter_lbl := Label3D.new()
-	starter_lbl.text = "首牌\n(B+LB/砸)"
-	starter_lbl.font_size = 30
-	starter_lbl.pixel_size = 0.011
-	starter_lbl.position = Vector3(0.0, 2.95, 0.25)
-	starter_lbl.billboard = BaseMaterial3D.BILLBOARD_ENABLED
-	starter_lbl.no_depth_test = true
-	starter_lbl.modulate = Color(1.0, 0.90, 0.36)
-	starter_lbl.outline_size = 6
-	starter_lbl.outline_modulate = Color(0.06, 0.06, 0.10)
-	if _sys_font != null:
-		starter_lbl.font = _sys_font
-	_starter_visual.add_child(starter_lbl)
+	_beam_nodes.clear()
+	_beam_states.clear()
+	_beam_angles.clear()
 
-	# 两条金光导管：首牌发射器 → 上左 #0 与上右 #32
-	_add_conduit_beam(Vector3(0.0, 2.2, -0.55), Vector3(-16.0, 11.4, -0.55), Color(0.96, 0.78, 0.26))
-	_add_conduit_beam(Vector3(0.0, 2.2, -0.55), Vector3(16.0, 11.4, -0.55), Color(0.96, 0.78, 0.26))
+	for i in range(BEAM_COUNT):
+		var t: float = float(i) / float(BEAM_COUNT - 1)
+		var bx: float = lerpf(BEAM_FIRST_X, BEAM_LAST_X, t)
+		var pivot := Node3D.new()
+		pivot.name = "ShearBeam_%02d" % i
+		pivot.position = Vector3(bx, BEAM_Y, -0.35)
+		chain_root.add_child(pivot)
 
-	# B) 2 处中层黄铜道闸（D0 左 / D1 右，Y 敲钟 0 耗蓝实时切向！）
-	_diverter_arrows.clear()
-	_diverter_mats.clear()
-	for idx in range(2):
-		var gpos: Vector3 = DIVERTER_L_POS if idx == 0 else DIVERTER_R_POS
-		var gate := Node3D.new()
-		gate.name = "DiverterGate_%d" % idx
-		gate.position = gpos
-		domino_root.add_child(gate)
+		# 厚 ~1.0m 工业黄铜剪切梁主体
+		var beam_mesh := MeshInstance3D.new()
+		var box := BoxMesh.new()
+		box.size = Vector3(0.94, 1.52, 1.04)
+		beam_mesh.mesh = box
+		beam_mesh.position = Vector3(0.0, 0.76, 0.0)
+		beam_mesh.set_surface_override_material(0, brass_beam_mat)
+		pivot.add_child(beam_mesh)
 
-		var hub := MeshInstance3D.new()
-		var hm := CylinderMesh.new()
-		hm.top_radius = 0.65
-		hm.bottom_radius = 0.75
-		hm.height = 0.55
-		hub.mesh = hm
-		hub.rotation.x = PI * 0.5
-		var hub_mat := StandardMaterial3D.new()
-		hub_mat.albedo_color = Color(0.86, 0.66, 0.28)
-		hub_mat.metallic = 0.80
-		hub_mat.roughness = 0.28
-		hub.set_surface_override_material(0, hub_mat)
-		gate.add_child(hub)
+		var cap := MeshInstance3D.new()
+		var cm := BoxMesh.new()
+		cm.size = Vector3(1.06, 0.22, 1.12)
+		cap.mesh = cm
+		cap.position = Vector3(0.0, 1.48, 0.0)
+		cap.set_surface_override_material(0, cap_mat)
+		pivot.add_child(cap)
 
-		var arrow_pivot := Node3D.new()
-		var amat := StandardMaterial3D.new()
-		amat.albedo_color = Color(0.32, 0.96, 0.96)
-		amat.emission_enabled = true
-		amat.emission = Color(0.28, 0.92, 0.92)
-		amat.emission_energy_multiplier = 2.4
-		var shaft := MeshInstance3D.new()
-		var sm := BoxMesh.new()
-		sm.size = Vector3(1.6, 0.34, 0.32)
-		shaft.mesh = sm
-		shaft.position = Vector3(0.45, 0.0, 0.32)
-		shaft.set_surface_override_material(0, amat)
-		arrow_pivot.add_child(shaft)
-		var tip := MeshInstance3D.new()
-		var tm := CylinderMesh.new()
-		tm.top_radius = 0.0
-		tm.bottom_radius = 0.45
-		tm.height = 0.72
-		tip.mesh = tm
-		tip.rotation.z = -PI * 0.5
-		tip.position = Vector3(1.45, 0.0, 0.32)
-		tip.set_surface_override_material(0, amat)
-		arrow_pivot.add_child(tip)
-		gate.add_child(arrow_pivot)
-		_diverter_arrows.append(arrow_pivot)
-		_diverter_mats.append(amat)
+		_beam_nodes.append(pivot)
+		_beam_states.append(BeamState.UPRIGHT)
+		_beam_angles.append(0.0)
 
-		var glbl := Label3D.new()
-		glbl.text = "道闸(Y)"
-		glbl.font_size = 28
-		glbl.pixel_size = 0.011
-		glbl.position = Vector3(0.0, 1.35, 0.45)
-		glbl.billboard = BaseMaterial3D.BILLBOARD_ENABLED
-		glbl.no_depth_test = true
-		glbl.modulate = Color(0.38, 0.96, 0.98)
-		glbl.outline_size = 5
-		glbl.outline_modulate = Color(0.04, 0.06, 0.10)
+
+# ── 4. 左右 2 枚红色剪切栓（x = ±9.2m, y = 5.9m，含垂直红连杆接通顶梁！）──
+
+func _build_shear_bolts() -> void:
+	_bolt_nodes.clear()
+	_bolt_mats.clear()
+	_bolt_labels.clear()
+
+	var rod_mat := StandardMaterial3D.new()
+	rod_mat.albedo_color = Color(0.68, 0.22, 0.16)
+	rod_mat.metallic = 0.60
+	rod_mat.roughness = 0.40
+
+	for i in range(2):
+		var bpos: Vector3 = BOLT_POSITIONS[i]
+		# 垂直拉杆直通 y = 13.0m 顶层黄铜梁链
+		var rod := MeshInstance3D.new()
+		var rm := CylinderMesh.new()
+		rm.top_radius = 0.09
+		rm.bottom_radius = 0.09
+		var h: float = BEAM_Y - bpos.y
+		rm.height = h
+		rod.mesh = rm
+		rod.position = Vector3(bpos.x, bpos.y + h * 0.5, -0.35)
+		rod.set_surface_override_material(0, rod_mat)
+		cw_root.add_child(rod)
+
+		var node := Node3D.new()
+		node.name = "RedShearBolt_%d" % i
+		node.position = bpos
+		cw_root.add_child(node)
+
+		var bmat := StandardMaterial3D.new()
+		bmat.albedo_color = Color(0.96, 0.22, 0.16)
+		bmat.emission_enabled = true
+		bmat.emission = Color(1.0, 0.28, 0.12)
+		bmat.emission_energy_multiplier = 2.4
+
+		var bolt_body := MeshInstance3D.new()
+		var cyl := CylinderMesh.new()
+		cyl.top_radius = 0.34
+		cyl.bottom_radius = 0.34
+		cyl.height = 1.08
+		bolt_body.mesh = cyl
+		bolt_body.rotation.z = PI * 0.5
+		bolt_body.set_surface_override_material(0, bmat)
+		node.add_child(bolt_body)
+
+		var head_hex := MeshInstance3D.new()
+		var hx := CylinderMesh.new()
+		hx.top_radius = 0.46
+		hx.bottom_radius = 0.46
+		hx.height = 0.28
+		hx.radial_segments = 6
+		head_hex.mesh = hx
+		head_hex.rotation.x = PI * 0.5
+		head_hex.position = Vector3(0.0, 0.0, 0.46)
+		head_hex.set_surface_override_material(0, bmat)
+		node.add_child(head_hex)
+
+		var lbl := Label3D.new()
+		lbl.text = "红栓\nX/J·D-60"
+		lbl.font_size = 28
+		lbl.pixel_size = 0.011
+		lbl.position = Vector3(0.0, 0.96, 0.55)
+		lbl.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+		lbl.no_depth_test = true
+		lbl.modulate = Color(1.0, 0.54, 0.36)
+		lbl.outline_size = 6
+		lbl.outline_modulate = Color(0.06, 0.06, 0.08)
 		if _sys_font != null:
-			glbl.font = _sys_font
-		gate.add_child(glbl)
+			lbl.font = _sys_font
+		node.add_child(lbl)
 
-	# 左右道闸高亮底轨指示（一眼看出当前骨牌洪流将汇入左/右半场！）
-	_rail_glow_l = StandardMaterial3D.new()
-	_rail_glow_l.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	_rail_glow_l.albedo_color = Color(0.32, 0.96, 0.98)
-	_rail_glow_r = StandardMaterial3D.new()
-	_rail_glow_r.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	_rail_glow_r.albedo_color = Color(0.28, 0.34, 0.42)
-	_add_floor_rail(Vector3(-8.8, 0.06, 0.0), 8.8, _rail_glow_l)
-	_add_floor_rail(Vector3(8.8, 0.06, 0.0), 8.8, _rail_glow_r)
+		_bolt_nodes.append(node)
+		_bolt_mats.append(bmat)
+		_bolt_labels.append(lbl)
 
-	# C) 1 块 4 吨黑曜锚牌（悬于地面滑轨上方，汇入时高速下砸轰扁 Boss！）
-	_anchor_node = Node3D.new()
-	_anchor_node.name = "FourTonAnchor"
-	_anchor_node.position = ANCHOR_HOME_POS
-	domino_root.add_child(_anchor_node)
 
-	var anchor_mat := StandardMaterial3D.new()
-	anchor_mat.albedo_color = Color(0.14, 0.15, 0.20) # 黑曜锻铁
-	anchor_mat.metallic = 0.82
-	anchor_mat.roughness = 0.26
+# ── 5. 中段悬吊黄铜道岔钟铃（Y 键 0 耗蓝，可预切或在 0.95s 崩塌窗口内改道！）──
 
-	var anchor_trim := StandardMaterial3D.new()
-	anchor_trim.albedo_color = Color(0.95, 0.76, 0.28) # 熔金镶边
-	anchor_trim.metallic = 0.85
-	anchor_trim.roughness = 0.22
-	anchor_trim.emission_enabled = true
-	anchor_trim.emission = Color(0.98, 0.74, 0.20)
-	anchor_trim.emission_energy_multiplier = 0.45
+func _build_track_switch_bell() -> void:
+	var bell_root := Node3D.new()
+	bell_root.name = "TrackSwitchBell"
+	bell_root.position = BELL_POS
+	cw_root.add_child(bell_root)
 
-	var abody := MeshInstance3D.new()
-	var abm := BoxMesh.new()
-	abm.size = Vector3(3.1, 3.5, 1.5)
-	abody.mesh = abm
-	abody.position = Vector3(0.0, 1.75, 0.0)
-	abody.set_surface_override_material(0, anchor_mat)
-	_anchor_node.add_child(abody)
+	# 悬吊钢杆接顶
+	var stem := MeshInstance3D.new()
+	var sm := CylinderMesh.new()
+	sm.top_radius = 0.08
+	sm.bottom_radius = 0.08
+	sm.height = 3.2
+	stem.mesh = sm
+	stem.position = Vector3(0.0, 1.6, 0.0)
+	var stem_mat := StandardMaterial3D.new()
+	stem_mat.albedo_color = Color(0.45, 0.38, 0.28)
+	stem_mat.metallic = 0.80
+	stem.set_surface_override_material(0, stem_mat)
+	bell_root.add_child(stem)
 
-	var aborder := MeshInstance3D.new()
-	var bdm := BoxMesh.new()
-	bdm.size = Vector3(3.32, 0.44, 1.66)
-	aborder.mesh = bdm
-	aborder.position = Vector3(0.0, 0.35, 0.0)
-	aborder.set_surface_override_material(0, anchor_trim)
-	_anchor_node.add_child(aborder)
+	_bell_pivot = Node3D.new()
+	bell_root.add_child(_bell_pivot)
 
-	var albl := Label3D.new()
-	albl.text = "4t"
-	albl.font_size = 64
-	albl.pixel_size = 0.014
-	albl.position = Vector3(0.0, 1.9, 0.84)
-	albl.modulate = Color(1.0, 0.86, 0.30)
-	albl.outline_size = 8
-	albl.outline_modulate = Color(0.04, 0.05, 0.08)
+	var bell_mat := StandardMaterial3D.new()
+	bell_mat.albedo_color = Color(0.98, 0.78, 0.24)
+	bell_mat.metallic = 0.88
+	bell_mat.roughness = 0.20
+	bell_mat.emission_enabled = true
+	bell_mat.emission = Color(1.0, 0.78, 0.18)
+	bell_mat.emission_energy_multiplier = 0.65
+
+	var bell_cone := MeshInstance3D.new()
+	var cm := CylinderMesh.new()
+	cm.top_radius = 0.42
+	cm.bottom_radius = 0.92
+	cm.height = 1.15
+	cm.radial_segments = 24
+	bell_cone.mesh = cm
+	bell_cone.position = Vector3(0.0, -0.58, 0.0)
+	bell_cone.set_surface_override_material(0, bell_mat)
+	_bell_pivot.add_child(bell_cone)
+
+	# 道岔指针箭头（实时指向当前选中落井：-6.5 / 0.0 / +6.5）
+	_switch_pointer = Node3D.new()
+	_switch_pointer.position = Vector3(0.0, -1.42, 0.35)
+	bell_root.add_child(_switch_pointer)
+
+	var ptr_mat := StandardMaterial3D.new()
+	ptr_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	ptr_mat.albedo_color = Color(0.32, 0.98, 0.94)
+	var ptr_mesh := MeshInstance3D.new()
+	var pm := CylinderMesh.new()
+	pm.top_radius = 0.0
+	pm.bottom_radius = 0.36
+	pm.height = 0.95
+	ptr_mesh.mesh = pm
+	ptr_mesh.position = Vector3(0.0, -0.45, 0.0)
+	ptr_mesh.rotation.z = PI # 尖端朝下指向落井方向
+	ptr_mesh.set_surface_override_material(0, ptr_mat)
+	_switch_pointer.add_child(ptr_mesh)
+
+	var blbl := Label3D.new()
+	blbl.text = "道岔钟 [Y]"
+	blbl.font_size = 32
+	blbl.pixel_size = 0.012
+	blbl.position = Vector3(0.0, 0.52, 0.65)
+	blbl.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+	blbl.no_depth_test = true
+	blbl.modulate = Color(1.0, 0.92, 0.42)
+	blbl.outline_size = 6
+	blbl.outline_modulate = Color(0.04, 0.05, 0.08)
 	if _sys_font != null:
-		albl.font = _sys_font
-	_anchor_node.add_child(albl)
+		blbl.font = _sys_font
+	bell_root.add_child(blbl)
 
 
-func _add_conduit_beam(from_p: Vector3, to_p: Vector3, color: Color) -> void:
-	var diff: Vector3 = to_p - from_p
-	var mesh := MeshInstance3D.new()
-	var box := BoxMesh.new()
-	box.size = Vector3(diff.length(), 0.14, 0.14)
-	mesh.mesh = box
-	var mat := StandardMaterial3D.new()
-	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	mat.albedo_color = Color(color.r, color.g, color.b, 0.42)
-	mesh.set_surface_override_material(0, mat)
-	mesh.position = (from_p + to_p) * 0.5
-	mesh.rotation.z = atan2(diff.y, diff.x)
-	domino_root.add_child(mesh)
+# ── 6. 3 块黄黑条纹 4t / 4t+ 配重块 + 气压助落缸 + 红黑不可弹反阴影 ──
+
+func _build_counterweights() -> void:
+	_weight_nodes.clear()
+	_weight_shadow_nodes.clear()
+	_weight_shadow_mats.clear()
+	_weight_shadow_labels.clear()
+	_well_arrow_mats.clear()
+
+	var hazard_mat := StandardMaterial3D.new()
+	hazard_mat.albedo_texture = _hazard_tex
+	hazard_mat.uv1_scale = Vector3(2.0, 2.0, 1.0)
+	hazard_mat.roughness = 0.44
+	hazard_mat.metallic = 0.30
+
+	var cyl_mat := StandardMaterial3D.new()
+	cyl_mat.albedo_color = Color(0.32, 0.36, 0.42)
+	cyl_mat.metallic = 0.85
+	cyl_mat.roughness = 0.28
+
+	var trim_iron := StandardMaterial3D.new()
+	trim_iron.albedo_color = Color(0.14, 0.14, 0.16)
+	trim_iron.metallic = 0.80
+	trim_iron.roughness = 0.35
+
+	for i in range(3):
+		var wx: float = WELL_X[i]
+		var is_center: bool = (i == 1)
+		var blk_w: float = 3.0 if is_center else 2.6
+		var blk_h: float = 3.3 if is_center else 3.0
+
+		# 气压助落钢缸（顶棚直插配重上方）
+		var cyl_node := MeshInstance3D.new()
+		cyl_node.name = "PneumaticCylinder_%d" % i
+		var cm := CylinderMesh.new()
+		cm.top_radius = 0.36
+		cm.bottom_radius = 0.36
+		cm.height = 7.6
+		cyl_node.mesh = cm
+		cyl_node.position = Vector3(wx, 15.2, -0.35)
+		cyl_node.set_surface_override_material(0, cyl_mat)
+		cw_root.add_child(cyl_node)
+
+		# 4t / 4t+ 配重块本体（显式标记 unparryable = true！）
+		var wnode := Node3D.new()
+		wnode.name = "Counterweight_%d" % i
+		wnode.position = Vector3(wx, WEIGHT_HOME_Y, 0.0)
+		wnode.add_to_group(&"unparryable_hazards")
+		wnode.set_meta("unparryable", true)
+		wnode.set_meta("well_idx", i)
+		cw_root.add_child(wnode)
+
+		var body := MeshInstance3D.new()
+		var bm := BoxMesh.new()
+		bm.size = Vector3(blk_w, blk_h, 1.55)
+		body.mesh = bm
+		body.position = Vector3(0.0, blk_h * 0.5, 0.0)
+		body.set_surface_override_material(0, hazard_mat)
+		wnode.add_child(body)
+
+		var cap := MeshInstance3D.new()
+		var cbm := BoxMesh.new()
+		cbm.size = Vector3(blk_w + 0.22, 0.34, 1.66)
+		cap.mesh = cbm
+		cap.position = Vector3(0.0, blk_h - 0.16, 0.0)
+		cap.set_surface_override_material(0, trim_iron)
+		wnode.add_child(cap)
+
+		var wlbl := Label3D.new()
+		wlbl.text = "4t+" if is_center else "4t"
+		wlbl.font_size = 64
+		wlbl.pixel_size = 0.014
+		wlbl.position = Vector3(0.0, blk_h * 0.52, 0.88)
+		wlbl.modulate = Color(1.0, 0.90, 0.26)
+		wlbl.outline_size = 9
+		wlbl.outline_modulate = Color(0.04, 0.04, 0.06)
+		if _sys_font != null:
+			wlbl.font = _sys_font
+		wnode.add_child(wlbl)
+
+		# P2 中央主井初始铁封锁十字条
+		if is_center:
+			_weight_lock_bars = Node3D.new()
+			_weight_lock_bars.name = "P2LockBars"
+			for ang in [-0.55, 0.55]:
+				var bar := MeshInstance3D.new()
+				var barm := BoxMesh.new()
+				barm.size = Vector3(3.8, 0.28, 0.20)
+				bar.mesh = barm
+				bar.position = Vector3(0.0, blk_h * 0.5, 0.95)
+				bar.rotation.z = ang
+				bar.set_surface_override_material(0, trim_iron)
+				_weight_lock_bars.add_child(bar)
+			var lock_lbl := Label3D.new()
+			lock_lbl.text = "P2 解锁"
+			lock_lbl.font_size = 34
+			lock_lbl.pixel_size = 0.012
+			lock_lbl.position = Vector3(0.0, blk_h * 0.5 - 0.72, 1.05)
+			lock_lbl.modulate = Color(0.95, 0.54, 0.34)
+			lock_lbl.outline_size = 6
+			lock_lbl.outline_modulate = Color(0.04, 0.04, 0.06)
+			if _sys_font != null:
+				lock_lbl.font = _sys_font
+			_weight_lock_bars.add_child(lock_lbl)
+			wnode.add_child(_weight_lock_bars)
+
+		_weight_nodes.append(wnode)
+
+		# 地面红黑不可弹反警示阴影 + 弱指示轨道垫
+		var smat := StandardMaterial3D.new()
+		smat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		smat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		smat.albedo_color = Color(0.28, 0.14, 0.14, 0.24)
+		var sh := Node3D.new()
+		sh.name = "UnparryableShadow_%d" % i
+		sh.position = Vector3(wx, 0.05, 0.0)
+		sh.set_meta("unparryable", true)
+		var sh_mesh := MeshInstance3D.new()
+		var shm := BoxMesh.new()
+		shm.size = Vector3(blk_w + 0.5, 0.10, 2.2)
+		sh_mesh.mesh = shm
+		sh_mesh.set_surface_override_material(0, smat)
+		sh.add_child(sh_mesh)
+
+		var slbl := Label3D.new()
+		slbl.text = "✕ 不可弹反"
+		slbl.font_size = 32
+		slbl.pixel_size = 0.012
+		slbl.position = Vector3(0.0, 0.55, 0.85)
+		slbl.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+		slbl.no_depth_test = true
+		slbl.modulate = Color(1.0, 0.22, 0.18)
+		slbl.outline_size = 6
+		slbl.outline_modulate = Color(0.04, 0.04, 0.06)
+		slbl.visible = false
+		if _sys_font != null:
+			slbl.font = _sys_font
+		sh.add_child(slbl)
+
+		cw_root.add_child(sh)
+		_weight_shadow_nodes.append(sh)
+		_weight_shadow_mats.append(smat)
+		_weight_shadow_labels.append(slbl)
+
+		# 井口弱选中指示条
+		var arrow_mat := StandardMaterial3D.new()
+		arrow_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		arrow_mat.albedo_color = Color(0.32, 0.96, 0.92)
+		var bar_top := MeshInstance3D.new()
+		var btm := BoxMesh.new()
+		btm.size = Vector3(blk_w + 0.2, 0.18, 0.45)
+		bar_top.mesh = btm
+		bar_top.position = Vector3(wx, 12.25, 0.2)
+		bar_top.set_surface_override_material(0, arrow_mat)
+		cw_root.add_child(bar_top)
+		_well_arrow_mats.append(arrow_mat)
 
 
-func _add_floor_rail(pos: Vector3, width: float, mat: StandardMaterial3D) -> void:
-	var rail := MeshInstance3D.new()
-	var bm := BoxMesh.new()
-	bm.size = Vector3(width, 0.12, 1.6)
-	rail.mesh = bm
-	rail.position = pos
-	rail.set_surface_override_material(0, mat)
-	domino_root.add_child(rail)
-
-
-# ── 4. 缺口补齐 / 道闸改向 / 连锁状态机 ──
-
-func _apply_initial_gaps(indices: Array[int]) -> void:
-	for d in _dominoes:
-		d["state"] = DominoState.STANDING
-		d["fall_angle"] = 0.0
-		d["gap_error_flash"] = 0.0
-	for gi in indices:
-		if gi >= 0 and gi < _dominoes.size():
-			_dominoes[gi]["state"] = DominoState.GAP
-
-
-func _spawn_wave_gaps(count: int) -> void:
-	# 先全部立正，再从可达位置抽样 4~6 处缺口（保证至少左右各 1 处）
-	for d in _dominoes:
-		d["state"] = DominoState.STANDING
-		d["fall_angle"] = 0.0
-		d["gap_error_flash"] = 0.0
-	var chosen: Array[int] = []
-	var guaranteed: Array[int] = [18, 28, 60, 70, 86]
-	for g in guaranteed:
-		if chosen.size() < count and not chosen.has(g):
-			chosen.append(g)
-	var extra_cursor: int = (_wave_round * 3) % EXTRA_GAP_POOL.size()
-	while chosen.size() < count:
-		var cand: int = EXTRA_GAP_POOL[extra_cursor % EXTRA_GAP_POOL.size()]
-		extra_cursor += 1
-		if not chosen.has(cand):
-			chosen.append(cand)
-	for gi in chosen:
-		_dominoes[gi]["state"] = DominoState.GAP
-
-
-func get_domino_count() -> int:
-	return _dominoes.size()
-
-
-func get_domino_state(idx: int) -> int:
-	if idx < 0 or idx >= _dominoes.size():
-		return -1
-	return int(_dominoes[idx]["state"])
-
-
-func set_domino_gap(idx: int, is_gap: bool) -> bool:
-	if idx < 0 or idx >= _dominoes.size():
-		return false
-	_dominoes[idx]["state"] = DominoState.GAP if is_gap else DominoState.STANDING
-	_dominoes[idx]["fall_angle"] = 0.0
-	_dominoes[idx]["gap_error_flash"] = 0.0
-	_sync_all_multimeshes()
+func is_counterweight_unparryable() -> bool:
 	return true
 
 
-func get_gap_indices() -> Array[int]:
-	var out: Array[int] = []
-	for i in range(_dominoes.size()):
-		if int(_dominoes[i]["state"]) == DominoState.GAP:
-			out.append(i)
-	return out
+# ── 7. 红栓切断 / 道岔钟改道 / 14 梁崩塌 / 4t 配重砸落 / 6s 绞盘复位 ──
+
+func get_bolt_intact(idx: int) -> bool:
+	if idx < 0 or idx >= 2:
+		return false
+	return bolt_intact[idx]
 
 
-func get_gap_count() -> int:
-	return get_gap_indices().size()
+func is_well_unlocked(well_idx: int) -> bool:
+	if well_idx < 0 or well_idx >= well_unlocked.size():
+		return false
+	return well_unlocked[well_idx]
 
 
-func get_diverter_dir(gate_idx: int = 0) -> int:
-	var idx: int = clampi(gate_idx, 0, diverter_dirs.size() - 1)
-	return diverter_dirs[idx]
+func get_active_well_x() -> float:
+	return WELL_X[clampi(active_well_idx, 0, WELL_X.size() - 1)]
 
 
-## 统一设置两处道闸方向（-1 左半场 / +1 右半场）
-func set_diverters(dir: int) -> void:
-	var clean: int = -1 if dir < 0 else 1
-	diverter_dirs[0] = clean
-	diverter_dirs[1] = clean
-	_update_diverter_visuals()
+func set_active_well(well_idx: int) -> bool:
+	var clamped: int = clampi(well_idx, 0, WELL_X.size() - 1)
+	if not well_unlocked[clamped]:
+		return false
+	active_well_idx = clamped
+	_update_switch_visuals()
+	return true
 
 
-func set_diverter_gate(gate_idx: int, dir: int) -> void:
-	var idx: int = clampi(gate_idx, 0, diverter_dirs.size() - 1)
-	diverter_dirs[idx] = -1 if dir < 0 else 1
-	_update_diverter_visuals()
+func unlock_phase_2_center_well() -> void:
+	well_unlocked[1] = true
+	if _weight_lock_bars != null:
+		_weight_lock_bars.visible = false
+	_update_switch_visuals()
+	_refresh_shaft_hud()
 
 
-## Y 敲钟（0 耗蓝）实时切换两处黄铜道闸方向！
-func toggle_diverters() -> int:
-	var next_dir: int = 1 if diverter_dirs[0] < 0 else -1
-	set_diverters(next_dir)
-	diverter_switches_total += 1
+## Y 键敲响道岔钟（0 耗蓝，可预切 OR 在 0.95s 崩塌窗口内实时改道，同步吓飞 Boss 安全帽！）
+func toggle_track_switch() -> int:
+	# 顺序循环所有已解锁配重井：P1 (0 <-> 2) / P2 (0 -> 1 -> 2 -> 0)
+	var unlocked_list: Array[int] = []
+	for i in range(well_unlocked.size()):
+		if well_unlocked[i]:
+			unlocked_list.append(i)
+	var cur_pos: int = unlocked_list.find(active_well_idx)
+	var next_well: int = unlocked_list[(cur_pos + 1) % unlocked_list.size()]
+	active_well_idx = next_well
+	switch_bells_rung_total += 1
+	_bell_swing_vel = 8.5 if (next_well >= 1) else -8.5
+
+	if collapse_active or (_weight_anim_active and _weight_anim_phase == 0):
+		reroute_count_this_collapse += 1
+		if collapse_source == "boss_rivet":
+			_show_toast("反手敲钟反转！→ %s 扣扁督工！" % WELL_NAMES[next_well], Color(0.42, 1.0, 0.84))
+		else:
+			_show_toast("改道成功！→ %s！" % WELL_NAMES[next_well], Color(0.42, 0.98, 0.96))
+	else:
+		_show_toast("道岔预切：→ %s" % WELL_NAMES[next_well], Color(0.46, 0.96, 0.98))
+
 	if audio_chime != null:
-		audio_chime.play_flipper_snap()
-	var msg: String = "道闸改向：→ 右半场！" if next_dir > 0 else "道闸改向：← 左半场！"
-	_show_toast(msg, Color(0.38, 0.98, 0.94))
-	return next_dir
+		audio_chime.play_parry_ding()
+	if boss != null and is_instance_valid(boss):
+		boss.on_bell_chimed()
+	_update_switch_visuals()
+	return next_well
 
 
 func _on_player_chime_started() -> void:
-	# 防同一帧内 Input.is_action_just_pressed 与边沿检测双重触发导致道闸来回闪切
-	if _diverter_switch_cd > 0.0:
+	if _switch_bell_cd > 0.0:
 		return
-	_diverter_switch_cd = 0.12
-	toggle_diverters()
+	_switch_bell_cd = 0.08
+	toggle_track_switch()
 
 
-func _update_diverter_visuals() -> void:
-	for i in range(_diverter_arrows.size()):
-		var dir: int = diverter_dirs[i]
-		# 左箭头朝向 -X（180°），右箭头朝向 +X（0°）
-		_diverter_arrows[i].rotation.z = -0.35 if dir > 0 else (PI + 0.35)
-		if _diverter_mats[i] != null:
-			var col := Color(1.0, 0.72, 0.24) if dir > 0 else Color(0.32, 0.96, 0.98)
-			_diverter_mats[i].albedo_color = col
-			_diverter_mats[i].emission = col
-	if _rail_glow_l != null and _rail_glow_r != null:
-		var point_l: bool = diverter_dirs[0] < 0 or diverter_dirs[1] < 0
-		var point_r: bool = diverter_dirs[0] > 0 or diverter_dirs[1] > 0
-		_rail_glow_l.albedo_color = Color(0.32, 0.96, 0.98) if point_l else Color(0.24, 0.28, 0.36)
-		_rail_glow_r.albedo_color = Color(1.0, 0.74, 0.24) if point_r else Color(0.24, 0.28, 0.36)
-
-
-## 拍立指定下标缺口骨牌
-func repair_gap_at(idx: int) -> bool:
-	if idx < 0 or idx >= _dominoes.size():
-		return false
-	if int(_dominoes[idx]["state"]) != DominoState.GAP:
-		return false
-	_dominoes[idx]["state"] = DominoState.STANDING
-	_dominoes[idx]["fall_angle"] = 0.0
-	_dominoes[idx]["gap_error_flash"] = 0.0
-	gaps_repaired_total += 1
-	_spawn_spark_burst(_dominoes[idx]["pos"] + Vector3(0.0, 1.1, 0.25), Color(0.42, 0.98, 0.90), 8)
-	_spawn_world_popup("+补齐", Color(0.46, 0.98, 0.92), _dominoes[idx]["pos"] + Vector3(0.0, 2.5, 0.4))
-	if audio_chime != null:
-		audio_chime.play_bumper_pentatonic(mini(9, gaps_repaired_total % 10))
-	_sync_all_multimeshes()
-	return true
-
-
-## 拍立距世界坐标最近的一块缺口骨牌（供 X/J、D-60 吞弹、B 铁球复用）
-func repair_nearest_gap(world_pos: Vector3, max_radius: float = 2.6) -> int:
-	var best_idx: int = -1
-	var best_dist: float = max_radius
-	for i in range(_dominoes.size()):
-		if int(_dominoes[i]["state"]) != DominoState.GAP:
-			continue
-		var center: Vector3 = _dominoes[i]["pos"] + Vector3(0.0, float(_dominoes[i]["height"]) * 0.5, 0.0)
-		var d: float = Vector2(center.x - world_pos.x, center.y - world_pos.y).length()
-		if d <= best_dist:
-			best_dist = d
-			best_idx = i
-	if best_idx >= 0:
-		repair_gap_at(best_idx)
-	return best_idx
-
-
-func repair_all_gaps() -> int:
-	var repaired: int = 0
-	for i in range(_dominoes.size()):
-		if int(_dominoes[i]["state"]) == DominoState.GAP:
-			_dominoes[i]["state"] = DominoState.STANDING
-			_dominoes[i]["fall_angle"] = 0.0
-			_dominoes[i]["gap_error_flash"] = 0.0
-			repaired += 1
-	gaps_repaired_total += repaired
-	_sync_all_multimeshes()
-	return repaired
-
-
-## 引爆百连多米诺骨牌浪潮！（从首牌发射器同时点亮上左 #0 与上右 #32）
-func trigger_domino_cascade(_source_label: String = "manual") -> bool:
-	if cascade_active or _anchor_anim_active or boss.is_defeated:
-		return false
-	if _starter_hit_cd > 0.0:
-		return false
-	_starter_hit_cd = 0.35
-	cascade_active = true
-	cascade_broken_at = -1
-	cascade_fallen_count = 0
-	anchor_dropped = false
-	anchor_last_hit_boss = false
-	anchor_last_damage = 0
-	segment_hits_this_wave = 0
-	domino_reset_timer = 0.0
-	_rising_anim_active = false
-	_lower_wing_triggered = [false, false]
-	_active_pulses.clear()
-	_clear_conduit_pulses()
-	total_cascades_launched += 1
-	boss.cascade_panic_active = true
-
-	# 从首牌发射器发射双束脉冲至上左 #0 与上右 #32
-	_spawn_conduit_pulse(STARTER_POS + Vector3(0.0, 2.0, 0.2), _dominoes[0]["pos"] + Vector3(0.0, 1.0, 0.2), 0.14, 0)
-	_spawn_conduit_pulse(STARTER_POS + Vector3(0.0, 2.0, 0.2), _dominoes[32]["pos"] + Vector3(0.0, 1.0, 0.2), 0.14, 32)
-	if audio_chime != null:
-		audio_chime.play_heavy_clash_boom()
-	_on_camera_shake(0.32, 0.22)
-	_show_toast("啪咔咔咔——！百连骨牌浪潮启动！", Color(1.0, 0.90, 0.34))
-	return true
-
-
-func _enqueue_domino_fall(idx: int) -> void:
-	if idx < 0 or idx >= _dominoes.size():
+func _tick_bell_swing(delta: float) -> void:
+	if _bell_pivot == null:
 		return
-	var d: Dictionary = _dominoes[idx]
-	var st: int = int(d["state"])
-	if st == DominoState.GAP:
-		# 精准断链停在缺口处！红闪 + 弹窗提示补牌！
-		cascade_broken_at = idx
-		d["gap_error_flash"] = 2.4
-		_spawn_world_popup("缺口断链！用 X/J 拍立", Color(1.0, 0.38, 0.22), d["pos"] + Vector3(0.0, 2.6, 0.5))
-		_spawn_spark_burst(d["pos"] + Vector3(0.0, 1.1, 0.3), Color(1.0, 0.34, 0.20), 10)
-		_show_toast("骨牌链断在第 %d 块缺口处！用 X/J 拍立补齐！" % (idx + 1), Color(1.0, 0.44, 0.26))
-		if audio_chime != null:
-			audio_chime.play_guard_break_clack()
-		return
-	if st != DominoState.STANDING:
-		return
-	d["state"] = DominoState.FALLING
-	cascade_fallen_count += 1
-	_play_domino_clack(int(d["chain_step"]))
-	_active_pulses.append({"idx": idx, "timer": STEP_DELAY})
-	_check_domino_segment_hit_boss(d)
+	var spring_acc: float = -28.0 * _bell_swing_angle - 4.2 * _bell_swing_vel
+	_bell_swing_vel += spring_acc * delta
+	_bell_swing_angle += _bell_swing_vel * delta
+	_bell_pivot.rotation.z = _bell_swing_angle
 
 
-func _tick_cascade(delta: float) -> void:
-	# 更新倒落动画角度（独立平滑旋转，100% 确定性不卡模）
-	for d in _dominoes:
-		if int(d["state"]) == DominoState.FALLING:
-			var ang: float = float(d["fall_angle"]) + delta * 11.5
-			if ang >= 1.24:
-				d["fall_angle"] = 1.24
-				d["state"] = DominoState.DOWN
-			else:
-				d["fall_angle"] = ang
-
-	if not cascade_active:
-		return
-
-	var i: int = _active_pulses.size() - 1
-	while i >= 0:
-		var pulse: Dictionary = _active_pulses[i]
-		pulse["timer"] = float(pulse["timer"]) - delta
-		if float(pulse["timer"]) <= 0.0:
-			var cur_idx: int = int(pulse["idx"])
-			_active_pulses.remove_at(i)
-			_advance_from_domino(cur_idx)
+func _update_switch_visuals() -> void:
+	var target_x: float = get_active_well_x()
+	if _switch_pointer != null:
+		var ang: float = clampf((target_x - BELL_POS.x) / 10.0, -0.68, 0.68)
+		_switch_pointer.rotation.z = ang
+	for i in range(_well_arrow_mats.size()):
+		if not well_unlocked[i]:
+			_well_arrow_mats[i].albedo_color = Color(0.24, 0.22, 0.22)
+		elif i == active_well_idx:
+			_well_arrow_mats[i].albedo_color = Color(1.0, 0.86, 0.24)
 		else:
-			_active_pulses[i] = pulse
-		i -= 1
-
-	# 所有脉冲与导流球都跑完且未触发锚牌（通常说明断在缺口）→ 启动 4.5s 自动重立！
-	if _active_pulses.is_empty() and _conduit_pulses.is_empty() and not _anchor_anim_active and domino_reset_timer <= 0.0:
-		if anchor_dropped or cascade_broken_at >= 0:
-			domino_reset_timer = AUTO_RESET_DELAY
-			boss.cascade_panic_active = false
-			cascade_active = false
+			_well_arrow_mats[i].albedo_color = Color(0.28, 0.36, 0.42)
 
 
-func _advance_from_domino(cur_idx: int) -> void:
-	# 1. 上左翼终点 #31 → 实时读取左道闸 D0 方向决定导向哪条底层轨！
-	if cur_idx == 31:
-		var dir0: int = diverter_dirs[0]
-		var target_idx: int = 64 if dir0 < 0 else 80
-		_spawn_conduit_pulse(_dominoes[31]["pos"] + Vector3(0.0, 1.0, 0.2), _dominoes[target_idx]["pos"] + Vector3(0.0, 1.0, 0.2), CROSS_CHUTE_DELAY, target_idx)
-		return
-	# 2. 上右翼终点 #63 → 实时读取右道闸 D1 方向决定导向哪条底层轨！
-	if cur_idx == 63:
-		var dir1: int = diverter_dirs[1]
-		var target_idx: int = 64 if dir1 < 0 else 80
-		_spawn_conduit_pulse(_dominoes[63]["pos"] + Vector3(0.0, 1.0, 0.2), _dominoes[target_idx]["pos"] + Vector3(0.0, 1.0, 0.2), CROSS_CHUTE_DELAY, target_idx)
-		return
-	# 3. 下左攻击轨终点 #79 → 轰击左半场 4 吨锚牌！
-	if cur_idx == 79:
-		_trigger_anchor_slam(-1)
-		return
-	# 4. 下右攻击轨终点 #95 → 轰击右半场 4 吨锚牌！
-	if cur_idx == 95:
-		_trigger_anchor_slam(1)
-		return
+## 剪断左(0)或右(1)红色剪切栓，启动 14 根黄铜剪切梁顺序崩塌 + 0.95s 改道窗口！
+func cut_shear_bolt(bolt_idx: int, source: String = "player_whip") -> bool:
+	if bolt_idx < 0 or bolt_idx >= 2:
+		return false
+	if not bolt_intact[bolt_idx]:
+		return false
+	if collapse_active or _weight_anim_active or (boss != null and boss.is_defeated):
+		return false
 
-	var next_list: Array = _dominoes[cur_idx]["next"]
-	for nxt in next_list:
-		_enqueue_domino_fall(int(nxt))
+	bolt_intact[bolt_idx] = false
+	_bolt_nodes[bolt_idx].visible = false
+	collapse_active = true
+	collapse_dir = 1 if bolt_idx == 0 else -1
+	collapse_source = source
+	reroute_window_timer = REROUTE_WINDOW_SEC
+	reroute_count_this_collapse = 0
+	total_collapses_triggered += 1
+	weight_dropped = false
+	last_drop_hit_boss = false
+	last_drop_damage = 0
+	winch_reset_timer = 0.0
+	_beam_tip_queue_cursor = 0
+	_beam_step_timer = 0.0
+	_beam_tips_done = false
+	if boss != null:
+		boss.panic_active = true
 
+	_spawn_spark_burst(BOLT_POSITIONS[bolt_idx], Color(1.0, 0.46, 0.16), 16)
+	_spawn_world_popup("红栓崩断！", Color(1.0, 0.42, 0.20), BOLT_POSITIONS[bolt_idx] + Vector3(0.0, 1.0, 0.5))
 
-func _spawn_conduit_pulse(from_p: Vector3, to_p: Vector3, dur: float, target_idx: int) -> void:
-	var ball := MeshInstance3D.new()
-	var sph := SphereMesh.new()
-	sph.radius = 0.34
-	sph.height = 0.68
-	ball.mesh = sph
-	var mat := StandardMaterial3D.new()
-	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	mat.albedo_color = Color(1.0, 0.90, 0.28)
-	ball.set_surface_override_material(0, mat)
-	ball.position = from_p
-	domino_root.add_child(ball)
-	_conduit_pulses.append({
-		"from": from_p,
-		"to": to_p,
-		"t": 0.0,
-		"dur": dur,
-		"target_idx": target_idx,
-		"mesh": ball,
-	})
-
-
-func _tick_conduit_pulses(delta: float) -> void:
-	var i: int = _conduit_pulses.size() - 1
-	while i >= 0:
-		var cp: Dictionary = _conduit_pulses[i]
-		cp["t"] = float(cp["t"]) + delta
-		var ratio: float = clampf(float(cp["t"]) / maxf(0.01, float(cp["dur"])), 0.0, 1.0)
-		var mesh := cp["mesh"] as MeshInstance3D
-		if mesh != null and is_instance_valid(mesh):
-			var arc_y: float = sin(ratio * PI) * 1.4
-			mesh.position = (cp["from"] as Vector3).lerp(cp["to"] as Vector3, ratio) + Vector3(0.0, arc_y, 0.0)
-		if ratio >= 1.0:
-			var target_idx: int = int(cp["target_idx"])
-			if mesh != null and is_instance_valid(mesh):
-				mesh.queue_free()
-			_conduit_pulses.remove_at(i)
-			# 下层轨若已被另一翼提前触发，只炸一团金火花增压，不重复起链！
-			if target_idx == 64:
-				if not _lower_wing_triggered[0]:
-					_lower_wing_triggered[0] = true
-					_enqueue_domino_fall(64)
-				else:
-					_spawn_spark_burst(_dominoes[64]["pos"] + Vector3(0.0, 1.2, 0.3), Color(1.0, 0.92, 0.34), 8)
-			elif target_idx == 80:
-				if not _lower_wing_triggered[1]:
-					_lower_wing_triggered[1] = true
-					_enqueue_domino_fall(80)
-				else:
-					_spawn_spark_burst(_dominoes[80]["pos"] + Vector3(0.0, 1.2, 0.3), Color(1.0, 0.92, 0.34), 8)
-			else:
-				_enqueue_domino_fall(target_idx)
-		else:
-			_conduit_pulses[i] = cp
-		i -= 1
-
-
-func _clear_conduit_pulses() -> void:
-	for cp in _conduit_pulses:
-		var m := cp.get("mesh") as Node
-		if m != null and is_instance_valid(m):
-			m.queue_free()
-	_conduit_pulses.clear()
-
-
-func _check_domino_segment_hit_boss(d: Dictionary) -> void:
-	if boss == null or boss.is_defeated or segment_hits_this_wave >= SEGMENT_CHIP_CAP or _segment_hit_cd > 0.0:
-		return
-	var dpos: Vector3 = d["pos"]
-	if dpos.y > 2.4:
-		return
-	if absf(dpos.x - boss.global_position.x) <= 1.8:
-		segment_hits_this_wave += 1
-		_segment_hit_cd = 0.25
-		boss.take_damage(SEGMENT_CHIP_DAMAGE, Vector3(float(d["fall_dir"]), 0.0, 0.0), false, true, &"domino_segment")
-		_spawn_spark_burst(boss.global_position + Vector3(0.0, 1.4, 0.35), Color(1.0, 0.86, 0.28), 8)
-
-
-# ── 5. 4 吨黑曜锚牌下砸结算 ──
-
-func _trigger_anchor_slam(side: int) -> void:
-	if _anchor_anim_active or anchor_dropped:
-		return
-	anchor_dropped = true
-	anchor_last_side = side
-	_anchor_target_side = side
-	_anchor_anim_active = true
-	_anchor_anim_phase = 0
-	_anchor_anim_timer = 0.24
-	# 若 Boss 恰好在该半场，锚牌沿着顶轨精准对准他砸下！
-	var boss_in_side: bool = (side < 0 and boss.global_position.x <= 1.0) or (side > 0 and boss.global_position.x >= -1.0)
-	if boss_in_side:
-		_anchor_target_x = clampf(boss.global_position.x, -12.0 if side < 0 else 3.2, -3.2 if side < 0 else 12.0)
+	# 若是 Boss 自己射断红栓，Boss 会企图把配重引向玩家当前所在井位！逼玩家按 Y 反转砸 Boss！
+	if source == "boss_rivet":
+		boss_bolt_triggers_total += 1
+		var target_well: int = _pick_well_closest_to_x(player.global_position.x)
+		active_well_idx = target_well
+		_update_switch_visuals()
+		_show_toast("Boss 打断红栓想砸你！快按 Y (0.95s 窗) 反转扣扁它！", Color(1.0, 0.36, 0.20))
 	else:
-		_anchor_target_x = -6.8 if side < 0 else 6.8
+		_show_toast("剪切梁连锁崩塌！0.95s 内可按 Y 切换落井（4t 不可弹反！）", Color(1.0, 0.88, 0.30))
+
+	if audio_chime != null:
+		audio_chime.play_iron_clang()
+	_on_camera_shake(0.28, 0.18)
+	return true
 
 
-func _tick_anchor_animation(delta: float) -> void:
-	if not _anchor_anim_active or _anchor_node == null:
+func _pick_well_closest_to_x(x_pos: float) -> int:
+	var best_i: int = 0
+	var best_d: float = 999.0
+	for i in range(3):
+		if not well_unlocked[i]:
+			continue
+		var d: float = absf(x_pos - WELL_X[i])
+		if d < best_d:
+			best_d = d
+			best_i = i
+	return best_i
+
+
+func _tick_beam_collapse(delta: float) -> void:
+	# 推进已倾倒黄铜梁的旋转动画
+	for i in range(_beam_nodes.size()):
+		if _beam_states[i] == BeamState.TIPPING:
+			var ang: float = _beam_angles[i] + delta * 10.5
+			if ang >= 1.24:
+				ang = 1.24
+				_beam_states[i] = BeamState.DOWN
+			_beam_angles[i] = ang
+			_beam_nodes[i].rotation.z = -float(collapse_dir) * ang
+
+	if not collapse_active:
 		return
-	_anchor_anim_timer -= delta
-	match _anchor_anim_phase:
-		0: # 滑向目标半场上方
-			_anchor_node.position.x = lerpf(_anchor_node.position.x, _anchor_target_x, minf(1.0, delta * 14.0))
-			_anchor_node.position.y = lerpf(_anchor_node.position.y, 6.2, minf(1.0, delta * 10.0))
-			if _anchor_anim_timer <= 0.0:
-				_anchor_node.position.x = _anchor_target_x
-				_anchor_anim_phase = 1
-				_anchor_anim_timer = 0.18
-		1: # 4 吨重砸落地！
-			var frac: float = clampf(1.0 - _anchor_anim_timer / 0.18, 0.0, 1.0)
-			_anchor_node.position.y = lerpf(6.2, 0.0, frac * frac)
-			if _anchor_anim_timer <= 0.0:
-				_anchor_node.position.y = 0.0
-				_resolve_anchor_impact()
-				_anchor_anim_phase = 2
-				_anchor_anim_timer = 1.15
-		2: # 压在地板/Boss 身上一瞬余震
-			if _anchor_anim_timer <= 0.0:
-				_anchor_anim_phase = 3
-				_anchor_anim_timer = 0.55
-		3: # 吊回中央上方待命
-			_anchor_node.position = _anchor_node.position.lerp(ANCHOR_HOME_POS, minf(1.0, delta * 6.5))
-			if _anchor_anim_timer <= 0.0:
-				_anchor_node.position = ANCHOR_HOME_POS
-				_anchor_anim_active = false
-				cascade_active = false
-				boss.cascade_panic_active = false
-				domino_reset_timer = AUTO_RESET_DELAY
+
+	if reroute_window_timer > 0.0:
+		reroute_window_timer = maxf(0.0, reroute_window_timer - delta)
+
+	if not _beam_tips_done:
+		_beam_step_timer -= delta
+		if _beam_step_timer <= 0.0:
+			var beam_idx: int = _beam_tip_queue_cursor if collapse_dir > 0 else (BEAM_COUNT - 1 - _beam_tip_queue_cursor)
+			if _beam_tip_queue_cursor < BEAM_COUNT:
+				_beam_states[beam_idx] = BeamState.TIPPING
+				_play_beam_clang(_beam_tip_queue_cursor)
+				_spawn_spark_burst(_beam_nodes[beam_idx].global_position + Vector3(0.0, 1.1, 0.45), Color(1.0, 0.88, 0.30), 6)
+				_beam_tip_queue_cursor += 1
+				_beam_step_timer = BEAM_STEP_DELAY
+			else:
+				_beam_tips_done = true
+				# 所有 14 根剪切梁顺序倾倒完毕，等到改道窗走完立刻启动气压释放 4t 配重！
+	elif reroute_window_timer <= 0.0 and not _weight_anim_active:
+		collapse_active = false
+		_start_weight_drop(active_well_idx)
 
 
-func _resolve_anchor_impact() -> void:
-	_spawn_spark_burst(Vector3(_anchor_target_x, 0.5, 0.5), Color(1.0, 0.88, 0.28), 22)
-	_on_camera_shake(0.58, 0.36)
+func _start_weight_drop(well_idx: int) -> void:
+	_dropping_well_idx = clampi(well_idx, 0, 2)
+	last_drop_well_idx = _dropping_well_idx
+	_weight_anim_active = true
+	_weight_anim_phase = 0
+	_weight_anim_timer = PNEUMATIC_TELEGRAPH_SEC
+	if audio_chime != null:
+		audio_chime.play_beetle_steam_chug()
+
+
+func _tick_weight_animation(delta: float) -> void:
+	if not _weight_anim_active:
+		return
+	_weight_anim_timer -= delta
+	var wnode: Node3D = _weight_nodes[_dropping_well_idx]
+	match _weight_anim_phase:
+		0: # 气压释放预警
+			if _weight_anim_timer <= 0.0:
+				_weight_anim_phase = 1
+				_weight_anim_timer = WEIGHT_DROP_SEC
+		1: # 4t 块高速砸落
+			var frac: float = clampf(1.0 - _weight_anim_timer / WEIGHT_DROP_SEC, 0.0, 1.0)
+			wnode.position.y = lerpf(WEIGHT_HOME_Y, 0.0, frac * frac)
+			if _weight_anim_timer <= 0.0:
+				wnode.position.y = 0.0
+				_resolve_weight_impact(_dropping_well_idx)
+				_weight_anim_phase = 2
+				_weight_anim_timer = WEIGHT_DWELL_SEC
+		2: # 压底停留
+			if _weight_anim_timer <= 0.0:
+				_weight_anim_phase = 3
+				_weight_anim_timer = 1.0
+				winch_reset_timer = WEIGHT_WINCH_RESET_SEC
+		3: # 绞盘升回原位
+			var frac2: float = clampf(1.0 - _weight_anim_timer / 1.0, 0.0, 1.0)
+			wnode.position.y = lerpf(0.0, WEIGHT_HOME_Y, frac2)
+			if _weight_anim_timer <= 0.0:
+				wnode.position.y = WEIGHT_HOME_Y
+				_weight_anim_active = false
+				if boss != null:
+					boss.panic_active = false
+
+
+func _resolve_weight_impact(well_idx: int) -> void:
+	weight_dropped = true
+	var wx: float = WELL_X[well_idx]
+	var is_center: bool = (well_idx == 1)
+	_spawn_spark_burst(Vector3(wx, 0.4, 0.6), Color(1.0, 0.84, 0.22), 20)
+	_on_camera_shake(0.58, 0.34)
 	if audio_chime != null:
 		audio_chime.play_heavy_clash_boom()
+
+	# 诚实物理：4t 配重显式不可弹反！若玩家硬站井下即使按了 LB/B+LB 也拒绝弹反并轻擦 1 HP 推开不卡模！
+	var half_hit_w: float = 1.95 if is_center else 1.75
+	if player != null and absf(player.global_position.x - wx) <= half_hit_w and player.global_position.y <= 3.6:
+		var tried_parry: bool = (player._parry_window_timer > 0.0 or player.current_state == EevoPlayer.MoveState.BELL_TUCK)
+		if tried_parry:
+			player_parry_rejected_by_weight = true
+			if audio_chime != null:
+				audio_chime.play_guard_break_clack()
+			_show_toast("4t 配重不可弹反！请闪开或提前敲 Y 改道！", Color(1.0, 0.28, 0.22))
+		else:
+			_show_toast("被 4t 配重擦中！注意红黑警示阴影！", Color(1.0, 0.42, 0.26))
+		var push_x: float = -1.0 if player.global_position.x <= wx else 1.0
+		player.take_damage(1, Vector3(push_x, 0.65, 0.0), &"unparryable_weight")
+		player.global_position.x = wx + push_x * (half_hit_w + 0.85)
+
+	# Boss 判定（边井 16 HP / P2 中井 18 HP + 2.0s 压扁眩晕！）
+	var hit_boss: bool = false
+	var boss_reach: float = 2.75 if is_center else 2.55
+	if boss != null and not boss.is_defeated and absf(boss.global_position.x - wx) <= boss_reach:
+		hit_boss = boss.apply_weight_slam(is_center)
+		last_drop_damage = BossDomino.WEIGHT_CENTER_DAMAGE if is_center else BossDomino.WEIGHT_SIDE_DAMAGE
+	else:
+		last_drop_damage = 0
+		_spawn_world_popup("落空！留意督工位置", Color(0.96, 0.82, 0.42), Vector3(wx, 4.0, 0.5))
+
+	last_drop_hit_boss = hit_boss
+	if hit_boss and audio_chime != null:
 		audio_chime.play_jackpot_chime()
 
-	# D-06：若玩家正巧站在锚牌底下，零伤害温柔弹起方便立刻接 X/J 连斩！
-	if player != null and absf(player.global_position.x - _anchor_target_x) <= 2.4 and player.global_position.y <= 3.6:
-		player.velocity.y = maxf(player.velocity.y, 11.2)
 
-	var hit_boss: bool = false
-	if boss != null and not boss.is_defeated:
-		var in_half: bool = (_anchor_target_side < 0 and boss.global_position.x <= 1.0) or (_anchor_target_side > 0 and boss.global_position.x >= -1.0)
-		if in_half:
-			hit_boss = boss.apply_anchor_slam(ANCHOR_DAMAGE, ANCHOR_STUN_SEC)
-	anchor_last_hit_boss = hit_boss
-	anchor_last_damage = ANCHOR_DAMAGE if hit_boss else 0
-	if not hit_boss:
-		_spawn_world_popup("砸偏啦！敲 Y 改向", Color(0.96, 0.84, 0.42), Vector3(_anchor_target_x, 4.2, 0.5))
-		_show_toast("4 吨锚牌砸空啦！下次敲 Y 把道闸改向 Boss 所在半场（无惩罚，4.5s 自动重立！）", Color(0.96, 0.86, 0.44))
+func _update_danger_shadows() -> void:
+	var warn_active: bool = collapse_active or (_weight_anim_active and _weight_anim_phase <= 1)
+	var target_well: int = _dropping_well_idx if _weight_anim_active else active_well_idx
+	var pulse: float = 0.5 + 0.5 * sin(_anim_time * 24.0)
+	for i in range(3):
+		var is_danger: bool = warn_active and i == target_well
+		if is_danger:
+			# 醒目红黑闪烁不可弹反警示阴影
+			_weight_shadow_mats[i].albedo_color = Color(0.96, 0.10, 0.10, 0.55 + 0.35 * pulse) if (int(_anim_time * 12.0) % 2 == 0) else Color(0.08, 0.06, 0.06, 0.78)
+			_weight_shadow_labels[i].visible = true
+		elif i == active_well_idx and well_unlocked[i]:
+			_weight_shadow_mats[i].albedo_color = Color(0.98, 0.78, 0.18, 0.24)
+			_weight_shadow_labels[i].visible = false
+		else:
+			_weight_shadow_mats[i].albedo_color = Color(0.18, 0.14, 0.14, 0.12)
+			_weight_shadow_labels[i].visible = false
 
 
-# ── 6. 倒完 4.5s 自动“哗啦”整齐重立 ──
-
-func _tick_auto_reset(delta: float) -> void:
-	if _rising_anim_active:
-		_rising_anim_timer -= delta
-		var t: float = clampf(1.0 - _rising_anim_timer / 0.45, 0.0, 1.0)
-		for d in _dominoes:
-			if int(d["state"]) == DominoState.RESETTING:
-				d["fall_angle"] = lerpf(1.24, 0.0, t)
-		if _rising_anim_timer <= 0.0:
-			_rising_anim_active = false
-			if not boss.is_defeated:
-				_wave_round += 1
-				_spawn_wave_gaps(5)
-				_sync_all_multimeshes()
-				_show_toast("哗啦——！96 块骨牌整齐重立！补齐新缺口准备下一波！", Color(0.56, 0.96, 0.90))
-			else:
-				for d in _dominoes:
-					d["state"] = DominoState.STANDING
-					d["fall_angle"] = 0.0
-				_sync_all_multimeshes()
+func _tick_winch_reset(delta: float) -> void:
+	if winch_reset_timer <= 0.0:
 		return
-
-	if domino_reset_timer > 0.0:
-		domino_reset_timer = maxf(0.0, domino_reset_timer - delta)
-		if domino_reset_timer <= 0.0 and not boss.is_defeated:
-			_begin_domino_rise_reset()
-
-
-func _begin_domino_rise_reset() -> void:
-	_rising_anim_active = true
-	_rising_anim_timer = 0.45
-	cascade_broken_at = -1
-	anchor_dropped = false
-	for d in _dominoes:
-		if int(d["state"]) == DominoState.DOWN or int(d["state"]) == DominoState.FALLING:
-			d["state"] = DominoState.RESETTING
+	winch_reset_timer = maxf(0.0, winch_reset_timer - delta)
+	if winch_reset_timer <= 0.0 and (boss == null or not boss.is_defeated):
+		reset_shaft_mechanism()
+		_show_toast("绞盘复位完成！14 梁与双红栓重新就位！", Color(0.56, 0.96, 0.92))
 
 
-func force_reset_dominos(spawn_gaps: bool = true) -> void:
-	cascade_active = false
-	cascade_broken_at = -1
-	cascade_fallen_count = 0
-	anchor_dropped = false
-	anchor_last_side = 0
-	anchor_last_hit_boss = false
-	anchor_last_damage = 0
-	segment_hits_this_wave = 0
-	domino_reset_timer = 0.0
-	_rising_anim_active = false
-	_anchor_anim_active = false
-	_lower_wing_triggered = [false, false]
-	_active_pulses.clear()
-	_clear_conduit_pulses()
-	if _anchor_node != null:
-		_anchor_node.position = ANCHOR_HOME_POS
-	if spawn_gaps:
-		_apply_initial_gaps(DEFAULT_GAP_INDICES)
-	else:
-		for d in _dominoes:
-			d["state"] = DominoState.STANDING
-			d["fall_angle"] = 0.0
-			d["gap_error_flash"] = 0.0
-	_sync_all_multimeshes()
+func reset_shaft_mechanism() -> void:
+	collapse_active = false
+	collapse_source = ""
+	reroute_window_timer = 0.0
+	reroute_count_this_collapse = 0
+	_beam_tips_done = false
+	_beam_tip_queue_cursor = 0
+	_weight_anim_active = false
+	winch_reset_timer = 0.0
+	weight_dropped = false
+	if boss != null:
+		boss.panic_active = false
+	for i in range(BEAM_COUNT):
+		_beam_states[i] = BeamState.UPRIGHT
+		_beam_angles[i] = 0.0
+		_beam_nodes[i].rotation.z = 0.0
+	for b in range(2):
+		bolt_intact[b] = true
+		_bolt_nodes[b].visible = true
+	for w in range(3):
+		_weight_nodes[w].position.y = WEIGHT_HOME_Y
 
 
-# ── 7. 玩家 X/J 拍立补牌 / B 铁球砸首牌 / D-60 吞弹补远端缺口 ──
+# ── 8. 玩家 X/J 砍栓 / D-60 远狙红栓 / Boss 自己射栓触发 ──
 
-func _check_player_whip_interactions() -> void:
+func _check_player_whip_bolt_cuts() -> void:
 	if player == null:
 		return
 	var cur_cd: float = float(player._attack_cooldown)
@@ -1190,78 +1082,82 @@ func _check_player_whip_interactions() -> void:
 	elif (Input.is_action_pressed(&"move_down") or aim_2d.y < -0.5) and not player.is_on_floor():
 		whip_center = player.global_position + Vector3(0.0, -1.1, 0.0)
 
-	# 1. X/J 挥鞭拍立缺口骨牌！
-	var fixed_idx: int = repair_nearest_gap(whip_center, 2.75)
-	if fixed_idx >= 0:
-		player._refill_normal_energy(8.0)
-
-	# 2. 若已补齐全部缺口，X/J 挥打中央首牌发射器亦可顺手推倒！
-	if absf(whip_center.x - STARTER_POS.x) <= 1.85 and absf(whip_center.y - 1.2) <= 1.85:
-		if get_gap_count() == 0:
-			trigger_domino_cascade("whip")
-		else:
-			_show_toast("还差 %d 处青金缺口（用 X/J 拍立）！强行 B 铁球砸会断在缺口处" % get_gap_count(), Color(1.0, 0.78, 0.30))
+	for i in range(2):
+		if not bolt_intact[i]:
+			continue
+		if Vector2(whip_center.x - BOLT_POSITIONS[i].x, whip_center.y - BOLT_POSITIONS[i].y).length() <= 2.35:
+			cut_shear_bolt(i, "player_whip")
+			break
 
 
-func _check_player_iron_ball_interactions() -> void:
-	if player == null:
-		return
-	var is_iron: bool = player.current_state == EevoPlayer.MoveState.IRON_BALL or player.current_state == EevoPlayer.MoveState.IRON_JET
-	if not is_iron or player.velocity.length() < 4.5:
-		return
-	# 黑铁球滚过缺口也能顺手扶立骨牌！
-	repair_nearest_gap(player.global_position, 1.8)
-	# 黑铁球重砸中央首牌发射器 → 直接引爆百连倒！
-	if absf(player.global_position.x - STARTER_POS.x) <= 1.45 and player.global_position.y <= 2.7:
-		trigger_domino_cascade("iron_ball")
-
-
-func _check_reflected_projectiles() -> void:
+func _check_projectile_bolt_hits() -> void:
 	for node in get_tree().get_nodes_in_group(&"enemy_projectiles"):
 		var proj := node as EnemyProjectile
-		if proj == null or not is_instance_valid(proj) or not proj.is_player_reflected:
+		if proj == null or not is_instance_valid(proj) or proj.is_queued_for_deletion():
 			continue
-		# D-60 吞弹反吐飞过缺口 → 远程补齐！
-		var fixed_idx: int = repair_nearest_gap(proj.global_position, 1.85)
-		if fixed_idx >= 0:
-			proj.queue_free()
-			continue
-		# 命中中央首牌发射器 → 远程引爆百连倒！
-		if absf(proj.global_position.x - STARTER_POS.x) <= 1.35 and proj.global_position.y <= 2.6:
-			trigger_domino_cascade("swallow_shot")
-			proj.queue_free()
+		if proj.is_player_reflected:
+			# D-60 吞弹反吐远程崩断红栓！
+			for i in range(2):
+				if bolt_intact[i] and Vector2(proj.global_position.x - BOLT_POSITIONS[i].x, proj.global_position.y - BOLT_POSITIONS[i].y).length() <= 1.40:
+					cut_shear_bolt(i, "player_d60")
+					proj.queue_free()
+					break
+		elif bool(proj.get_meta("targets_bolt_idx", -1) >= 0):
+			var target_b: int = int(proj.get_meta("targets_bolt_idx", -1))
+			if target_b >= 0 and target_b < 2 and bolt_intact[target_b]:
+				if Vector2(proj.global_position.x - BOLT_POSITIONS[target_b].x, proj.global_position.y - BOLT_POSITIONS[target_b].y).length() <= 0.90:
+					cut_shear_bolt(target_b, "boss_rivet")
+					proj.queue_free()
 
 
-func _on_boss_knock_dominos(impact_x: float, count: int) -> void:
-	if get_gap_count() >= MAX_GAPS:
+func _sync_boss_bolt_context() -> void:
+	if boss != null:
+		boss.set_bolt_context(bolt_intact[0], bolt_intact[1], BOLT_POSITIONS[0], BOLT_POSITIONS[1])
+
+
+# ── 9. Boss 招式回调 ──
+
+func _on_boss_swing_hit_check(center: Vector3, half_extents: Vector2) -> void:
+	if player == null:
 		return
-	var candidates: Array[int] = []
-	for i in range(64, TOTAL_DOMINOES):
-		if int(_dominoes[i]["state"]) == DominoState.STANDING:
-			candidates.append(i)
-	candidates.sort_custom(func(a: int, b: int) -> bool:
-		var da: float = absf(_dominoes[a]["pos"].x - impact_x)
-		var db: float = absf(_dominoes[b]["pos"].x - impact_x)
-		return da < db
-	)
-	var knocked: int = 0
-	for ci in candidates:
-		if knocked >= count or get_gap_count() >= MAX_GAPS:
-			break
-		_dominoes[ci]["state"] = DominoState.GAP
-		_dominoes[ci]["fall_angle"] = 0.0
-		_spawn_spark_burst(_dominoes[ci]["pos"] + Vector3(0.0, 1.1, 0.35), Color(1.0, 0.56, 0.22), 8)
-		knocked += 1
-	if knocked > 0:
-		_sync_all_multimeshes()
-		_show_toast("工头砸塌了 %d 块骨牌！快用 X/J 拍立补齐！" % knocked, Color(1.0, 0.62, 0.26))
+	if absf(player.global_position.x - center.x) <= half_extents.x + 0.35 and absf(player.global_position.y - center.y) <= half_extents.y + 0.62:
+		if player._parry_window_timer <= 0.0:
+			var push_x: float = signf(player.global_position.x - boss.global_position.x)
+			if absf(push_x) < 0.1:
+				push_x = -1.0
+			player.take_damage(1, Vector3(push_x, 0.45, 0.0), &"rivet_swing")
 
 
-func _on_boss_hit_starter() -> void:
-	trigger_domino_cascade("boss_heavy_parry")
+func _on_mortar_target_marked(land_x: float) -> void:
+	var marker := MeshInstance3D.new()
+	var rm := CylinderMesh.new()
+	rm.top_radius = 0.72
+	rm.bottom_radius = 0.72
+	rm.height = 0.08
+	marker.mesh = rm
+	var mat := StandardMaterial3D.new()
+	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	mat.albedo_color = Color(1.0, 0.36, 0.16, 0.68)
+	marker.set_surface_override_material(0, mat)
+	cw_root.add_child(marker)
+	marker.global_position = Vector3(land_x, 0.06, 0.35)
+	var tw := create_tween()
+	tw.tween_property(mat, "albedo_color:a", 0.0, 0.96)
+	tw.tween_callback(marker.queue_free)
 
 
-# ── 8. 单向栈桥 / 氛围齿轮 / 五音木块音库 ──
+func _on_boss_steam_drop(boss_pos: Vector3, is_p2: bool) -> void:
+	_spawn_spark_burst(boss_pos + Vector3(0.0, 0.25, 0.4), Color(0.86, 0.94, 1.0), 14)
+	if is_p2:
+		_on_camera_shake(0.35, 0.22)
+
+
+func _on_boss_skid_settled(boss_pos: Vector3, hit_wall: bool, _dmg: int) -> void:
+	_spawn_spark_burst(boss_pos + Vector3(0.0, 1.0, 0.5), Color(1.0, 0.76, 0.20), 18 if hit_wall else 12)
+
+
+# ── 10. 单向钢格栅栈桥与升调金属 TING-TING-CLANG 音库 ──
 
 func _build_oneway_platforms() -> void:
 	if oneway_root == null:
@@ -1269,9 +1165,9 @@ func _build_oneway_platforms() -> void:
 	_oneway_bodies.clear()
 	var deck_mat := StandardMaterial3D.new()
 	deck_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	deck_mat.albedo_color = Color(0.56, 0.44, 0.26, 0.80)
-	deck_mat.metallic = 0.55
-	deck_mat.roughness = 0.40
+	deck_mat.albedo_color = Color(0.42, 0.34, 0.24, 0.86)
+	deck_mat.metallic = 0.68
+	deck_mat.roughness = 0.38
 
 	for spec in ONEWAY_SPECS:
 		var pos: Vector3 = spec["pos"]
@@ -1299,8 +1195,6 @@ func _build_oneway_platforms() -> void:
 		_oneway_bodies.append({
 			"col": col,
 			"top_y": pos.y + sz.y * 0.5,
-			"half_w": sz.x * 0.5,
-			"cx": pos.x,
 		})
 
 
@@ -1312,101 +1206,17 @@ func _update_oneway_platforms() -> void:
 	for info in _oneway_bodies:
 		var col := info["col"] as CollisionShape3D
 		var top_y: float = float(info["top_y"])
-		var allow_solid: bool = (foot_y >= top_y - 0.16) and (player.velocity.y <= 0.8) and not drop_through
 		if col != null:
-			col.disabled = not allow_solid
+			col.disabled = not ((foot_y >= top_y - 0.16) and (player.velocity.y <= 0.8) and not drop_through)
 
 
-func _build_hall_decor() -> void:
-	if decor_root == null:
-		return
-	# 巨大鎏金背景拱环与缓慢旋转的钟表齿轮，呈现温暖阳光长廊纵深！
-	var brass_bg := StandardMaterial3D.new()
-	brass_bg.albedo_color = Color(0.56, 0.42, 0.22)
-	brass_bg.metallic = 0.70
-	brass_bg.roughness = 0.42
-
-	var sunbeam_mat := StandardMaterial3D.new()
-	sunbeam_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	sunbeam_mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
-	sunbeam_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	sunbeam_mat.albedo_color = Color(1.0, 0.88, 0.56, 0.10)
-
-	for sx in [-10.0, 0.0, 10.0]:
-		var beam := MeshInstance3D.new()
-		var bm := BoxMesh.new()
-		bm.size = Vector3(3.2, 22.0, 0.1)
-		beam.mesh = bm
-		beam.position = Vector3(sx, 10.5, -3.5)
-		beam.rotation.z = -0.18
-		beam.set_surface_override_material(0, sunbeam_mat)
-		decor_root.add_child(beam)
-
-	_gear_nodes.clear()
-	_gear_speeds.clear()
-	var gear_specs: Array[Dictionary] = [
-		{"pos": Vector3(-12.0, 14.5, -4.6), "r": 3.4, "spd": 0.18},
-		{"pos": Vector3(0.0, 13.8, -5.2), "r": 5.0, "spd": -0.12},
-		{"pos": Vector3(12.0, 14.5, -4.6), "r": 3.4, "spd": 0.20},
-	]
-	for gs in gear_specs:
-		var pivot := Node3D.new()
-		pivot.position = gs["pos"]
-		var ring := MeshInstance3D.new()
-		var tm := TorusMesh.new()
-		var r: float = float(gs["r"])
-		tm.inner_radius = r * 0.86
-		tm.outer_radius = r
-		tm.rings = 32
-		tm.ring_segments = 8
-		ring.mesh = tm
-		ring.rotation.x = PI * 0.5
-		ring.set_surface_override_material(0, brass_bg)
-		pivot.add_child(ring)
-		for spoke in range(6):
-			var bar := MeshInstance3D.new()
-			var bbm := BoxMesh.new()
-			bbm.size = Vector3(r * 1.9, 0.22, 0.18)
-			bar.mesh = bbm
-			bar.rotation.z = float(spoke) * (PI / 6.0)
-			bar.set_surface_override_material(0, brass_bg)
-			pivot.add_child(bar)
-		decor_root.add_child(pivot)
-		_gear_nodes.append(pivot)
-		_gear_speeds.append(float(gs["spd"]))
-
-
-func _update_hall_decor(delta: float) -> void:
-	for i in range(_gear_nodes.size()):
-		_gear_nodes[i].rotation.z += _gear_speeds[i] * delta
-
-
-func _update_starter_visual() -> void:
-	if _starter_mat == null:
-		return
-	var ready_clean: bool = get_gap_count() == 0
-	var pulse: float = 0.5 + 0.5 * sin(_anim_time * (8.0 if ready_clean else 3.0))
-	if ready_clean:
-		_starter_mat.albedo_color = Color(1.0, 0.86, 0.24)
-		_starter_mat.emission = Color(1.0, 0.78, 0.18)
-		_starter_mat.emission_energy_multiplier = 2.6 + pulse * 1.4
-	else:
-		_starter_mat.albedo_color = Color(0.88, 0.26, 0.18)
-		_starter_mat.emission = Color(1.0, 0.40, 0.18)
-		_starter_mat.emission_energy_multiplier = 1.0 + pulse * 0.6
-
-
-func _build_domino_sound_bank() -> void:
-	_domino_wavs.clear()
-	_domino_players.clear()
-	const FREQS: Array[float] = [
-		261.63, 293.66, 329.63, 392.00, 440.00,
-		523.25, 587.33, 659.25, 783.99, 880.00,
-		1046.50, 1174.66, 1318.51, 1567.98, 1760.00, 2093.00,
-	]
+func _build_beam_clang_sound_bank() -> void:
+	_beam_wavs.clear()
+	_beam_players.clear()
 	const SAMPLE_RATE: int = 22050
-	const NUM_SAMPLES: int = 1450 # ~0.065s 清脆短木块声
-	for f in FREQS:
+	const NUM_SAMPLES: int = 2600 # ~0.12s 清脆黄铜撞击 TING → CLANG!
+	for i in range(BEAM_COUNT):
+		var f: float = 420.0 * pow(1.075, float(i))
 		var wav := AudioStreamWAV.new()
 		wav.format = AudioStreamWAV.FORMAT_16_BITS
 		wav.mix_rate = SAMPLE_RATE
@@ -1415,48 +1225,58 @@ func _build_domino_sound_bank() -> void:
 		buf.resize(NUM_SAMPLES * 2)
 		for s in range(NUM_SAMPLES):
 			var t: float = float(s) / float(SAMPLE_RATE)
-			var env: float = minf(1.0, t / 0.002) * exp(-t * 52.0)
-			# 基音 + 木块脆泛音，模拟“啪咔咔咔！”
-			var val: float = (sin(TAU * f * t) * 0.72 + sin(TAU * f * 2.75 * t) * 0.28) * env * 0.55
-			var iv: int = clampi(int(val * 32767.0), -32767, 32767)
+			var env: float = minf(1.0, t / 0.002) * exp(-t * 28.0)
+			var sig: float = (sin(TAU * f * t) * 0.55 + sin(TAU * f * 2.41 * t) * 0.30 + sin(TAU * f * 3.92 * t) * 0.15) * env * 0.52
+			var iv: int = clampi(int(sig * 32767.0), -32767, 32767)
 			buf.encode_s16(s * 2, iv)
 		wav.data = buf
-		_domino_wavs.append(wav)
+		_beam_wavs.append(wav)
 	for _p in range(6):
 		var ap := AudioStreamPlayer.new()
-		ap.volume_db = -7.0
+		ap.volume_db = -6.0
 		add_child(ap)
-		_domino_players.append(ap)
+		_beam_players.append(ap)
 
 
-func _play_domino_clack(chain_step: int) -> void:
+func _play_beam_clang(step_idx: int) -> void:
 	if DisplayServer.get_name() == "headless":
 		return
-	if _domino_wavs.is_empty() or _domino_players.is_empty():
+	if _beam_wavs.is_empty() or _beam_players.is_empty():
 		return
-	var idx: int = clampi(int(floorf(float(chain_step) / 3.0)), 0, _domino_wavs.size() - 1)
-	var ap: AudioStreamPlayer = _domino_players[_domino_player_cursor % _domino_players.size()]
-	_domino_player_cursor += 1
-	ap.stream = _domino_wavs[idx]
+	var idx: int = clampi(step_idx, 0, _beam_wavs.size() - 1)
+	var ap: AudioStreamPlayer = _beam_players[_beam_player_cursor % _beam_players.size()]
+	_beam_player_cursor += 1
+	ap.stream = _beam_wavs[idx]
 	ap.play()
 
 
-# ── 9. 重打 / D-72 高位退门脱战 / 镜头与粒子 ──
+# ── 11. 重打 / D-72 退门 / 镜头震动 / HUD ──
 
 func full_retry_reset() -> void:
 	Engine.time_scale = 1.0
 	_hitstop_active = false
 	_clear_projectiles()
-	_wave_round = 0
+	well_unlocked = [true, false, true]
+	active_well_idx = 0
+	if _weight_lock_bars != null:
+		_weight_lock_bars.visible = true
+	total_collapses_triggered = 0
+	boss_bolt_triggers_total = 0
+	switch_bells_rung_total = 0
+	last_drop_well_idx = -1
+	last_drop_hit_boss = false
+	last_drop_damage = 0
+	player_parry_rejected_by_weight = false
+	reset_shaft_mechanism()
 	boss.force_retry_reset()
-	player.reset_for_playground(Vector3(-11.0, 0.85, 0.0))
-	player.respawn_position = Vector3(-11.0, 0.85, 0.0)
-	set_diverters(-1)
-	force_reset_dominos(true)
+	player.reset_for_playground(PLAYER_SPAWN)
+	player.respawn_position = PLAYER_SPAWN
 	_prev_player_attack_cd = 0.0
+	_update_switch_visuals()
 	_refresh_player_hud()
 	_refresh_boss_hud()
-	_show_toast("已重打！千骨牌督工 84/84 HP · 96 块骨牌就位！", Color(1.0, 0.88, 0.36))
+	_refresh_shaft_hud()
+	_show_toast("已重打！应力督工 92/92 HP · 14 梁与 3×4t 就位！", Color(1.0, 0.88, 0.36))
 
 
 func escape_reset() -> void:
@@ -1464,14 +1284,20 @@ func escape_reset() -> void:
 	_hitstop_active = false
 	_clear_projectiles()
 	if not boss.permanently_defeated:
+		well_unlocked = [true, false, true]
+		active_well_idx = 0
+		if _weight_lock_bars != null:
+			_weight_lock_bars.visible = true
+		reset_shaft_mechanism()
 		boss.reset_on_escape()
-		force_reset_dominos(true)
-		_show_toast("已从 D-72 高位退门脱战，督工恢复 84/84 HP", Color(0.76, 0.92, 0.98))
+		_update_switch_visuals()
+		_show_toast("已从 D-72 高位退门脱战，督工恢复 92/92 HP", Color(0.76, 0.92, 0.98))
 	else:
-		_show_toast("已退回起点！已击败的千骨牌督工不会复活", Color(0.62, 0.98, 0.76))
-	player.reset_for_playground(Vector3(-11.0, 0.85, 0.0))
+		_show_toast("已退回起点！已击败的督工不会复活", Color(0.62, 0.98, 0.76))
+	player.reset_for_playground(PLAYER_SPAWN)
 	_refresh_player_hud()
 	_refresh_boss_hud()
+	_refresh_shaft_hud()
 
 
 func _on_escape_zone_entered(body: Node3D) -> void:
@@ -1485,7 +1311,7 @@ func _clear_projectiles() -> void:
 
 
 func _update_camera(delta: float) -> void:
-	var want_panorama: bool = cascade_active or _anchor_anim_active or _rising_anim_active
+	var want_panorama: bool = collapse_active or _weight_anim_active
 	if want_panorama:
 		_cam_zoom_t = move_toward(_cam_zoom_t, 1.0, delta / 0.32)
 	else:
@@ -1498,10 +1324,10 @@ func _update_camera(delta: float) -> void:
 	if vp != null and vp.get_visible_rect().size.y > 1.0:
 		half_w = half_h * (vp.get_visible_rect().size.x / vp.get_visible_rect().size.y)
 
-	var focus_x: float = lerpf(player.global_position.x, boss.global_position.x, 0.32)
-	var focus_y: float = lerpf(player.global_position.y + 4.8, 7.6, 0.45)
+	var focus_x: float = lerpf(player.global_position.x, boss.global_position.x, 0.36)
+	var focus_y: float = lerpf(player.global_position.y + 4.4, 8.2, 0.50)
 	var bx: float = 0.0 if half_w >= (HALL_OUTER_MAX_X - HALL_OUTER_MIN_X) * 0.5 else clampf(focus_x, HALL_OUTER_MIN_X + half_w, HALL_OUTER_MAX_X - half_w)
-	var by: float = 10.0 if half_h >= (HALL_OUTER_MAX_Y - HALL_OUTER_MIN_Y) * 0.5 else clampf(focus_y, HALL_OUTER_MIN_Y + half_h, HALL_OUTER_MAX_Y - half_h)
+	var by: float = 9.5 if half_h >= (HALL_OUTER_MAX_Y - HALL_OUTER_MIN_Y) * 0.5 else clampf(focus_y, HALL_OUTER_MIN_Y + half_h, HALL_OUTER_MAX_Y - half_h)
 
 	var desired := Vector3(lerpf(bx, CAM_PANORAMA_POS.x, eased), lerpf(by, CAM_PANORAMA_POS.y, eased), cur_z)
 	camera.position = camera.position.lerp(desired, minf(1.0, delta * 8.5))
@@ -1527,35 +1353,35 @@ func _spawn_spark_burst(pos: Vector3, color: Color, count: int) -> void:
 		mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 		mat.albedo_color = color
 		sp.set_surface_override_material(0, mat)
-		domino_root.add_child(sp)
+		cw_root.add_child(sp)
 		sp.global_position = pos
-		var vel := Vector3(randf_range(-4.5, 4.5), randf_range(1.2, 6.5), randf_range(-0.6, 0.6))
+		var vel := Vector3(randf_range(-4.2, 4.2), randf_range(1.0, 6.2), randf_range(-0.6, 0.6))
 		var tw := create_tween()
 		tw.set_parallel(true)
-		tw.tween_property(sp, "global_position", pos + vel * 0.36, 0.36).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
-		tw.tween_property(sp, "scale", Vector3.ZERO, 0.36)
+		tw.tween_property(sp, "global_position", pos + vel * 0.34, 0.34).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+		tw.tween_property(sp, "scale", Vector3.ZERO, 0.34)
 		tw.chain().tween_callback(sp.queue_free)
 
 
 func _spawn_world_popup(text: String, color: Color, pos: Vector3) -> void:
 	var lbl := Label3D.new()
 	lbl.text = text
-	lbl.font_size = 38
+	lbl.font_size = 36
 	lbl.pixel_size = 0.011
 	lbl.billboard = BaseMaterial3D.BILLBOARD_ENABLED
 	lbl.no_depth_test = true
 	lbl.modulate = color
 	lbl.outline_size = 7
-	lbl.outline_modulate = Color(0.04, 0.06, 0.10, 0.95)
+	lbl.outline_modulate = Color(0.04, 0.05, 0.08, 0.95)
 	if _sys_font != null:
 		lbl.font = _sys_font
 	lbl.top_level = true
-	domino_root.add_child(lbl)
+	cw_root.add_child(lbl)
 	lbl.global_position = pos
 	var tw := create_tween()
 	tw.set_parallel(true)
-	tw.tween_property(lbl, "global_position:y", pos.y + 1.1, 0.95)
-	tw.tween_property(lbl, "modulate:a", 0.0, 0.95).set_delay(0.35)
+	tw.tween_property(lbl, "global_position:y", pos.y + 1.0, 0.92)
+	tw.tween_property(lbl, "modulate:a", 0.0, 0.92).set_delay(0.32)
 	tw.chain().tween_callback(lbl.queue_free)
 
 
@@ -1572,7 +1398,7 @@ func _on_hitstop(duration: float) -> void:
 	Engine.time_scale = 0.08
 	await get_tree().create_timer(duration, true, false, true).timeout
 	_hitstop_active = false
-	if not player.has_swallowed_projectile:
+	if is_instance_valid(player) and not player.has_swallowed_projectile:
 		Engine.time_scale = 1.0
 
 
@@ -1584,8 +1410,6 @@ func _on_respawn_flash() -> void:
 	tw.tween_property(flash_overlay, "color:a", 0.72, 0.14)
 	tw.tween_property(flash_overlay, "color:a", 0.0, 0.24)
 
-
-# ── 10. HUD 刷新 ──
 
 func _build_hp_pips() -> void:
 	for child in hp_row.get_children():
@@ -1616,42 +1440,46 @@ func _refresh_boss_hud() -> void:
 	boss_hp_bar.value = boss.hp
 	boss_hp_text.text = "%d / %d" % [boss.hp, boss.max_hp]
 	if boss.is_defeated:
-		boss_phase_label.text = "✓ 准许倒完啦"
+		boss_phase_label.text = "✓ 准压! ^_^"
 		boss_phase_label.add_theme_color_override("font_color", Color(0.56, 0.98, 0.74))
 	elif boss.phase == 2:
-		boss_phase_label.text = "P2 · 狂暴督工"
+		boss_phase_label.text = "P2 · 中井 4t+ 解锁"
 		boss_phase_label.add_theme_color_override("font_color", Color(1.0, 0.42, 0.22))
 	else:
-		boss_phase_label.text = "P1 · 严禁碰倒"
+		boss_phase_label.text = "P1 · 剪切配重井"
 		boss_phase_label.add_theme_color_override("font_color", Color(1.0, 0.86, 0.34))
 
 
-func _refresh_domino_hud() -> void:
-	if domino_stat_label != null:
-		domino_stat_label.text = "骨牌 %d 块 + 4t 锚" % _dominoes.size()
-	if gap_stat_label != null:
-		var gc: int = get_gap_count()
-		if gc == 0:
-			gap_stat_label.text = "缺口 0（可引爆!）"
-			gap_stat_label.add_theme_color_override("font_color", Color(0.46, 0.98, 0.78))
+func _refresh_shaft_hud() -> void:
+	if shaft_stat_label != null:
+		shaft_stat_label.text = "配重 3×4t%s (14 梁)" % ("+" if well_unlocked[1] else "")
+	if bolt_stat_label != null:
+		if winch_reset_timer > 0.0:
+			bolt_stat_label.text = "绞盘复位 %.1fs" % winch_reset_timer
 		else:
-			gap_stat_label.text = "缺口 %d（X/J 拍立）" % gc
-			gap_stat_label.add_theme_color_override("font_color", Color(0.32, 0.96, 0.98))
-	if diverter_stat_label != null:
-		diverter_stat_label.text = "道闸 → 右半场 (Y)" if diverter_dirs[0] > 0 else "道闸 ← 左半场 (Y)"
+			bolt_stat_label.text = "红栓 L%s R%s" % [("✓" if bolt_intact[0] else "✕"), ("✓" if bolt_intact[1] else "✕")]
+	if switch_stat_label != null:
+		if collapse_active and reroute_window_timer > 0.0:
+			switch_stat_label.text = "改道窗 %.2fs → %s (Y)" % [reroute_window_timer, WELL_NAMES[active_well_idx]]
+			switch_stat_label.add_theme_color_override("font_color", Color(1.0, 0.86, 0.24))
+		else:
+			switch_stat_label.text = "道岔 %s (Y)" % WELL_NAMES[active_well_idx]
+			switch_stat_label.add_theme_color_override("font_color", Color(0.38, 0.96, 0.98))
 
 
 func _on_boss_hp_changed(_hp: int, _max_hp: int, _phase: int) -> void:
 	_refresh_boss_hud()
 
 
-func _on_boss_phase_changed(_new_phase: int) -> void:
+func _on_boss_phase_changed(new_phase: int) -> void:
+	if new_phase >= 2:
+		unlock_phase_2_center_well()
 	_refresh_boss_hud()
 
 
 func _on_boss_defeated() -> void:
-	cascade_active = false
-	domino_reset_timer = 0.0
+	collapse_active = false
+	winch_reset_timer = 0.0
 	_refresh_boss_hud()
 
 

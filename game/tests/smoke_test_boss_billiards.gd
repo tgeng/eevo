@@ -1,17 +1,17 @@
 extends SceneTree
 
-## A4「星盘司球翁 · 0.0g 失重斯诺克台球（F7）」Headless 冒烟测试
+## 06 / F7「镜子飞蛾 Boss · 司镜棱翁（D-75 去皮重写）」Headless 冒烟测试
 ## 覆盖：
-## 1. 26×14m SOLID(0) 厚 1.5m 边界、零 BRITTLE 承重墙、零尖刺、0.0g 重力、稳镜 (0,7.0,22.8) fov=42°
-## 2. 开局 1 母球 + 6 彩玉球 + 1 黑 8 球 & 6 口星渊球袋
-## 3. 2 次反库虚线计算（bounce_count == 2 + 撞球鬼球与目标球传球轨迹）
-## 4. 真时停 Engine.time_scale == 0.0（真实墙钟 1.3s + 线性缩减金箭头 + 松键/超时自动出杆恢复 1.0）
-## 5. 母球撞彩球纯解析 2D 弹性传递 + 玩家归属链式传递
-## 6. 彩球入袋 8 HP / 连袋暴击 12 HP + 满蓝 + 1 爆槽
-## 7. 未清彩球误进黑 8 安全归位无罚死（D-31）& Boss 自进彩球不伤自身（D-68）
-## 8. 清完彩球黑 8 亮金解锁 -> 入袋 20 HP 核爆清台
-## 9. Boss 4 大招式（玉杆点射 can_swallow=true、扫杆轻 LB 晕 1.8s + X/J 2 HP、重推 B+LB 顶飞母球 28 m/s、P2 36 HP 硬锁重摆残局）
-## 10. D-72 高位护栏退门 (-11.8, 12.2)、permanently_defeated 防复活、R 重打恢复 time_scale == 1.0
+## 1. 零台球残渣（无绿呢台面/6球袋/编号球/黑8/球杆）、28×16m 八角 SOLID(0) 零 BRITTLE 零尖刺、0.0g 重力
+## 2. 4 面 45° 银铜角镜双向折返（玩家 D-60 棱弹 & Boss 120° 聚光扫射幕共用 trace_optical_ray！）
+## 3. 1.6s 真时停穿晶狙击：动态延伸预览 + 4 / 9 / 14 / 18 HP (+ 3+晶核 2.0s 晕!) + time_scale 恢复 1.0
+## 4. 招式互斥（PRISM_BOLT 与 SHARD_FAN 不抢 LB）+ 碎星连弹忽略 0.16s 空挥后摇 + 直击 1 / 穿晶 4 HP
+## 5. B+RB 铁球喷气撞晶核：炸 6 HP + 清周围碎星 + 返还 50% 普通能量！
+## 6. B+LB 黑曜重锚反轰：28 m/s、10 HP、碎盾、2.2s 大晕！
+## 7. OVERHEAT_REST 1.6s 停机 X/J 斩胸镜 2 HP
+## 8. 108 = 54 + 54 硬锁转阶段 + P2 有气 12s ↔ 真空 8s 切换 in_vacuum + 6 根 GrappleAnchor 锚柱
+## 9. 2 只手轮阀共享 22s CD + 恢复 12s 空气 + 气流掀翼硬直 Boss 1.1s
+## 10. 星环致礼防复活 + R 秒重打恢复 108/108 & time_scale == 1.0
 
 var _failures: Array[String] = []
 
@@ -19,7 +19,7 @@ var _failures: Array[String] = []
 func _assert(cond: bool, msg: String) -> void:
 	if not cond:
 		_failures.append(msg)
-		push_error("BILLIARDS SMOKE FAIL: " + msg)
+		push_error("MOTH BOSS SMOKE FAIL: " + msg)
 
 
 func _init() -> void:
@@ -39,6 +39,20 @@ func _find_brittle_walls(node: Node, out_names: Array[String]) -> void:
 		_find_brittle_walls(c, out_names)
 
 
+func _collect_bad_pool_nodes(node: Node, out_names: Array[String]) -> void:
+	var n: String = node.name.to_lower()
+	for banned in ["emerald", "felt", "pocket", "black8", "tabledecor", "balls"]:
+		if n.contains(banned):
+			out_names.append(String(node.get_path()))
+	if node is Label:
+		var t: String = (node as Label).text
+		for bt in ["斯诺克", "彩玉", "黑8", "黑 8", "球台", "杆数", "母球", "球袋"]:
+			if t.contains(bt):
+				out_names.append("LabelText:" + t)
+	for c in node.get_children():
+		_collect_bad_pool_nodes(c, out_names)
+
+
 func _run_checks() -> void:
 	var packed := load("res://scenes/proto_boss_billiards.tscn") as PackedScene
 	_assert(packed != null, "proto_boss_billiards.tscn failed to load")
@@ -55,314 +69,193 @@ func _run_checks() -> void:
 	var boss := scene.get_node_or_null("BossBilliards") as BossBilliards
 	var cam := scene.get_node_or_null("Camera3D") as Camera3D
 	var escape_zone := scene.get_node_or_null("Arena/EscapeZone") as Area3D
-	_assert(player != null and boss != null and cam != null and escape_zone != null, "Core F7 nodes missing")
+	_assert(player != null and boss != null and cam != null and escape_zone != null, "Core F7 optical chamber nodes missing")
 	_assert(not ((boss as Node) is TestEnemy), "BossBilliards must NOT extend TestEnemy")
 
-	# 1. SOLID(0) 边界、厚 >= 1.5m、零 BRITTLE、零尖刺、0.0g、稳镜 (0,7.0,22.8) fov=42°
+	# 1. 零台球残渣 + 28×16m 八角 SOLID(0) + 零 BRITTLE + 零尖刺 + 0.0g + 6 根抓钩锚柱
+	var pool_remnants: Array[String] = []
+	_collect_bad_pool_nodes(scene, pool_remnants)
+	_assert(pool_remnants.is_empty(), "Pool table remnants found: %s" % str(pool_remnants))
+	_assert(get_nodes_in_group(&"corner_mirrors").size() == 4, "Must have exactly 4 beveled 45-deg corner mirrors")
+	_assert(get_nodes_in_group(&"grapple_anchors").size() == 6, "Must have 6 GrappleAnchor pillars for P2 vacuum")
+	_assert(get_nodes_in_group(&"spike_hazards").is_empty(), "F7 chamber must have ZERO spikes")
 	_assert(is_zero_approx(player.gravity_strength), "player.gravity_strength MUST be 0.0")
-	_assert(cam.position.is_equal_approx(Vector3(0.0, 7.0, 22.8)), "Camera position must be (0.0, 7.0, 22.8), got %s" % str(cam.position))
-	_assert(is_equal_approx(cam.fov, 42.0), "Camera fov must be 42.0 deg")
-	_assert(get_nodes_in_group(&"spike_hazards").is_empty(), "F7 arena must have ZERO spikes")
-	_assert(escape_zone.position.distance_to(Vector3(-11.8, 12.2, 0.0)) < 0.05, "D-72 escape door must sit at (-11.8, 12.2)")
+	_assert(scene.crystals.size() >= 3 and scene.crystals.size() <= 5, "Must have 3-5 resonance crystals (got %d)" % scene.crystals.size())
+	_assert(scene.valves.size() == 2, "Must have 2 manual pressurize handwheel valves")
+	_assert(boss.max_hp == 108 and BossBilliards.PHASE_2_THRESHOLD == 54, "Boss must be 108 HP (54+54)")
 
-	for wname in ["Floor", "Ceiling", "LeftWall", "RightWall"]:
-		var ws := scene.get_node_or_null("Arena/" + wname) as WallSurface
-		_assert(ws != null and ws.surface_kind == WallSurface.SurfaceKind.SOLID, wname + " must be SOLID(0)")
-		var col := scene.get_node_or_null("Arena/" + wname + "/CollisionShape3D") as CollisionShape3D
-		var bs := (col.shape as BoxShape3D).size
-		if wname == "Floor" or wname == "Ceiling":
-			_assert(bs.y >= 1.5 and bs.x >= 26.0, wname + " size invalid: %s" % str(bs))
-		else:
-			_assert(bs.x >= 1.5 and bs.y >= 14.0, wname + " size invalid: %s" % str(bs))
 	var brittle_found: Array[String] = []
 	_find_brittle_walls(scene.get_node("Arena"), brittle_found)
 	_assert(brittle_found.is_empty(), "Arena must have ZERO BRITTLE walls: %s" % str(brittle_found))
+	for wname in ["Floor", "Ceiling", "LeftWall", "RightWall", "MirrorTL", "MirrorTR", "MirrorBL", "MirrorBR"]:
+		var ws := scene.get_node_or_null("Arena/" + wname) as WallSurface
+		_assert(ws != null and ws.surface_kind == WallSurface.SurfaceKind.SOLID, wname + " must be SOLID(0)")
 
-	# 2. 1 母球 + 6 彩玉球 + 1 黑 8 球 & 6 口球袋
-	_assert(scene.balls.size() == 8, "Must have 8 balls total (1+6+1), got %d" % scene.balls.size())
-	_assert(int(scene.call("remaining_color_balls")) == 6, "Opening rack must have 6 color balls")
-	_assert(scene.POCKET_POSITIONS.size() == 6, "Must have 6 star-abyss pockets")
-	_assert(boss.max_hp == 72 and BossBilliards.PHASE_2_THRESHOLD == 36, "Boss must be 72 HP (36+36)")
+	# 2. 4 面 45° 银铜角镜双向折返（玩家棱弹 + Boss 120° 扫射光束均借角镜 90° 折返！）
+	boss._enter_state(BossBilliards.BossState.DORMANT, 0.0)
+	var ray_tr: Dictionary = scene.call("trace_optical_ray", Vector2(2.0, 13.8), Vector2.RIGHT, 1, 24.0, false)
+	_assert(int(ray_tr["mirror_bounces"]) >= 1, "Horizontal ray at y=13.8 must reflect off MirrorTR")
+	var pts_tr: Array = ray_tr["points"]
+	if pts_tr.size() >= 3:
+		var reflected_dir: Vector2 = ((pts_tr[2] as Vector2) - (pts_tr[1] as Vector2)).normalized()
+		_assert(reflected_dir.y < -0.95 and absf(reflected_dir.x) < 0.1, "MirrorTR 45-deg bounce must redirect +X ray to -Y (got %s)" % str(reflected_dir))
 
-	# 3. 2 次反库虚线轨迹解析计算（斜向避开中袋，精准打出 2 次反库！）
-	var traj_bank: Dictionary = scene.call("compute_2_bounce_trajectory", Vector2(-8.0, 2.5), Vector2(0.75, 0.66).normalized(), 0.42, 0, 2, 60.0)
-	_assert(int(traj_bank["bounce_count"]) == 2, "Bank ray must compute 2 cushion reflections (got %d)" % int(traj_bank["bounce_count"]))
-	_assert((traj_bank["bounce_points"] as Array).size() == 2, "Must return 2 bounce marker points")
-	# 直线瞄向第 1 颗彩玉球 -> 鬼球接触点 + 目标球传球虚线
-	var cue_idx: int = int(scene.call("find_cue_ball_index"))
-	var traj_hit: Dictionary = scene.call("compute_2_bounce_trajectory", scene.balls[cue_idx]["pos"], Vector2.RIGHT, 0.42, cue_idx, 2, 44.0)
-	_assert(int(traj_hit["hit_ball_idx"]) >= 0 and (traj_hit["target_ray_points"] as Array).size() >= 2, "Aiming at color ball must populate ghost hit and target knock-on ray")
+	# Boss 扫射光束同样调用 trace_optical_ray 折返四角镜！
+	scene.call("_on_beam_sweep_updated", true, false, Vector2(2.0, 13.8), Vector2.RIGHT)
+	_assert(scene._current_beam_segments.size() >= 2, "Boss BEAM_SWEEP must produce reflected segments off 45-deg corner mirrors")
+	scene.call("_on_beam_sweep_updated", false, false, Vector2.ZERO, Vector2.RIGHT)
 
-	# 4. 真时停 time_scale == 0.0 + 真实墙钟 1.3s 线性缩减金箭头 + 超时恢复 1.0 并出杆
+	# 3. 1.6s 真时停 + 线性缩减箭头 + 穿晶动态延伸预览与 4 / 9 / 14 / 18 HP 实打验证！
+	_assert(int(scene.call("get_prism_damage_for_crystals", 0)) == 4, "0 crystal = 4 HP")
+	_assert(int(scene.call("get_prism_damage_for_crystals", 1)) == 9, "1 crystal = 9 HP")
+	_assert(int(scene.call("get_prism_damage_for_crystals", 2)) == 14, "2 crystal = 14 HP")
+	_assert(int(scene.call("get_prism_damage_for_crystals", 3)) == 18, "3+ crystal = 18 HP")
+
+	# 穿晶延伸预览校验：同一射线穿过两颗晶核（y=11.4, x=-5.5 和 +5.5）比无晶核延伸更远并增加折射次数
+	var ray_plain: Dictionary = scene.call("trace_optical_ray", Vector2(-10.0, 11.4), Vector2.RIGHT, 1, 24.0, false)
+	var ray_pierce: Dictionary = scene.call("trace_optical_ray", Vector2(-10.0, 11.4), Vector2.RIGHT, 1, 24.0, true)
+	_assert(int(ray_pierce["crystals_pierced"]) == 2 and int(ray_pierce["projected_damage"]) == 14, "Horizontal ray at y=11.4 must pierce 2 crystals -> 14 HP (got %d crystals, %d dmg)" % [int(ray_pierce["crystals_pierced"]), int(ray_pierce["projected_damage"])])
+	_assert(int(ray_pierce["bounce_count"]) > int(ray_plain["bounce_count"]), "Crystal piercing must extend preview bounce count dynamically")
+
+	# 真时停 1.6s 墙钟倒计时验证
 	_clear_inputs()
 	Engine.time_scale = 1.0
-	_assert(bool(scene.call("enter_aim_freeze", cue_idx, false, false, Vector2.RIGHT)), "enter_aim_freeze must succeed")
-	_assert(scene.aim_freeze_active and is_equal_approx(Engine.time_scale, 0.0), "AIM_FREEZE must set Engine.time_scale == 0.0")
-	_assert(is_equal_approx(float(scene.call("get_aim_arrow_ratio")), 1.0), "Arrow ratio must start at 1.0")
-	scene.call("tick_aim_freeze", 0.65)
-	var mid_ratio: float = float(scene.call("get_aim_arrow_ratio"))
-	_assert(mid_ratio >= 0.45 and mid_ratio <= 0.55, "Arrow ratio at 0.65/1.30s must be ~0.50 (got %.2f)" % mid_ratio)
-	scene.call("tick_aim_freeze", 0.70)
-	_assert(not scene.aim_freeze_active and is_equal_approx(Engine.time_scale, 1.0), "Aim freeze timeout must restore time_scale == 1.0")
-	_assert((scene.balls[cue_idx]["vel"] as Vector2).length() > 20.0 and bool(scene.balls[cue_idx]["owned_by_player"]), "Firing must launch player-owned cue ball fast")
+	_assert(bool(scene.call("enter_prism_aim_freeze", false, Vector2.RIGHT)), "enter_prism_aim_freeze must succeed")
+	_assert(scene.aim_freeze_active and is_equal_approx(Engine.time_scale, 0.0), "Prism aim freeze must set time_scale == 0.0")
+	scene.call("tick_aim_freeze", 0.80)
+	var mid_r: float = float(scene.call("get_aim_arrow_ratio"))
+	_assert(mid_r >= 0.45 and mid_r <= 0.55, "At 0.80/1.60s arrow ratio must be ~0.50 (got %.2f)" % mid_r)
+	scene.call("tick_aim_freeze", 0.85)
+	_assert(not scene.aim_freeze_active and is_equal_approx(Engine.time_scale, 1.0), "1.6s timeout must restore Engine.time_scale == 1.0")
+	scene.call("_clear_all_projectiles")
 
-	# 5. 纯解析 2D 弹性碰撞传递（母球撞彩球 -> 速度与玩家归属传递！）
+	# 实际飞弹穿晶命中伤害：0 / 1 / 2 / 3 晶核 (+ 2.0s stun)
+	for test_case in [
+		{"c": 0, "expected": 4},
+		{"c": 1, "expected": 9},
+		{"c": 2, "expected": 14},
+		{"c": 3, "expected": 18},
+	]:
+		scene.call("full_retry_reset")
+		boss._enter_state(BossBilliards.BossState.DORMANT, 0.0)
+		boss.global_position = Vector3(8.0, 8.0, 0.0)
+		var bolt: Dictionary = scene.call("spawn_player_prism_bolt", Vector2(5.0, 8.0), Vector2.RIGHT)
+		var p_ids: Array[int] = bolt["pierced_ids"]
+		p_ids.clear()
+		for k in range(int(test_case["c"])):
+			p_ids.append(10 + k) # 预置已穿晶核数以隔离几何误差
+		bolt["pierced_ids"] = p_ids
+		# 移除场中 (0,8) 晶核以外干扰，确保从 (5,8) 直飞 (8,8) 不误穿额外晶核
+		var hp_before: int = boss.hp
+		for _f in range(12):
+			scene.call("_step_player_prism_bolts", 0.016)
+		_assert(boss.hp == hp_before - int(test_case["expected"]), "Prism bolt with %d crystals must deal %d HP (before=%d, after=%d)" % [int(test_case["c"]), int(test_case["expected"]), hp_before, boss.hp])
+		if int(test_case["c"]) >= 3:
+			_assert(boss.state == BossBilliards.BossState.STUNNED and boss.stun_timer >= 1.85, "3+ crystal prism bolt must stun Boss for 2.0s (state=%s, stun=%.2f)" % [str(boss.state), boss.stun_timer])
+
+	# 4. 互斥 + SHARD_FAN 容错连弹忽略 0.16s 空挥后摇 + 直击 1 / 穿晶 4 HP
 	scene.call("full_retry_reset")
 	boss._enter_state(BossBilliards.BossState.DORMANT, 0.0)
-	scene.balls[0]["pos"] = Vector2(0.0, 7.0)
-	scene.balls[0]["vel"] = Vector2(16.0, 0.0)
-	scene.balls[0]["owned_by_player"] = true
-	scene.balls[1]["pos"] = Vector2(1.0, 7.0)
-	scene.balls[1]["vel"] = Vector2.ZERO
-	scene.balls[1]["owned_by_player"] = false
-	for _i in range(2, scene.balls.size()):
-		scene.balls[_i]["pos"] = Vector2(-10.0, 2.0 + float(_i) * 1.4)
-		scene.balls[_i]["vel"] = Vector2.ZERO
-	for _f in range(6):
-		scene.call("_step_billiards_physics", 0.016)
-	_assert((scene.balls[1]["vel"] as Vector2).x > 10.0, "Elastic collision must transfer velocity from cue to color ball (got vx=%.2f)" % (scene.balls[1]["vel"] as Vector2).x)
-	_assert(bool(scene.balls[1]["owned_by_player"]), "Elastic collision must transfer player ownership down the chain")
+	scene.call("_on_prism_bolt_requested", Vector3(6.0, 8.0, 0.0), Vector3.LEFT, 9.0)
+	_assert(bool(scene.call("has_active_prism_bolt")), "Active incoming prism orb must trigger mutex")
+	boss.start_shard_fan()
+	_assert(boss.state == BossBilliards.BossState.OVERHEAT_REST, "PRISM_BOLT mutex must forbid SHARD_FAN while prism bolt is active")
+	scene.call("_clear_all_projectiles")
 
-	# 6. 彩球入袋 8 HP / 连袋暴击 12 HP + 满蓝 + 1 爆槽
+	# 碎星连弹忽略 0.16s 后摇
+	player.global_position = Vector3(-4.0, 8.0, 0.0)
+	player._parry_whiff_recovery_timer = 0.16
+	player._parry_cooldown_timer = 0.44
+	var shard_direct: Dictionary = scene.call("spawn_shard", Vector2(-2.8, 8.0), Vector2.LEFT, 11.0, &"shard_fan")
+	_assert(bool(scene.call("has_shard_within", Vector2(-4.0, 8.0), 4.6)), "Shard within scan radius must be detected")
+	scene.call("ignore_player_parry_whiff_for_chain")
+	_assert(is_zero_approx(player._parry_whiff_recovery_timer) and is_zero_approx(player._parry_cooldown_timer), "Chain parry buffer MUST clear 0.16s whiff recovery")
+	scene.call("deflect_shard", shard_direct, Vector2(-4.0, 8.0))
+	_assert(bool(shard_direct["reflected"]), "Shard must become reflected")
+
+	# 验证碎星直击 1 HP vs 穿晶 4 HP
+	boss.global_position = Vector3(8.0, 8.0, 0.0)
+	scene.call("_clear_all_projectiles")
+	var s1: Dictionary = scene.call("spawn_shard", Vector2(6.0, 8.0), Vector2.RIGHT, 23.0, &"shard_fan")
+	s1["reflected"] = true
+	s1["pierced_crystal"] = false
+	var hp_s1: int = boss.hp
+	for _f in range(10):
+		scene.call("_step_shards", 0.016)
+	_assert(boss.hp == hp_s1 - 1, "Direct reflected shard must deal 1 HP (before=%d, after=%d)" % [hp_s1, boss.hp])
+
+	var s2: Dictionary = scene.call("spawn_shard", Vector2(-1.0, 8.0), Vector2.RIGHT, 23.0, &"shard_fan")
+	s2["reflected"] = true
+	s2["pierced_crystal"] = false
+	var hp_s2: int = boss.hp
+	for _f in range(32):
+		scene.call("_step_shards", 0.016)
+	_assert(boss.hp == hp_s2 - 4, "Reflected shard passing crystal (0,8) must deal 4 HP (before=%d, after=%d)" % [hp_s2, boss.hp])
+
+	# 5. B+RB 铁球喷气撞晶核：炸 6 HP + 清附近碎星 + 返还 50% 能量！
 	scene.call("full_retry_reset")
 	boss._enter_state(BossBilliards.BossState.DORMANT, 0.0)
-	player.normal_energy = 15.0
+	player.normal_energy = 20.0
 	player.energy_exhausted = true
-	player.overcharge_energy = 0.0
-	# 先验证非玩家归属彩球入袋不扣 Boss 血（D-68）
-	scene.balls[1]["owned_by_player"] = false
-	scene.call("force_pocket_ball", 1, 2)
-	_assert(boss.hp == 72 and not scene.balls[1]["in_pocket"], "Boss-owned color ball pocket must safely respawn and deal 0 dmg (D-68)")
+	var c2_pos: Vector2 = scene.crystals[2]["pos"]
+	scene.call("spawn_shard", c2_pos + Vector2(1.5, 0.5), Vector2.LEFT, 10.0, &"shard_fan")
+	var hp_c: int = boss.hp
+	_assert(bool(scene.call("smash_crystal_by_jet_ball", 2)), "Crystal smash must succeed")
+	_assert(boss.hp == hp_c - 6 and scene.last_crystal_smash_damage == 6, "Crystal smash must deal 6 HP (before=%d, after=%d)" % [hp_c, boss.hp])
+	_assert(is_equal_approx(player.normal_energy, 70.0) and not player.energy_exhausted, "Crystal smash must refund 50%% normal energy (20 -> 70, got %.1f)" % player.normal_energy)
+	_assert(not bool(scene.call("has_active_shards")), "Crystal smash must clear nearby enemy shards")
 
-	# 玩家第 1 颗彩玉球 -> 8 HP (72->64) + 满蓝 + 1 爆槽
-	scene.balls[1]["owned_by_player"] = true
-	scene.call("force_pocket_ball", 1, 2)
-	_assert(boss.hp == 64 and scene.last_pocket_damage == 8, "First player color ball pocket must deal 8 HP (got hp=%d, dmg=%d)" % [boss.hp, scene.last_pocket_damage])
-	_assert(is_equal_approx(player.normal_energy, 100.0) and not player.energy_exhausted and player.overcharge_energy >= 99.0, "Pocket must refill energy and grant +1 overcharge")
-
-	# 2.2s 内第 2 颗彩玉球 -> 连袋暴击 12 HP (64->52)
-	scene.balls[2]["owned_by_player"] = true
-	scene.call("force_pocket_ball", 2, 1)
-	_assert(boss.hp == 52 and scene.last_pocket_damage == 12, "Combo color ball pocket within 2.2s must deal 12 HP (got hp=%d, dmg=%d)" % [boss.hp, scene.last_pocket_damage])
-
-	# 7. 未清彩球误进黑 8 安全归位无罚死（D-31）
-	var b8_idx: int = int(scene.call("find_black8_index"))
-	scene.balls[b8_idx]["owned_by_player"] = true
-	var hp_before_foul: int = player.hp
-	var boss_hp_before_foul: int = boss.hp
-	scene.call("force_pocket_ball", b8_idx, 0)
-	_assert(not scene.black8_unlocked and not scene.balls[b8_idx]["in_pocket"] and scene.black8_foul_resets == 1, "Premature Black-8 sink must safely reset Black-8")
-	_assert(player.hp == hp_before_foul and boss.hp == boss_hp_before_foul, "Premature Black-8 sink must deal 0 penalty dmg to player or boss (D-31)")
-
-	# 8. P2 36 HP 硬锁转阶段 + 重摆残局 + 清完彩球黑 8 亮金解锁 -> 20 HP 核爆清台！
+	# 6. B+LB 黑曜重锚反轰：28 m/s、10 HP、碎盾、2.2s 大晕！
 	scene.call("full_retry_reset")
 	boss._enter_state(BossBilliards.BossState.DORMANT, 0.0)
-	boss.apply_damage_with_phase_lock(45, &"billiards_ball")
-	_assert(boss.hp == 36 and boss.phase == 2, "P1 damage crossing 36 must hard-lock at 36 HP and enter P2 (got hp=%d, p=%d)" % [boss.hp, boss.phase])
-	boss._state_timer = 0.01
-	boss._physics_process(0.02)
-	_assert(boss.state == BossBilliards.BossState.RE_RACK and boss.re_rack_count == 1, "P2 transition must trigger RE_RACK")
-	_assert(int(scene.call("remaining_color_balls")) == 4, "P2 RE_RACK must place 4 fresh endgame color balls (got %d)" % int(scene.call("remaining_color_balls")))
+	boss.crystal_shield_active = true
+	boss.global_position = Vector3(8.0, 8.0, 0.0)
+	var anc: Dictionary = scene.call("spawn_heavy_anchor_core", Vector2(2.0, 8.0), Vector2.LEFT, 14.0)
+	scene.call("reflect_heavy_anchor", anc)
+	_assert(is_equal_approx(float(anc["speed"]), 28.0) and bool(anc["reflected"]), "Heavy anchor return must blast at 28 m/s")
+	var hp_a: int = boss.hp
+	for _f in range(18):
+		scene.call("_step_heavy_anchors", 0.016)
+	_assert(boss.hp == hp_a - 10 and not boss.crystal_shield_active, "Heavy anchor return must deal 10 HP & shatter shield (before=%d, after=%d)" % [hp_a, boss.hp])
+	_assert(boss.state == BossBilliards.BossState.STUNNED and boss.stun_timer >= 2.0, "Heavy anchor return must stun Boss for 2.2s (got %.2f)" % boss.stun_timer)
 
-	# 清完剩余 4 颗彩球（非连袋）验证黑 8 解锁 + 20 HP 核爆清台！
-	boss.hp = 52 # 临时抬高到 52，确认 4×8=32 后余 20 HP 可完整核验 Black-8 恰好扣 20 HP 到 0！
-	boss.phase = 2
-	for bi in range(scene.balls.size()):
-		if scene.balls[bi]["kind"] == &"color" and not scene.balls[bi]["in_pocket"]:
-			scene.combo_timer = 0.0
-			scene.balls[bi]["owned_by_player"] = true
-			scene.call("force_pocket_ball", bi, 4)
-	_assert(int(scene.call("remaining_color_balls")) == 0 and scene.black8_unlocked, "Clearing all color balls must unlock molten-gold Black-8")
-	_assert(boss.hp == 20, "After clearing 4 non-combo color balls from 52 HP, Boss should sit at 20 HP (got %d)" % boss.hp)
-	scene.balls[b8_idx]["owned_by_player"] = true
-	scene.call("force_pocket_ball", b8_idx, 5)
-	_assert(scene.last_black8_damage == 20 and boss.hp == 0 and boss.is_defeated and boss.permanently_defeated, "Unlocked Black-8 must deal 20 HP explosion and permanently defeat Boss")
+	# 7. OVERHEAT_REST 1.6s 停机 X/J 斩胸镜 2 HP
+	boss.start_overheat_rest()
+	_assert(boss.state == BossBilliards.BossState.OVERHEAT_REST and boss.is_vulnerable_for_double_slash(), "OVERHEAT_REST must allow 2 HP whip slash")
+	var hp_w: int = boss.hp
+	boss.take_damage(1, Vector3.RIGHT, false, true, &"whip")
+	_assert(boss.hp == hp_w - 2, "Whip during OVERHEAT_REST must deal 2 HP (before=%d, after=%d)" % [hp_w, boss.hp])
 
-	# 8b. 脱战绝不复活已击败 Boss
+	# 8. 108 = 54 + 54 硬锁转阶段 + P2 有气 12s ↔ 真空 8s 切换 in_vacuum！
+	scene.call("full_retry_reset")
+	boss.apply_damage_with_phase_lock(70, &"prism_bolt_snipe")
+	_assert(boss.hp == 54 and boss.phase == 2, "P1 crossing 54 must hard-lock at 54 HP and enter P2 (hp=%d, phase=%d)" % [boss.hp, boss.phase])
+	_assert(scene.vacuum_cycle_enabled and not scene.vacuum_phase and not player.in_vacuum, "P2 starts in 12s air phase")
+	scene.call("step_atmosphere", 12.1)
+	_assert(scene.vacuum_phase and player.in_vacuum, "After 12s air, P2 MUST toggle to 8s vacuum (in_vacuum=true)")
+	scene.call("step_atmosphere", 8.1)
+	_assert(not scene.vacuum_phase and not player.in_vacuum, "After 8s vacuum, P2 MUST toggle back to 12s air (in_vacuum=false)")
+
+	# 9. 手轮阀共享 22s CD + 恢复 12s 空气 + 气流掀翼硬直 Boss 1.1s！
+	scene.call("step_atmosphere", 12.1) # 再次进入真空
+	_assert(scene.vacuum_phase and player.in_vacuum, "Precondition: vacuum active")
+	_assert(bool(scene.call("try_activate_valve", 0)), "Valve 0 activation must succeed")
+	_assert(not scene.vacuum_phase and not player.in_vacuum and is_equal_approx(scene.atmosphere_timer, 12.0), "Valve must immediately restore 12s pressurized air")
+	_assert(is_equal_approx(scene.valve_cooldown_timer, 22.0), "Valve must start shared 22s cooldown")
+	_assert(boss.state == BossBilliards.BossState.AIR_STAGGERED and boss.air_gust_flipped and boss.stun_timer >= 1.0, "Valve gust must flip Boss wings and stagger 1.1s")
+	_assert(not bool(scene.call("try_activate_valve", 1)), "Valve 1 MUST be blocked by shared 22s CD")
+
+	# 10. 击败防复活 + R 秒重打恢复 108/108 & time_scale == 1.0！
+	boss.apply_damage_with_phase_lock(80, &"prism_bolt_snipe")
+	_assert(boss.hp == 0 and boss.is_defeated and boss.permanently_defeated, "Boss must reach 0 HP & permanently_defeated")
 	scene.call("escape_reset")
 	_assert(boss.is_defeated and boss.permanently_defeated and boss.hp == 0, "escape_reset must NEVER resurrect defeated Boss")
 
-	# 9. Boss 4 大招式 + X/J 伤害 + 轻 LB 扫杆晕 1.8s + B+LB 重推顶飞母球 28 m/s
+	scene.call("enter_prism_aim_freeze", true, Vector2.RIGHT)
+	_assert(is_equal_approx(Engine.time_scale, 0.0), "Precondition: time_scale == 0.0 during aim freeze")
 	scene.call("full_retry_reset")
-	_assert(boss.hp == 72 and boss.phase == 1 and not boss.permanently_defeated, "full_retry_reset must restore 72/72 P1")
-
-	# 9a. 玉杆点射 can_swallow == true + 吞弹在 time_scale=0.0 下立刻升级为 1.3s 台球瞄准！
-	for p in get_nodes_in_group(&"enemy_projectiles"):
-		p.queue_free()
-	boss._start_jade_shot()
-	boss._fire_single_jade_orb()
-	var orbs := get_nodes_in_group(&"enemy_projectiles")
-	_assert(not orbs.is_empty() and bool(orbs[0].get("can_swallow")) == true, "Boss jade shot must spawn swallowable EnemyProjectile")
-	if not orbs.is_empty():
-		player.reset_for_playground(Vector3(-4.0, 7.0, 0.0))
-		player.gravity_strength = 0.0
-		player._parry_window_timer = 0.25
-		player._parry_tier = &"light"
-		var res_sw: String = player.receive_projectile(orbs[0] as EnemyProjectile)
-		_assert(res_sw == "parried" and player.has_swallowed_projectile and is_equal_approx(Engine.time_scale, 0.0), "Player must swallow Boss jade orb into time freeze")
-		scene.call("_process", 0.0)
-		_assert(scene.aim_freeze_active and not player.has_swallowed_projectile and is_equal_approx(Engine.time_scale, 0.0), "_process must promote swallowed jade orb to 1.3s billiards aim freeze immediately")
-		scene.call("fire_aimed_shot")
-		_assert(not scene.aim_freeze_active and is_equal_approx(Engine.time_scale, 1.0), "Firing promoted shot must restore time_scale == 1.0")
-	for p in get_nodes_in_group(&"enemy_projectiles"):
-		p.queue_free()
-
-	# 9b. 直线清台扫杆 -> 0 耗轻 LB 弹反震晕 1.8s -> X/J 每刀 2 HP
-	player.reset_for_playground(Vector3(5.8, 7.0, 0.0))
-	player.gravity_strength = 0.0
-	player.normal_energy = 0.0
-	player.overcharge_energy = 0.0
-	player.energy_exhausted = true
-	boss.global_position = Vector3(7.6, 7.0, 0.0)
-	boss._start_sweep_telegraph()
-	_assert(boss.attack_weight == &"light" and boss.is_parryable, "CUE_SWEEP_LIGHT must be light & parryable")
-	Input.action_press(&"bell_tuck")
-	await physics_frame
-	Input.action_release(&"bell_tuck")
-	_assert(boss.state == BossBilliards.BossState.STUNNED and boss.stun_timer >= 1.65, "Light LB must parry sweep and stun >= 1.65s (got state=%s, stun=%.2f)" % [str(boss.state), boss.stun_timer])
-	_assert(is_equal_approx(player.normal_energy, 100.0) and not player.energy_exhausted, "Light LB parry must refill energy")
-	var hp_pre_whip: int = boss.hp
-	boss.take_damage(1, Vector3.RIGHT, false, true, &"whip")
-	_assert(boss.hp == hp_pre_whip - 2, "X/J whip during STUNNED must deal 2 HP (before=%d, after=%d)" % [hp_pre_whip, boss.hp])
-
-	# 9c. 蓄力弧线重推 -> B+LB 重钟顶飞母球 28 m/s (owned_by_player = true)
-	boss.force_retry_reset()
-	boss._start_heavy_telegraph()
-	_assert(boss.attack_weight == &"heavy" and boss.is_parryable, "HEAVY_ARC_PUSH must be heavy & parryable")
-	boss.on_heavy_parried(player.global_position, Vector3.RIGHT)
-	_assert((scene.balls[0]["vel"] as Vector2).length() >= 27.5 and bool(scene.balls[0]["owned_by_player"]), "Heavy parry must launch player-owned cue ball at ~28 m/s")
-
-	# 10. AIM_FREEZE 中按 R 重打必然恢复 Engine.time_scale == 1.0！
-	_clear_inputs()
-	scene.call("enter_aim_freeze", 0, true, false, Vector2.RIGHT)
-	_assert(is_equal_approx(Engine.time_scale, 0.0), "Precondition: AIM_FREEZE active")
-	scene.call("full_retry_reset")
-	_assert(not scene.aim_freeze_active and is_equal_approx(Engine.time_scale, 1.0) and boss.hp == 72, "full_retry_reset during AIM_FREEZE MUST restore time_scale == 1.0")
-
-	# 11. D-76：F7 0.0g 下瓷铃铛自动朝向摇杆 + 松键保留朝向 + 按 A 水母 360° 自由推进（含左下无误触开伞！）
-	_clear_inputs()
-	await physics_frame # 刷新上一步 9b 残留的 bell_tuck just_pressed 输入边沿
-	boss._enter_state(BossBilliards.BossState.DORMANT, 0.0)
-	player.reset_for_playground(Vector3(-6.0, 11.2, 0.0))
-	player.gravity_strength = 0.0
-	player.gravity_dir = Vector3.ZERO
-	player.normal_energy = 100.0
-	player.energy_exhausted = false
-	for _i in range(4):
-		await physics_frame
-
-	Input.action_press(&"move_right")
-	for _i in range(20):
-		await physics_frame
-	var f7_right: Vector2 = player.get_zero_g_aim_dir()
-	_assert(f7_right.x > 0.95 and absf(f7_right.y) < 0.08, "D-76 F7: aim right mismatch: %s" % str(f7_right))
-	_assert(absf(angle_difference(player._normal_rig.rotation.z, -PI * 0.5)) < 0.16, "D-76 F7: bell rig must turn right (-PI/2), got %.3f" % player._normal_rig.rotation.z)
-	Input.action_release(&"move_right")
-	await physics_frame
-	Input.action_press(&"jump_glide")
-	await physics_frame
-	_assert(player.current_state == EevoPlayer.MoveState.JELLY and player.velocity.x > 6.0 and absf(player.velocity.y) < 1.5, "D-76 F7: right jelly boost must propel +X (state=%s, vel=%s)" % [str(player.current_state), str(player.velocity)])
-	Input.action_release(&"jump_glide")
-	for _i in range(4):
-		await physics_frame
-
-	Input.action_press(&"move_left")
-	Input.action_press(&"move_down")
-	for _i in range(24):
-		await physics_frame
-	var f7_dl: Vector2 = player.get_zero_g_aim_dir()
-	_assert(f7_dl.x < -0.65 and f7_dl.y < -0.65, "D-76 F7: aim down-left mismatch: %s" % str(f7_dl))
-	_assert(absf(angle_difference(player._normal_rig.rotation.z, 3.0 * PI * 0.25)) < 0.18, "D-76 F7: bell rig must turn down-left (+3*PI/4), got %.3f" % player._normal_rig.rotation.z)
-	Input.action_release(&"move_left")
-	Input.action_release(&"move_down")
-	await physics_frame
-	Input.action_press(&"jump_glide")
-	await physics_frame
-	_assert(player.current_state == EevoPlayer.MoveState.JELLY and player.velocity.x < -6.0 and player.velocity.y < -6.0, "D-76 F7: down-left jelly boost must propel (-X,-Y) (state=%s, vel=%s)" % [str(player.current_state), str(player.velocity)])
-	Input.action_release(&"jump_glide")
-
-	# 12. D-79：F7 0.0g 大气双态水母与张伞刹车（有空气按住 A 快刹车 vs 松开低阻远滑；真空水母失效、低阻滑行仅靠 RB 喷气）
-	_clear_inputs()
-	boss._enter_state(BossBilliards.BossState.DORMANT, 0.0)
-	player.set_in_vacuum(false)
-	var d79_origin := Vector3(-8.0, 11.2, 0.0)
-
-	# 12a. 先将瓷铃铛朝右 (+X)
-	player.reset_for_playground(d79_origin)
-	player.gravity_strength = 0.0
-	player.gravity_dir = Vector3.ZERO
-	Input.action_press(&"move_right")
-	for _i in range(18):
-		await physics_frame
-	Input.action_release(&"move_right")
-
-	# 松开 A 收伞滑行 0.55s（第 20 帧 ≈ 0.35s 采速）
-	player.global_position = d79_origin
-	player.velocity = Vector3.ZERO
-	player.normal_energy = 100.0
-	await physics_frame
-	Input.action_press(&"jump_glide")
-	await physics_frame
-	Input.action_release(&"jump_glide")
-	var coast_vx_035: float = 0.0
-	for _i in range(32):
-		await physics_frame
-		if _i == 19:
-			coast_vx_035 = player.velocity.x
-	var coast_dist: float = player.global_position.x - d79_origin.x
-	_assert(coast_vx_035 > 8.5, "D-79 F7 coast: releasing A must keep high speed at 0.35s (vx=%.2f)" % coast_vx_035)
-
-	# 持续按住 A 张伞刹车 0.55s（GLIDE + 0.35s < 3.5 m/s）
-	player.global_position = d79_origin
-	player.velocity = Vector3.ZERO
-	player.normal_energy = 100.0
-	await physics_frame
-	Input.action_press(&"jump_glide")
-	await physics_frame
-	var brake_vx_035: float = 0.0
-	for _i in range(32):
-		await physics_frame
-		if _i == 19:
-			brake_vx_035 = player.velocity.x
-			_assert(player.current_state == EevoPlayer.MoveState.GLIDE, "D-79 F7 brake: holding A in 0g air must enter GLIDE umbrella brake")
-	var brake_dist: float = player.global_position.x - d79_origin.x
-	Input.action_release(&"jump_glide")
-	_assert(brake_vx_035 < 3.5, "D-79 F7 brake: holding A for 0.35s must brake below 3.5 m/s (got %.2f)" % brake_vx_035)
-	_assert(coast_dist > brake_dist * 2.0, "D-79 F7: coast dist (%.2f) must be > 2x brake dist (%.2f)" % [coast_dist, brake_dist])
-
-	# 12b. 真空态：水母推进失效不扣蓝，按住 A 不刹车，RB 喷气正常推进
-	var d79_f7_msgs: Array[String] = []
-	var d79_f7_fb := func(msg: String, _c: Color) -> void: d79_f7_msgs.append(msg)
-	player.state_feedback.connect(d79_f7_fb)
-	player.set_in_vacuum(true)
-	player.global_position = d79_origin
-	player.velocity = Vector3.ZERO
-	player.normal_energy = 80.0
-	player._energy_regen_delay = 10.0
-	await physics_frame
-	Input.action_press(&"jump_glide")
-	await physics_frame
-	_assert(player.current_state != EevoPlayer.MoveState.JELLY and player.velocity.length() < 0.1, "D-79 F7 vacuum: A must NOT propel in vacuum (vel=%s)" % str(player.velocity))
-	_assert(is_equal_approx(player.normal_energy, 80.0), "D-79 F7 vacuum: failed jelly must NOT spend energy (got %.2f)" % player.normal_energy)
-	_assert(d79_f7_msgs.any(func(m: String) -> bool: return m.contains("真空中无空气")), "D-79 F7 vacuum: must emit vacuum hint")
-
-	player.velocity = Vector3(10.0, 0.0, 0.0)
-	for _i in range(21):
-		await physics_frame
-	_assert(player.velocity.x > 9.0, "D-79 F7 vacuum: holding A must NOT brake in vacuum (vx=%.2f)" % player.velocity.x)
-	Input.action_release(&"jump_glide")
-
-	player.global_position = d79_origin
-	player.velocity = Vector3.ZERO
-	player.normal_energy = 100.0
-	Input.action_press(&"move_right")
-	Input.action_press(&"dash_jet")
-	await physics_frame
-	_assert(player.velocity.x > 16.0, "D-79 F7 vacuum: RB jet must still propel in 0g vacuum (vel=%s)" % str(player.velocity))
-	Input.action_release(&"dash_jet")
-	Input.action_release(&"move_right")
-	player.state_feedback.disconnect(d79_f7_fb)
-	player.set_in_vacuum(false)
+	_assert(boss.hp == 108 and boss.phase == 1 and not boss.is_defeated and not boss.permanently_defeated, "full_retry_reset must restore 108/108 P1")
+	_assert(not scene.aim_freeze_active and is_equal_approx(Engine.time_scale, 1.0) and not player.in_vacuum, "full_retry_reset must restore time_scale == 1.0 and pressurized air")
 
 	Engine.time_scale = 1.0
 	_clear_inputs()
@@ -372,10 +265,10 @@ func _run_checks() -> void:
 	await process_frame
 
 	if _failures.is_empty():
-		print("BOSS BILLIARDS SMOKE PASS: all checks succeeded (0.0g snooker, 2-bounce aim freeze, 72 HP 4-move Boss, Black-8 finale)!")
+		print("MOTH BOSS SMOKE PASS: all checks succeeded (06 octagonal optical chamber, 4x45-deg mirrors, 1.6s 4/9/14/18 HP prism snipe, chain parry, B+RB crystal refund, B+LB 10 HP anchor, 12s/8s vacuum & 22s valves, 108 HP)!")
 		quit(0)
 	else:
-		print("BOSS BILLIARDS SMOKE FAILED (%d issues):" % _failures.size())
+		print("MOTH BOSS SMOKE FAILED (%d issues):" % _failures.size())
 		for f in _failures:
 			print(" - " + f)
 		quit(1)
