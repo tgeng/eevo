@@ -205,6 +205,36 @@ func _run_checks() -> void:
 	scene.call("_resolve_hammer_topple")
 	_assert(int(scene.get("topples_completed")) == 3 and String(scene.get("ending_type")) == "lose", "3 completed topples must trigger lose condition")
 
+	# 8b. Domino cascade animation + wide-area resonance immobilization (special resonant material!)
+	scene.call("full_retry_reset")
+	for _f in range(2):
+		await physics_frame
+	boss.state = BossDomino.BossState.DORMANT
+	player.global_position = Vector3(-4.0, 0.85, 0.0)
+	player.velocity = Vector3.ZERO
+	var start_x_before_topple: float = player.global_position.x
+	for slot_i in [3, 6, 9, 11]:
+		scene.call("fill_slot_from_spare", slot_i, "auto")
+	scene.call("_resolve_hammer_topple")
+	_assert(bool(scene.get("cascade_active")), "Topple MUST start visible domino cascade animation")
+	_assert(int(scene.get("last_cascade_fallen_count")) == 12, "Full bridge topple must cascade all 12 dominoes")
+	_assert(player.is_resonance_stunned() and int(scene.get("resonance_stun_triggers")) == 1, "Topple resonance wave MUST immobilize player inside bridge radius")
+	Input.action_press(&"move_right")
+	for _f in range(15):
+		await physics_frame
+	Input.action_release(&"move_right")
+	_assert(absf(player.global_position.x - start_x_before_topple) <= 0.15, "Player MUST be unable to walk while resonance-stunned (dx=%.2f)" % absf(player.global_position.x - start_x_before_topple))
+	var fallen_angle_11: float = float(scene.call("get_slot_pivot_angle", 11))
+	_assert(fallen_angle_11 > 0.8, "Domino #11 must visibly tip over from bottom pivot (got %.2f rad)" % fallen_angle_11)
+	# Wait for cascade to finish falling & reopen 2 slots for next round
+	for _f in range(135):
+		await physics_frame
+	_assert(not bool(scene.get("cascade_active")), "Cascade must complete and reset for next round")
+	_assert(int(scene.call("get_standing_count")) == 10, "After cascade reopen, 10 dominoes remain standing (2 returned to rack)")
+	_assert(int(scene.call("get_conservation_total")) == 18, "Conservation total must remain 18 after domino cascade")
+	_assert(absf(float(scene.call("get_slot_pivot_angle", 0))) < 0.01, "Remaining dominoes must stand back upright after reopen")
+	_assert(not player.is_resonance_stunned(), "Player resonance stun must expire cleanly after duration")
+
 	# 9. Environment hooks: 0.0g hydraulic piston rail & vacuum bone-conduction bell
 	scene.call("full_retry_reset")
 	for _f in range(2):

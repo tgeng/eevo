@@ -1,6 +1,10 @@
 extends Node3D
 
 ## 05 · 砸锤监工 Boss（F11 · 破坏 vs 修理双结局重制版）
+## 设定：谐振铜晶骨牌（Resonant Brass-Crystal Dominoes）
+## - 桥上 12 根应力梁由特殊「谐振铜晶」材料铸成，单根敲击只发微鸣，但按间距排成一列并连锁撞击时，
+##   每次碰撞都会放大声波与动能共振，最终引发全桥级「共振脉冲」震停入侵者（共振定身 1.4s）并砸响警铃封锁竖井。
+##   这就是监工与小工拼命抢修、摆齐这 12 根骨牌并等待重锤推倒的根本原因！
 ## 视觉基调（对齐概念画）：
 ## - 冷石板蓝/青灰铁维修竖井背景、钢桁架、远景慢转齿轮、银白斜天窗光柱
 ## - 远左：螺栓铜玻「备梁架」（10 根蜜黄铜备梁 + 可拉释放栓，最多拉 2 次每次只掉 1 根 CRACKED！）
@@ -41,6 +45,12 @@ const MAX_BOLT_PULLS: int = 2
 const BEAM_HIT_COOLDOWN: float = 0.25
 const STANDING_LOCKED_HP: int = 4
 const STANDING_UNSLEEVED_HP: int = 2
+const DOMINO_CASCADE_STEP: float = 0.095
+const DOMINO_FALL_DURATION: float = 0.16
+const DOMINO_HOLD_AFTER_FALL: float = 0.65
+const RESONANCE_STUN_DURATION: float = 1.4
+const RESONANCE_WAVE_RADIUS_X: float = 14.2
+const RESONANCE_WAVE_MAX_Y: float = 10.0
 
 const BRIDGE_FIRST_X: float = -8.25
 const BRIDGE_LAST_X: float = 8.25
@@ -136,10 +146,28 @@ var _slot_states: Array[int] = []
 var _slot_hp: Array[int] = []
 var _slot_cooldowns: Array[float] = []
 var _slot_nodes: Array[Node3D] = []
+var _slot_pivots: Array[Node3D] = []
 var _slot_beam_meshes: Array[MeshInstance3D] = []
 var _slot_sleeve_meshes: Array[MeshInstance3D] = []
 var _slot_mats: Array[StandardMaterial3D] = []
 var _alarm_slot_idx: int = -1
+
+# 骨牌连锁倒下与全桥共振波状态
+var cascade_active: bool = false
+var last_cascade_fallen_count: int = 0
+var resonance_stun_triggers: int = 0
+var _cascade_elapsed: float = 0.0
+var _cascade_order: Array[int] = []
+var _cascade_triggered: Array[bool] = []
+var _cascade_angles: Array[float] = []
+var _cascade_reopen_after: bool = false
+var _cascade_wave_fired: bool = false
+var _cascade_reset_timer: float = 0.0
+var _resonance_wave_mesh: MeshInstance3D = null
+var _resonance_wave_mat: StandardMaterial3D = null
+var _resonance_wave_timer: float = 0.0
+var _resonance_wave_duration: float = 0.95
+var _resonance_line_mat: StandardMaterial3D = null
 
 var _cracked_beams: Array[Dictionary] = [] # {x, node, last_touched_by_player}
 var _minions: Array[Dictionary] = [] # {node, beam_mesh, state, x, y, carrying, target_slot, timer, lamp_mat}
@@ -250,7 +278,7 @@ func _ready() -> void:
 	set_chamber_gravity(player.gravity_strength)
 	set_vacuum_mode(player.in_vacuum)
 	_refresh_all_hud()
-	_show_toast("破坏 vs 修理：清光 7 灯断料槽收编监工，或直接击破回收钢材！", Color(1.0, 0.88, 0.44))
+	_show_toast("谐振铜晶骨牌：摆齐 12 根重锤推倒会引发全桥共振定身！清光 7 灯或击破监工！", Color(1.0, 0.88, 0.44))
 
 
 func _exit_tree() -> void:
@@ -274,6 +302,8 @@ func _physics_process(delta: float) -> void:
 	_tick_slot_cooldowns(delta)
 	_tick_bell_swing(delta)
 	_tick_hammer_animation(delta)
+	_tick_domino_cascade(delta)
+	_tick_resonance_wave_visual(delta)
 	_update_oneway_platforms()
 
 	if _npc_bubble_timer > 0.0:
@@ -483,9 +513,44 @@ func _build_bridge_slots() -> void:
 	_slot_hp.clear()
 	_slot_cooldowns.clear()
 	_slot_nodes.clear()
+	_slot_pivots.clear()
 	_slot_beam_meshes.clear()
 	_slot_sleeve_meshes.clear()
 	_slot_mats.clear()
+
+	# 沿桥面铺设谐振铜晶导轨条，直观表达“12 根骨牌连成一条共振链直通警铃与重锤”
+	_resonance_line_mat = StandardMaterial3D.new()
+	_resonance_line_mat.albedo_color = Color(0.28, 0.78, 0.84)
+	_resonance_line_mat.emission_enabled = true
+	_resonance_line_mat.emission = Color(0.22, 0.82, 0.90)
+	_resonance_line_mat.emission_energy_multiplier = 0.65
+	var conduit := MeshInstance3D.new()
+	conduit.name = "ResonanceConduitStrip"
+	var cmesh := BoxMesh.new()
+	cmesh.size = Vector3((BRIDGE_LAST_X - BRIDGE_FIRST_X) + 3.2, 0.08, 0.28)
+	conduit.mesh = cmesh
+	conduit.position = Vector3(1.1, 0.04, 0.56)
+	conduit.set_surface_override_material(0, _resonance_line_mat)
+	bridge_root.add_child(conduit)
+
+	# 全桥共振扩散波环（骨牌连锁倒下时放大扫过整个竖井）
+	_resonance_wave_mat = StandardMaterial3D.new()
+	_resonance_wave_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	_resonance_wave_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	_resonance_wave_mat.albedo_color = Color(1.0, 0.78, 0.26, 0.0)
+	_resonance_wave_mesh = MeshInstance3D.new()
+	_resonance_wave_mesh.name = "ResonanceShockwaveRing"
+	var rwm := TorusMesh.new()
+	rwm.inner_radius = 0.86
+	rwm.outer_radius = 1.0
+	rwm.rings = 40
+	rwm.ring_segments = 12
+	_resonance_wave_mesh.mesh = rwm
+	_resonance_wave_mesh.rotation.x = PI * 0.5
+	_resonance_wave_mesh.position = Vector3(0.0, 1.35, 0.85)
+	_resonance_wave_mesh.set_surface_override_material(0, _resonance_wave_mat)
+	_resonance_wave_mesh.visible = false
+	bridge_root.add_child(_resonance_wave_mesh)
 
 	for i in range(SLOT_COUNT):
 		var t: float = float(i) / float(SLOT_COUNT - 1)
@@ -509,26 +574,42 @@ func _build_bridge_slots() -> void:
 		socket.set_surface_override_material(0, _sleeve_mat)
 		root.add_child(socket)
 
-		# 立柱蜜黄铜应力梁（无点数！）
+		# 底部铰链枢轴：旋转 Z 时骨牌从桥面根部真实倾倒，不会穿地！
+		var pivot := Node3D.new()
+		pivot.name = "DominoPivot"
+		pivot.position = Vector3(0.0, 0.08, 0.0)
+		root.add_child(pivot)
+
+		# 立柱谐振铜晶骨牌（无点数！）
 		var bmat := _brass_mat.duplicate() as StandardMaterial3D
 		var beam := MeshInstance3D.new()
 		var bm := BoxMesh.new()
 		bm.size = Vector3(0.56, 2.55, 0.72)
 		beam.mesh = bm
-		beam.position = Vector3(0.0, 1.32, 0.0)
+		beam.position = Vector3(0.0, 1.24, 0.0)
 		beam.set_surface_override_material(0, bmat)
-		root.add_child(beam)
+		pivot.add_child(beam)
+
+		# 骨牌顶部谐振晶带（提示特殊材料：相互撞击会亮起放大共振）
+		var crest := MeshInstance3D.new()
+		var crm := BoxMesh.new()
+		crm.size = Vector3(0.60, 0.22, 0.76)
+		crest.mesh = crm
+		crest.position = Vector3(0.0, 0.92, 0.0)
+		crest.set_surface_override_material(0, _resonance_line_mat)
+		beam.add_child(crest)
 
 		# 深铁锁紧套筒（STANDING_LOCKED 时可见，B+RB 弹飞！）
 		var sleeve := MeshInstance3D.new()
 		var sm := BoxMesh.new()
 		sm.size = Vector3(0.76, 0.56, 0.90)
 		sleeve.mesh = sm
-		sleeve.position = Vector3(0.0, 1.25, 0.0)
+		sleeve.position = Vector3(0.0, 1.17, 0.0)
 		sleeve.set_surface_override_material(0, _sleeve_mat)
-		root.add_child(sleeve)
+		pivot.add_child(sleeve)
 
 		_slot_nodes.append(root)
+		_slot_pivots.append(pivot)
 		_slot_beam_meshes.append(beam)
 		_slot_sleeve_meshes.append(sleeve)
 		_slot_mats.append(bmat)
@@ -849,6 +930,21 @@ func _reset_inventory_and_visuals() -> void:
 	_hammer_anim_active = false
 	_lose_restart_timer = 0.0
 	_iron_jet_popped_sleeve_this_pass = false
+	cascade_active = false
+	last_cascade_fallen_count = 0
+	resonance_stun_triggers = 0
+	_cascade_elapsed = 0.0
+	_cascade_order.clear()
+	_cascade_triggered.clear()
+	_cascade_angles.clear()
+	_cascade_reopen_after = false
+	_cascade_wave_fired = false
+	_cascade_reset_timer = 0.0
+	_resonance_wave_timer = 0.0
+	if _resonance_wave_mesh != null:
+		_resonance_wave_mesh.visible = false
+	if _resonance_line_mat != null:
+		_resonance_line_mat.emission_energy_multiplier = 0.65
 
 	for c in _cracked_beams:
 		var n := c.get("node") as Node
@@ -894,22 +990,29 @@ func _reset_inventory_and_visuals() -> void:
 
 func _update_slot_visual(i: int) -> void:
 	var st: int = _slot_states[i]
+	var pivot: Node3D = _slot_pivots[i] if i < _slot_pivots.size() else null
 	var beam: MeshInstance3D = _slot_beam_meshes[i]
 	var sleeve: MeshInstance3D = _slot_sleeve_meshes[i]
 	var mat: StandardMaterial3D = _slot_mats[i]
 	if st == SlotState.EMPTY:
 		beam.visible = false
 		sleeve.visible = false
+		if pivot != null:
+			pivot.rotation.z = 0.0
 		return
 	beam.visible = true
 	if st == SlotState.STANDING_LOCKED:
 		sleeve.visible = true
+		if pivot != null and not cascade_active:
+			pivot.rotation.z = 0.0
 		beam.rotation.z = 0.0
 		mat.albedo_color = Color(0.90, 0.68, 0.24)
 		mat.emission_enabled = false
 	else:
 		sleeve.visible = false
-		beam.rotation.z = 0.08
+		if pivot != null and not cascade_active:
+			pivot.rotation.z = 0.08
+		beam.rotation.z = 0.0
 		mat.albedo_color = Color(1.0, 0.72, 0.22)
 		mat.emission_enabled = true
 		mat.emission = Color(1.0, 0.56, 0.14)
@@ -1213,16 +1316,100 @@ func _resolve_hammer_topple() -> void:
 	_on_camera_shake(0.55, 0.32)
 	if audio_chime != null:
 		audio_chime.play_heavy_clash_boom()
+
+	# 启动真实骨牌连锁倾倒动画（从右向左 11 -> 0 逐块撞击放大共振！）
+	_start_domino_cascade(topples_completed < MAX_TOPPLES)
+	# 触发大范围骨牌共振波，震撼全桥并短暂定身玩家
+	_fire_resonance_shockwave()
+
 	if topples_completed >= MAX_TOPPLES:
 		ending_type = "lose"
-		_lose_restart_timer = 2.6
+		_lose_restart_timer = 3.2
 		if ending_banner != null and banner_text != null:
 			ending_banner.visible = true
-			banner_text.text = "警铃锤落 3 / 3！桥面锁死，无损重开中（按 R 立即重打）"
+			banner_text.text = "谐振骨牌连锁倒塌 3 / 3！全桥共振锁死，无损重开中（按 R 立即重打）"
 		ending_resolved.emit("lose")
 		return
 
-	# 短暂重置：抽回 2 根立梁回架保持守恒，继续下一轮！
+	_show_toast("重锤推倒谐振骨牌 (%d / 3)！连锁撞击触发全桥共振定身！" % topples_completed, Color(1.0, 0.56, 0.26))
+
+
+func _start_domino_cascade(reopen_after: bool) -> void:
+	_cascade_order.clear()
+	_cascade_triggered.clear()
+	_cascade_angles.clear()
+	# 从靠近右侧配重锤的一端向左（11 -> 0）收集所有在槽立梁依次推倒
+	for i in range(SLOT_COUNT - 1, -1, -1):
+		if _slot_states[i] != SlotState.EMPTY:
+			_cascade_order.append(i)
+			_cascade_triggered.append(false)
+			_cascade_angles.append(0.0)
+	cascade_active = not _cascade_order.is_empty()
+	last_cascade_fallen_count = _cascade_order.size()
+	_cascade_elapsed = 0.0
+	_cascade_reopen_after = reopen_after
+	_cascade_wave_fired = false
+	_cascade_reset_timer = 0.0
+	if _resonance_line_mat != null:
+		_resonance_line_mat.emission_energy_multiplier = 2.8
+
+
+func _tick_domino_cascade(delta: float) -> void:
+	if not cascade_active:
+		return
+	_cascade_elapsed += delta
+	var all_fallen: bool = true
+	var n: int = _cascade_order.size()
+	for k in range(n):
+		var slot_idx: int = _cascade_order[k]
+		var trigger_time: float = float(k) * DOMINO_CASCADE_STEP
+		if _cascade_elapsed >= trigger_time:
+			if not _cascade_triggered[k]:
+				_cascade_triggered[k] = true
+				# 每次骨牌撞击亮起谐振铜晶闪光 + 火花 + 碰撞音效
+				var mat: StandardMaterial3D = _slot_mats[slot_idx]
+				mat.albedo_color = Color(1.0, 0.90, 0.42)
+				mat.emission_enabled = true
+				mat.emission = Color(0.42, 0.96, 1.0)
+				mat.emission_energy_multiplier = 2.4 + float(k) * 0.14
+				var hit_pos := Vector3(_slot_x[slot_idx], 1.25, 0.45)
+				_spawn_spark_burst(hit_pos, Color(1.0, 0.84, 0.32), 6)
+				if audio_chime != null and (k % 2 == 0 or k == n - 1):
+					audio_chime.play_brass_band_snap()
+			# 从根部向左 (+Z 方向倾倒) 平滑倒下，末尾一块倒平到 1.48 rad，其余压在前一块上 (~1.26 rad)
+			var target_angle: float = 1.48 if k == (n - 1) else 1.26
+			var prog: float = clampf((_cascade_elapsed - trigger_time) / DOMINO_FALL_DURATION, 0.0, 1.0)
+			# 加速倾倒曲线（二次方模拟重力加速拍下）
+			var eased: float = prog * prog
+			_cascade_angles[k] = lerpf(0.0, target_angle, eased)
+			if slot_idx < _slot_pivots.size():
+				_slot_pivots[slot_idx].rotation.z = _cascade_angles[k]
+			if prog < 1.0:
+				all_fallen = false
+		else:
+			all_fallen = false
+
+	if all_fallen:
+		if not _cascade_wave_fired:
+			_cascade_wave_fired = true
+			_spawn_world_popup("谐振脉冲 · 共振定身!", Color(1.0, 0.82, 0.24), Vector3(0.0, 3.6, 0.9))
+		if not _cascade_reopen_after:
+			# 3/3 败北结局：保持全部骨牌倒塌画面供玩家直观看到
+			cascade_active = false
+			return
+		_cascade_reset_timer += delta
+		if _cascade_reset_timer >= DOMINO_HOLD_AFTER_FALL:
+			_finish_domino_cascade_and_reopen()
+
+
+func _finish_domino_cascade_and_reopen() -> void:
+	cascade_active = false
+	for i in range(SLOT_COUNT):
+		if i < _slot_pivots.size():
+			_slot_pivots[i].rotation.z = 0.0
+	if _resonance_line_mat != null:
+		_resonance_line_mat.emission_energy_multiplier = 0.65
+	# 短暂重置：抽回 2 根立梁回架保持 18 梁绝对守恒，继续下一轮！
 	var reopened: int = 0
 	for idx in [11, 6, 3, 9]:
 		if reopened >= 2:
@@ -1230,11 +1417,44 @@ func _resolve_hammer_topple() -> void:
 		if _slot_states[idx] != SlotState.EMPTY:
 			_slot_states[idx] = SlotState.EMPTY
 			_slot_hp[idx] = 0
-			_update_slot_visual(idx)
 			rack_spare_count += 1
 			reopened += 1
+	for i in range(SLOT_COUNT):
+		_update_slot_visual(i)
 	_refresh_rack_visuals()
-	_show_toast("锤落敲响警铃 (%d / 3)！2 根应力梁退回备架继续抢修！" % topples_completed, Color(1.0, 0.56, 0.26))
+	_show_toast("2 根谐振骨牌退回备架！继续抢在下一轮倒塌前破坏断料！", Color(1.0, 0.72, 0.30))
+
+
+func _fire_resonance_shockwave() -> void:
+	_resonance_wave_timer = _resonance_wave_duration
+	if _resonance_wave_mesh != null:
+		_resonance_wave_mesh.visible = true
+		_resonance_wave_mesh.scale = Vector3(1.0, 1.0, 1.0)
+	if player != null and is_instance_valid(player):
+		var in_range_x: bool = absf(player.global_position.x) <= RESONANCE_WAVE_RADIUS_X
+		var in_range_y: bool = player.global_position.y <= RESONANCE_WAVE_MAX_Y
+		if in_range_x and in_range_y:
+			resonance_stun_triggers += 1
+			player.apply_resonance_stun(RESONANCE_STUN_DURATION, "骨牌共振定身")
+
+
+func _tick_resonance_wave_visual(delta: float) -> void:
+	if _resonance_wave_timer <= 0.0 or _resonance_wave_mesh == null:
+		return
+	_resonance_wave_timer = maxf(0.0, _resonance_wave_timer - delta)
+	var frac: float = 1.0 - (_resonance_wave_timer / maxf(0.01, _resonance_wave_duration))
+	var sc: float = lerpf(1.2, 18.5, frac)
+	_resonance_wave_mesh.scale = Vector3(sc, sc, 1.0)
+	if _resonance_wave_mat != null:
+		_resonance_wave_mat.albedo_color = Color(1.0, 0.78, 0.24, lerpf(0.85, 0.0, frac))
+	if _resonance_wave_timer <= 0.0:
+		_resonance_wave_mesh.visible = false
+
+
+func get_slot_pivot_angle(slot_idx: int) -> float:
+	if slot_idx < 0 or slot_idx >= _slot_pivots.size():
+		return 0.0
+	return _slot_pivots[slot_idx].rotation.z
 
 
 # ── 修补小工（圆桶身材 + 稳戴黄铜安全帽）──

@@ -149,6 +149,8 @@ var _parry_elapsed: float = 0.0
 var _heavy_upgrade_grace_timer: float = 0.0
 var _guard_break_knock_timer: float = 0.0
 var _guard_break_knock_vel: Vector3 = Vector3.ZERO
+var _resonance_stun_timer: float = 0.0
+var _resonance_stun_reason: String = ""
 var _pinball_rally_active: bool = false
 var _pinball_rally_timer: float = 0.0
 var _pinball_rally_duration: float = PINBALL_DEFAULT_DURATION
@@ -614,6 +616,20 @@ func _physics_process(delta: float) -> void:
 
 	_tick_timers(delta)
 
+	# 骨牌连锁共振定身：期间禁止主动移动/跳跃/冲刺/攻击，但保留重力平稳落地
+	if _resonance_stun_timer > 0.0:
+		velocity.x = move_toward(velocity.x, 0.0, 48.0 * delta)
+		if not _is_zero_g():
+			velocity += gravity_dir * gravity_strength * delta
+			velocity.y = maxf(velocity.y, -28.0)
+		move_and_slide()
+		if _visual_root != null:
+			_visual_root.position.x = sin(_resonance_stun_timer * 58.0) * 0.08
+		_update_visuals(delta)
+		return
+	elif _visual_root != null and absf(_visual_root.position.x) > 0.001:
+		_visual_root.position.x = 0.0
+
 	if not in_power_zone and not energy_exhausted and (normal_energy + overcharge_energy) <= 0.001:
 		normal_energy = 0.0
 		overcharge_energy = 0.0
@@ -887,6 +903,11 @@ func _tick_timers(delta: float) -> void:
 	_parry_whiff_recovery_timer = maxf(0.0, _parry_whiff_recovery_timer - delta)
 	_heavy_upgrade_grace_timer = maxf(0.0, _heavy_upgrade_grace_timer - delta)
 	_guard_break_knock_timer = maxf(0.0, _guard_break_knock_timer - delta)
+	if _resonance_stun_timer > 0.0:
+		_resonance_stun_timer = maxf(0.0, _resonance_stun_timer - delta)
+		if _resonance_stun_timer <= 0.0:
+			_resonance_stun_reason = ""
+			stats_changed.emit()
 	_dash_cooldown = maxf(0.0, _dash_cooldown - delta)
 	_invuln_timer = maxf(0.0, _invuln_timer - delta)
 	_jelly_pulse_timer = maxf(0.0, _jelly_pulse_timer - delta)
@@ -3275,6 +3296,8 @@ func _start_respawn(msg: String) -> void:
 	_parry_elapsed = 0.0
 	_heavy_upgrade_grace_timer = 0.0
 	_guard_break_knock_timer = 0.0
+	_resonance_stun_timer = 0.0
+	_resonance_stun_reason = ""
 	_enemy_hit_cooldown = 0.0
 	_pinball_rally_active = false
 	_pinball_rally_timer = 0.0
@@ -3396,6 +3419,8 @@ func reset_for_playground(start_pos: Vector3) -> void:
 	_parry_elapsed = 0.0
 	_heavy_upgrade_grace_timer = 0.0
 	_guard_break_knock_timer = 0.0
+	_resonance_stun_timer = 0.0
+	_resonance_stun_reason = ""
 	_enemy_hit_cooldown = 0.0
 	_pinball_rally_active = false
 	_pinball_rally_timer = 0.0
@@ -3514,7 +3539,34 @@ func _apply_collider_mode(use_iron_ball: bool) -> void:
 		_iron_col.disabled = not use_iron_ball
 
 
+## 施加共振定身（例如骨牌连锁撞击产生的全桥共振波）：短暂禁止移动与主动操作，保留重力平稳落地
+func apply_resonance_stun(duration: float, reason_text: String = "共振定身") -> void:
+	if duration <= 0.0:
+		return
+	_resonance_stun_timer = maxf(_resonance_stun_timer, duration)
+	_resonance_stun_reason = reason_text
+	_continuous_jet_active = false
+	_jet_timer = 0.0
+	_dash_timer = 0.0
+	_pinball_rally_active = false
+	_exit_magnet()
+	_exit_swing()
+	_apply_collider_mode(false)
+	current_state = MoveState.NORMAL
+	velocity.x = 0.0
+	state_feedback.emit("%s（%.1fs 无法移动）" % [reason_text, _resonance_stun_timer], Color(1.0, 0.72, 0.24))
+	stats_changed.emit()
+
+
+## 查询当前是否处于共振定身状态
+func is_resonance_stunned() -> bool:
+	return _resonance_stun_timer > 0.0
+
+
 func get_state_label_text() -> String:
+	if _resonance_stun_timer > 0.0:
+		var rlabel: String = _resonance_stun_reason if _resonance_stun_reason != "" else "共振定身"
+		return "%s（%.1fs 无法移动）" % [rlabel, _resonance_stun_timer]
 	var base_text: String = ""
 	match current_state:
 		MoveState.GLIDE:
