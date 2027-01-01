@@ -1,8 +1,8 @@
 extends SceneTree
 
-## W-3「千骨牌督工（实时多米诺百连倒 · F11）」Headless 冒烟测试
+## 05 · 砸锤监工 Boss「应力督工压铆箱」（F11 · D-75 去皮重制版）Headless 冒烟测试
 ## 运行方式：
-## /opt/homebrew/bin/godot --headless --path /Users/tgeng/dev/eevo/.worktrees/wt-domino/game --script res://tests/smoke_test_boss_domino.gd
+## godot --headless --path game -s res://tests/smoke_test_boss_domino.gd
 
 var _failures: Array[String] = []
 
@@ -10,7 +10,7 @@ var _failures: Array[String] = []
 func _assert(cond: bool, msg: String) -> void:
 	if not cond:
 		_failures.append(msg)
-		push_error("DOMINO SMOKE FAIL: " + msg)
+		push_error("HAMMER SHAFT SMOKE FAIL: " + msg)
 
 
 func _init() -> void:
@@ -54,12 +54,28 @@ func _run_checks() -> void:
 	var audio := scene.get_node_or_null("AudioChime") as AudioChime
 	var cam := scene.get_node_or_null("Camera3D") as Camera3D
 	var esc := scene.get_node_or_null("Arena/EscapeZone") as Area3D
-	_assert(player != null and boss != null and audio != null and cam != null and esc != null, "Core W-3 nodes missing")
+	var cw_root := scene.get_node_or_null("CounterweightSystem") as Node3D
+	var beam_root := scene.get_node_or_null("CounterweightSystem/BeamChainRoot") as Node3D
+	_assert(player != null and boss != null and audio != null and cam != null and esc != null and cw_root != null and beam_root != null, "Core F11 counterweight shaft nodes missing")
 	_assert(not ((boss as Node) is TestEnemy), "BossDomino must NOT extend TestEnemy")
-	_assert(boss.max_hp == 84 and BossDomino.PHASE_2_THRESHOLD == 42, "BossDomino MAX_HP must be 84 (42+42)")
-	_assert(esc.position.distance_to(Vector3(-16.6, 16.5, 0.0)) < 0.05, "D-72 EscapeZone must sit at (-16.6, 16.5)")
+	_assert(boss.max_hp == 92 and BossDomino.PHASE_2_THRESHOLD == 46, "BossDomino MAX_HP must be 92 (46+46)")
 
-	# 1. SOLID(0) 四周 1.5m 厚墙 + 36m×20m + 零 BRITTLE 承重墙 + 零尖刺 + 零 RigidBody3D
+	# 1. ZERO 96 toy dominoes, ZERO MultiMeshInstance3D domino clutter, ZERO BRITTLE, ZERO spikes, ZERO RigidBody3D
+	_assert(scene.get_node_or_null("DominoSystem") == null, "Old DominoSystem MUST be removed")
+	_assert(scene.find_child("DominoBrassMM", true, false) == null, "Old 96-domino MultiMesh MUST be removed")
+	_assert(scene.find_child("StarterPedestal", true, false) == null, "Old StarterPedestal MUST be removed")
+	_assert(scene.find_child("FourTonAnchor", true, false) == null, "Old FourTonAnchor MUST be removed")
+	_assert(beam_root.get_child_count() == 14, "Must have exactly 14 horizontal brass shear beams (got %d)" % beam_root.get_child_count())
+	var cw_count: int = 0
+	for i in range(3):
+		var wn := cw_root.get_node_or_null("Counterweight_%d" % i)
+		var cyl := cw_root.get_node_or_null("PneumaticCylinder_%d" % i)
+		if wn != null and cyl != null and bool(wn.get_meta("unparryable", false)):
+			cw_count += 1
+	_assert(cw_count == 3, "Must have 3 unparryable 4t counterweight blocks with pneumatic drop cylinders (got %d)" % cw_count)
+	_assert(bool(scene.call("is_counterweight_unparryable")), "Counterweight system must explicitly report unparryable")
+
+	# Arena 32m × 19m SOLID(0) thick walls
 	for wname in ["Floor", "Ceiling", "LeftWall", "RightWall"]:
 		var ws := scene.get_node_or_null("Arena/" + wname) as WallSurface
 		_assert(ws != null and ws.surface_kind == WallSurface.SurfaceKind.SOLID, wname + " must be SOLID(0)")
@@ -67,193 +83,207 @@ func _run_checks() -> void:
 		_assert(col != null and col.shape is BoxShape3D, wname + " collider missing")
 		var bs := (col.shape as BoxShape3D).size
 		if wname == "Floor" or wname == "Ceiling":
-			_assert(bs.x >= 36.0 and bs.y >= 1.5, wname + " must be >= 36m wide & >= 1.5m thick (got %s)" % str(bs))
+			_assert(bs.x >= 32.0 and bs.y >= 1.5, wname + " must be >= 32m wide & >= 1.5m thick (got %s)" % str(bs))
 		else:
-			_assert(bs.y >= 20.0 and bs.x >= 1.5, wname + " must be >= 20m tall & >= 1.5m thick (got %s)" % str(bs))
+			_assert(bs.y >= 19.0 and bs.x >= 1.5, wname + " must be >= 19m tall & >= 1.5m thick (got %s)" % str(bs))
 	var brittle_walls: Array[String] = []
 	_find_brittle_walls(scene, brittle_walls)
-	_assert(brittle_walls.is_empty(), "Must have ZERO BRITTLE walls (found %s)" % str(brittle_walls))
+	_assert(brittle_walls.is_empty(), "Must have ZERO BRITTLE walls")
 	_assert(get_nodes_in_group(&"spike_hazards").is_empty(), "Must have ZERO spike hazards")
 	var rigids: Array[String] = []
 	_find_rigid_bodies(scene, rigids)
-	_assert(rigids.is_empty(), "Dominoes must NEVER use RigidBody3D (found %s)" % str(rigids))
+	_assert(rigids.is_empty(), "Must have ZERO RigidBody3D")
 
-	# 2. 确定性骨牌数量 >= 96 + 4 吨锚牌 + 开局缺口 4~6 处
-	var domino_count: int = int(scene.call("get_domino_count"))
-	_assert(domino_count >= 96, "Must have >= 96 deterministic dominoes (got %d)" % domino_count)
-	_assert(scene.get_node_or_null("DominoSystem/FourTonAnchor") != null, "4-ton anchor node missing")
-	var init_gaps: int = int(scene.call("get_gap_count"))
-	_assert(init_gaps >= 4 and init_gaps <= 6, "Opening gap count must be in 4~6 (got %d)" % init_gaps)
+	# Check HUD title is clean 05 · 砸锤监工 Boss
+	var name_lbl := scene.get_node_or_null("HUD/BossBarWrap/Panel/VBox/Header/NameLabel") as Label
+	_assert(name_lbl != null and name_lbl.text.contains("05 · 砸锤监工 Boss"), "HUD title must display 05 · 砸锤监工 Boss")
 
-	# 3. 缺口未补齐 → 连锁准确停在缺口处，绝不掉落 4 吨锚牌！
+	# 2. Cutting red shear bolt tips beam chain + Y reroute works within 0.95s mid-collapse + pops Boss hard-hat!
 	boss.state = BossDomino.BossState.DORMANT
-	scene.call("repair_all_gaps")
-	scene.call("set_diverters", -1)
-	scene.call("set_domino_gap", 70, true) # 下左攻击轨中段设置 1 处缺口
-	var launched_gap: bool = bool(scene.call("trigger_domino_cascade", "gap_test"))
-	_assert(launched_gap, "Cascade must launch even with gap so player sees break point")
-	for _f in range(220):
+	boss.global_position = Vector3(6.5, 0.0, 0.0)
+	player.reset_for_playground(Vector3(-12.2, 0.85, 0.0))
+	scene.call("set_active_well", 0) # Left (-6.5m)
+	var hats_before: int = boss.hat_pop_count
+	var cut_ok: bool = bool(scene.call("cut_shear_bolt", 0, "player_whip"))
+	_assert(cut_ok and bool(scene.get("collapse_active")), "Cutting red bolt #0 must start beam chain collapse")
+	_assert(float(scene.get("reroute_window_timer")) >= 0.90, "Mid-collapse reroute window must be ~0.95s (got %.3f)" % float(scene.get("reroute_window_timer")))
+	for _f in range(18): # ~0.3s into collapse
 		await physics_frame
-		if int(scene.get("cascade_broken_at")) >= 0 and not bool(scene.get("cascade_active")):
-			break
-	_assert(int(scene.get("cascade_broken_at")) == 70, "Cascade must break accurately at gap #70 (got %d)" % int(scene.get("cascade_broken_at")))
-	_assert(int(scene.call("get_domino_state", 69)) >= 2, "Domino #69 right before gap must have fallen")
-	_assert(int(scene.call("get_domino_state", 71)) == 0, "Domino #71 after gap must remain STANDING")
-	_assert(not bool(scene.get("anchor_dropped")), "4-ton anchor MUST NOT drop when cascade breaks at gap")
-	_assert(float(scene.get("domino_reset_timer")) > 0.0, "Broken wave must arm 4.5s auto-reset timer")
-
-	# 4. X/J 拍立补齐缺口 + X/J 抽 Boss 本体造成 2 HP！
-	scene.call("force_reset_dominos", false)
-	scene.call("set_domino_gap", 70, true)
-	player.reset_for_playground(Vector3(-12.8, 0.85, 0.0)) # 位于 #70 (x≈-12.0, y=0) 左侧
-	player.facing = 1.0
-	for _f in range(3):
-		await physics_frame
-	Input.action_press(&"attack")
-	await physics_frame
-	Input.action_release(&"attack")
-	for _f in range(2):
-		await physics_frame
-	_assert(int(scene.call("get_domino_state", 70)) == 0, "X/J whip near gap #70 must repair it to STANDING")
-
-	# X/J 抽 Boss 本体 → 2 HP
-	boss.force_retry_reset()
-	boss.state = BossDomino.BossState.DORMANT
-	var hp_before_whip: int = boss.hp
-	var whipped: bool = boss.take_damage(1, Vector3.RIGHT, false, true, &"whip")
-	_assert(whipped and boss.hp == hp_before_whip - 2, "X/J whip on Boss must deal 2 HP (%d -> %d)" % [hp_before_whip, boss.hp])
-
-	# 5. Y 敲钟（0 耗蓝）实时切换黄铜道闸左右改向！
-	scene.call("set_diverters", -1)
-	player.normal_energy = 50.0
-	player._energy_regen_delay = 0.5 # 屏蔽静止回能干扰，精确核验 0 耗蓝
+	_assert(bool(scene.get("collapse_active")) and float(scene.get("reroute_window_timer")) > 0.35, "Collapse reroute window must remain open 0.3s in")
 	Input.action_press(&"chime")
 	await physics_frame
 	Input.action_release(&"chime")
 	await physics_frame
-	_assert(int(scene.call("get_diverter_dir", 0)) == 1 and int(scene.call("get_diverter_dir", 1)) == 1, "Y chime must flip both diverters LEFT -> RIGHT (got %d, %d)" % [int(scene.call("get_diverter_dir", 0)), int(scene.call("get_diverter_dir", 1))])
-	_assert(is_equal_approx(player.normal_energy, 50.0), "Y diverter switch must cost 0 energy (got %.3f)" % player.normal_energy)
 	player.stop_chime(false)
-
-	# 6a. 道闸指错半场（指左，Boss 在右）：砸空无惩罚 + 自动武装重立！
-	scene.call("force_reset_dominos", false)
-	scene.call("set_diverters", -1)
-	boss.force_retry_reset()
-	boss.state = BossDomino.BossState.DORMANT
-	boss.global_position = Vector3(8.5, 0.0, 0.0)
-	var hp_miss_start: int = boss.hp
-	scene.call("trigger_domino_cascade", "miss_test")
-	for _f in range(280):
+	_assert(int(scene.get("active_well_idx")) == 2, "Y track-switch bell mid-collapse must reroute LEFT (0) -> RIGHT (2) (got %d)" % int(scene.get("active_well_idx")))
+	_assert(boss.hat_pop_count >= hats_before + 1, "Ringing track-switch bell must pop Boss flying hard-hat in panic")
+	var hp_pre_side: int = boss.hp
+	for _f in range(120):
 		await physics_frame
-		if bool(scene.get("anchor_dropped")) and not bool(scene.get("_anchor_anim_active")) and int(scene.get("anchor_last_side")) != 0:
+		if bool(scene.get("weight_dropped")):
 			break
-		if bool(scene.get("anchor_dropped")) and int(scene.get("_anchor_anim_phase")) >= 2:
-			break
-	_assert(bool(scene.get("anchor_dropped")), "Full LEFT cascade must drop 4-ton anchor")
-	_assert(int(scene.get("anchor_last_side")) == -1, "Anchor must land on LEFT (-1) side")
-	_assert(not bool(scene.get("anchor_last_hit_boss")), "Anchor on LEFT must miss Boss standing on RIGHT")
-	_assert(boss.hp == hp_miss_start, "Missed anchor must deal 0 dmg to Boss")
+	_assert(bool(scene.get("weight_dropped")), "4t counterweight must drop after beam collapse finishes")
+	_assert(int(scene.get("last_drop_well_idx")) == 2, "4t counterweight must land at rerouted RIGHT well (2)")
+	_assert(bool(scene.get("last_drop_hit_boss")) and int(scene.get("last_drop_damage")) == 16, "Side 4t counterweight must hit Boss for 16 HP")
+	_assert(hp_pre_side - boss.hp == 16, "Boss HP must drop by exact 16 HP from side 4t drop (%d -> %d)" % [hp_pre_side, boss.hp])
+	_assert(boss.state == BossDomino.BossState.WEIGHT_SQUASHED and boss.stun_timer >= 1.9, "Boss must enter WEIGHT_SQUASHED with ~2.0s dizzy stun (got %s stun=%.2f)" % [str(boss.state), boss.stun_timer])
 
-	# 6b. 道闸指对半场（指右，Boss 在右）：4 吨锚牌正面砸扁 Boss 18 HP + 2.2s 震晕！
-	scene.call("force_reset_dominos", false)
-	scene.call("set_diverters", 1)
-	boss.force_retry_reset()
-	boss.state = BossDomino.BossState.DORMANT
-	boss.global_position = Vector3(8.5, 0.0, 0.0)
-	var hp_pre_anchor: int = boss.hp
-	var hit_captured: bool = false
-	scene.call("trigger_domino_cascade", "hit_test")
-	for _f in range(280):
+	# 3. 4t counterweight is explicitly UNPARRYABLE even if player presses LB inside drop zone
+	scene.call("full_retry_reset")
+	for _f in range(2):
 		await physics_frame
-		if bool(scene.get("anchor_last_hit_boss")):
-			hit_captured = true
+	boss.state = BossDomino.BossState.DORMANT
+	boss.global_position = Vector3(12.0, 0.0, 0.0)
+	player.reset_for_playground(Vector3(-6.5, 0.85, 0.0))
+	scene.call("set_active_well", 0)
+	scene.call("cut_shear_bolt", 0, "player_whip")
+	var hp_player_before: int = player.hp
+	var rejected: bool = false
+	for _f in range(140):
+		await physics_frame
+		if bool(scene.get("_weight_anim_active")) and int(scene.get("_weight_anim_phase")) == 1:
+			Input.action_press(&"bell_tuck")
+		if bool(scene.get("weight_dropped")):
+			rejected = bool(scene.get("player_parry_rejected_by_weight"))
 			break
-	_assert(hit_captured, "RIGHT cascade with all gaps fixed must slam Boss with 4-ton anchor")
-	_assert(int(scene.get("anchor_last_side")) == 1, "Anchor must land on RIGHT (+1) side")
-	_assert(int(scene.get("anchor_last_damage")) == 18, "4-ton anchor must record 18 HP slam damage")
-	_assert(boss.anchor_hit_count == 1, "Boss anchor_hit_count must increment")
-	_assert(boss.state == BossDomino.BossState.ANCHOR_SQUASHED and boss.stun_timer >= 2.0, "Boss must enter ANCHOR_SQUASHED with stun >= 2.0s (got state=%s stun=%.2f)" % [str(boss.state), boss.stun_timer])
-	# 考虑下层顺带擦砸最多 2×2=4 HP，总扣血应在 [18, 22] 区间
-	var total_drop: int = hp_pre_anchor - boss.hp
-	_assert(total_drop >= 18 and total_drop <= 22, "Boss total HP drop from full cascade must be 18..22 (got %d)" % total_drop)
+	Input.action_release(&"bell_tuck")
+	_assert(rejected, "Pressing LB under falling 4t block MUST reject parry")
+	_assert(player.hp == hp_player_before - 1, "Unparryable 4t block must gently damage & shove player (1 HP, got %d -> %d)" % [hp_player_before, player.hp])
 
-	# 7. Boss 挥锤砸塌 2 块骨牌 vs 0 耗蓝轻 LB 弹反保牌震晕！
-	scene.call("force_reset_dominos", false)
-	boss.force_retry_reset()
-	boss.global_position = Vector3(-8.0, 0.0, 0.0)
-	boss.start_hammer_telegraph()
-	var gaps_before_smash: int = int(scene.call("get_gap_count"))
+	# 4. Boss aimed rivet can break red shear bolt -> player Y reverses onto Boss's own head!
+	scene.call("full_retry_reset")
+	for _f in range(2):
+		await physics_frame
+	player.reset_for_playground(Vector3(-6.5, 0.85, 0.0))
+	boss.global_position = Vector3(6.5, 0.0, 0.0)
+	boss.start_shear_bolt_volley(0) # Force Boss to shoot LEFT red shear bolt (#0)
+	var boss_triggered: bool = false
+	for _f in range(140):
+		await physics_frame
+		if int(scene.get("boss_bolt_triggers_total")) >= 1:
+			boss_triggered = true
+			break
+	_assert(boss_triggered, "Boss aimed hot rivet must break red shear bolt #0")
+	_assert(int(scene.get("active_well_idx")) == 0, "Boss bolt shot must target player's well (LEFT=0)")
+	boss.state = BossDomino.BossState.DORMANT
+	boss.global_position = Vector3(6.5, 0.0, 0.0)
+	scene.call("toggle_track_switch") # Player rings Y mid-collapse to reverse-switch onto Boss!
+	_assert(int(scene.get("active_well_idx")) == 2, "Player Y reverse-switch must aim at Boss's RIGHT well (2)")
+	for _f in range(120):
+		await physics_frame
+		if bool(scene.get("weight_dropped")):
+			break
+	_assert(bool(scene.get("last_drop_hit_boss")) and int(scene.get("last_drop_damage")) == 16, "Reversed Boss bolt shot must flatten Boss for 16 HP")
+
+	# 5. D-60 reflected rivet remotely breaks far red shear bolt!
+	scene.call("full_retry_reset")
+	for _f in range(2):
+		await physics_frame
+	boss.state = BossDomino.BossState.DORMANT
+	var ref_proj := EnemyProjectile.new()
+	ref_proj.position = Vector3(8.5, 5.9, 0.0)
+	scene.add_child(ref_proj)
+	ref_proj.setup_player_reflected(Vector3.RIGHT, 17.5, 4, false, 1.35)
+	for _f in range(12):
+		await physics_frame
+		if not bool(scene.call("get_bolt_intact", 1)):
+			break
+	_assert(not bool(scene.call("get_bolt_intact", 1)) and bool(scene.get("collapse_active")), "D-60 swallowed/reflected rivet must remotely break far red shear bolt #1")
+
+	# 6. B+LB borrows piston momentum to skid Boss into well/wall for 5-6 HP + 1.1s stun
+	scene.call("full_retry_reset")
+	for _f in range(2):
+		await physics_frame
+	boss.global_position = Vector3(4.0, 0.0, 0.0)
+	boss.start_piston_ram()
+	_assert(boss.get_attack_weight() == &"heavy", "PISTON_RAM must have heavy attack weight")
+	var hp_pre_skid: int = boss.hp
+	boss.on_heavy_parried(Vector3(1.5, 0.85, 0.0), Vector3.RIGHT)
 	for _f in range(60):
 		await physics_frame
-		if boss.hammer_knock_count >= 1:
+		if boss.skid_hit_count >= 1:
 			break
-	_assert(int(scene.call("get_gap_count")) == gaps_before_smash + 2, "Unparried boss hammer must knock 2 dominos into GAP (got %d)" % int(scene.call("get_gap_count")))
+	var skid_dmg: int = hp_pre_skid - boss.hp
+	_assert(boss.skid_hit_count == 1 and skid_dmg >= 5 and skid_dmg <= 6, "B+LB piston skid must deal 5-6 HP (got %d)" % skid_dmg)
+	_assert(boss.stun_timer >= 1.0, "B+LB piston skid must apply ~1.1s stun (got %.2f)" % boss.stun_timer)
 
-	# 0 耗蓝轻 LB 弹反保牌！
-	scene.call("force_reset_dominos", false)
+	# 6b. RIVET_SWING light LB parry (0 energy -> 1.35s stun), RIVET_MORTAR, and STEAM_DROP low wave
+	scene.call("full_retry_reset")
 	_clear_inputs()
-	boss.force_retry_reset()
 	boss.global_position = Vector3(-6.0, 0.0, 0.0)
 	player.reset_for_playground(Vector3(-4.2, 0.85, 0.0))
 	player.normal_energy = 0.0
 	player.energy_exhausted = true
 	for _f in range(2):
 		await physics_frame
-	boss.start_hammer_telegraph()
+	boss.start_rivet_swing()
 	Input.action_press(&"bell_tuck")
 	await physics_frame
 	Input.action_release(&"bell_tuck")
 	await physics_frame
-	_assert(boss.hammer_saved_count >= 1 and boss.state == BossDomino.BossState.STUNNED and boss.stun_timer >= 1.1, "0-energy light LB must parry hammer & save dominos (saved=%d state=%s stun=%.2f)" % [boss.hammer_saved_count, str(boss.state), boss.stun_timer])
-	_assert(int(scene.call("get_gap_count")) == 0, "Parried hammer must knock 0 dominos")
+	_assert(boss.swing_parried_count >= 1 and boss.state == BossDomino.BossState.STUNNED and boss.stun_timer >= 1.2, "0-energy LB must parry RIVET_SWING for ~1.35s stun (count=%d stun=%.2f)" % [boss.swing_parried_count, boss.stun_timer])
 	_assert(is_equal_approx(player.normal_energy, 100.0) and not player.energy_exhausted, "Light LB parry must refill energy")
 
-	# 8. B+LB 重钟弹反轰撞首牌发射器 + 木钉弹 can_swallow=true (D-60)
-	scene.call("force_reset_dominos", false)
-	boss.force_retry_reset()
-	boss.global_position = Vector3(5.0, 0.0, 0.0)
-	boss.start_charge_telegraph()
-	_assert(boss.get_attack_weight() == &"heavy", "SHOULDER_CHARGE must be heavy attack weight")
-	boss.on_heavy_parried(Vector3(3.5, 0.85, 0.0), Vector3.LEFT)
-	for _f in range(30):
-		await physics_frame
-		if bool(scene.get("cascade_active")):
-			break
-	_assert(bool(scene.get("cascade_active")) or int(scene.get("total_cascades_launched")) > 0, "Heavy-parried boss hurtling through center starter must ignite cascade")
-
-	scene.call("force_reset_dominos", false)
-	boss.force_retry_reset()
-	boss.global_position = Vector3(8.0, 0.0, 0.0)
-	boss.start_nail_telegraph()
-	var saw_nail: bool = false
+	boss.start_rivet_mortar()
 	for _f in range(60):
 		await physics_frame
-		for p in get_nodes_in_group(&"enemy_projectiles"):
-			if p is EnemyProjectile and bool((p as EnemyProjectile).can_swallow):
-				saw_nail = true
-				break
-		if saw_nail:
+		if boss.mortar_shots_fired >= 1:
 			break
-	_assert(saw_nail, "NAIL_BARRAGE must spawn swallowable EnemyProjectile (D-60)")
+	_assert(boss.mortar_shots_fired >= 1, "RIVET_MORTAR must launch arcing rivet")
 
-	# 9. permanently_defeated + T 退门不复活 + R 重打全复位 + Engine.time_scale 归 1.0
-	boss.force_retry_reset()
-	boss.take_damage(84, Vector3.LEFT, false, true, &"test_kill")
-	boss.take_damage(84, Vector3.LEFT, false, true, &"test_kill") # 过硬锁 42 HP 再击杀
-	_assert(boss.is_defeated and boss.permanently_defeated, "Defeating boss must set permanently_defeated = true")
+	boss.start_steam_drop()
+	var saw_wave: bool = false
+	for _f in range(55):
+		await physics_frame
+		for p in get_nodes_in_group(&"enemy_projectiles"):
+			if p is BossGroundWave:
+				saw_wave = true
+				break
+		if saw_wave:
+			break
+	_assert(saw_wave, "STEAM_DROP must emit low jumpable steam waves")
+
+	# 7. P2 unlock at 46 HP -> Center 0.0m 4t+ shaft deals 18 HP + 2.0s stun + X/J=2, B squash on stunned=3
+	scene.call("full_retry_reset")
+	for _f in range(2):
+		await physics_frame
+	boss.state = BossDomino.BossState.DORMANT
+	boss.take_damage(60, Vector3.LEFT, false, true, &"test_phase")
+	_assert(boss.hp == 46 and boss.phase == 2, "Boss must hard-lock at 46 HP and enter phase 2 (hp=%d phase=%d)" % [boss.hp, boss.phase])
+	_assert(bool(scene.call("is_well_unlocked", 1)), "P2 must unlock center 0.0m 4t+ well")
+	boss.global_position = Vector3(0.0, 0.0, 0.0)
+	scene.call("set_active_well", 1)
+	scene.call("cut_shear_bolt", 0, "player_whip")
+	var hp_pre_center: int = boss.hp
+	for _f in range(120):
+		await physics_frame
+		if bool(scene.get("weight_dropped")):
+			break
+	_assert(bool(scene.get("last_drop_hit_boss")) and int(scene.get("last_drop_damage")) == 18 and hp_pre_center - boss.hp == 18, "P2 center 4t+ counterweight must deal 18 HP (got drop=%d delta=%d)" % [int(scene.get("last_drop_damage")), hp_pre_center - boss.hp])
+	_assert(boss.stun_timer >= 1.9, "P2 center 4t+ drop must dizzy-stun ~2.0s")
+	var hp_pre_whip: int = boss.hp
+	boss.take_damage(1, Vector3.RIGHT, false, true, &"whip")
+	_assert(hp_pre_whip - boss.hp == 2, "X/J whip must deal 2 HP")
+	var hp_pre_iron: int = boss.hp
+	boss.take_damage(2, Vector3.DOWN, false, true, &"iron_ball")
+	_assert(hp_pre_iron - boss.hp == 3, "B iron ball squash on stunned Boss must deal 3 HP")
+
+	# 8. Victory (gentle smiling plaque), T escape preserves defeat, R full reset & time_scale == 1.0
+	boss.take_damage(92, Vector3.LEFT, false, true, &"test_kill")
+	_assert(boss.is_defeated and boss.permanently_defeated, "Defeating Boss must set permanently_defeated = true")
 	scene.call("escape_reset")
-	_assert(boss.permanently_defeated and boss.is_defeated, "T escape must NOT revive permanently defeated boss")
+	_assert(boss.permanently_defeated and boss.is_defeated, "T escape must NOT revive permanently defeated Boss")
 	scene.call("full_retry_reset")
 	for _f in range(3):
 		await physics_frame
-	_assert(boss.hp == 84 and not boss.permanently_defeated and not boss.is_defeated, "R retry must reset boss to 84 HP alive")
-	_assert(int(scene.call("get_gap_count")) == 5, "R retry must restore opening 5 gaps")
-	_assert(int(scene.call("get_diverter_dir", 0)) == -1, "R retry must reset diverters to LEFT (-1)")
+	_assert(boss.hp == 92 and boss.phase == 1 and not boss.is_defeated and not boss.permanently_defeated, "R retry must reset Boss to 92 HP P1 alive")
+	_assert(bool(scene.call("get_bolt_intact", 0)) and bool(scene.call("get_bolt_intact", 1)), "R retry must restore both red shear bolts")
+	_assert(not bool(scene.call("is_well_unlocked", 1)), "R retry must re-lock P2 center well")
 	_assert(is_equal_approx(Engine.time_scale, 1.0), "Engine.time_scale must be 1.0 after reset")
 
 	if _failures.is_empty():
-		print("DOMINO SMOKE PASS: all checks succeeded (96 dominos + 4t anchor + diverters + gaps + Boss 84 HP + parry + R/T)")
+		print("HAMMER SHAFT SMOKE PASS: all checks succeeded (14 brass beams + 3x4t unparryable + 2 red bolts + 0.95s Y bell + Boss rivet steal + B+LB skid 5-6 + P2 4t+ 18 HP + 92 HP + R/T)")
 		quit(0)
 	else:
-		print("DOMINO SMOKE FAILED (%d): %s" % [_failures.size(), str(_failures)])
+		print("HAMMER SHAFT SMOKE FAILED (%d): %s" % [_failures.size(), str(_failures)])
 		quit(1)
