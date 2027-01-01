@@ -111,9 +111,12 @@ const MOVE_CYCLE_P2: Array[StringName] = [
 	&"WRENCH_SWIPE",
 ]
 
-@export var arena_gravity: float = 34.0
+const BASE_ARENA_GRAVITY: float = 34.0
+
+@export var arena_gravity: float = BASE_ARENA_GRAVITY
 
 var audio_chime: AudioChime = null
+var gravity_ratio: float = 1.0
 
 # 鸭子类型兼容字段（供 eevo_player.gd 读取，严禁更名！）
 var hp: int = MAX_HP
@@ -164,6 +167,8 @@ var _bell_pending_after_windup: bool = false
 var _bell_retry_pending: bool = false
 var _anim_time: float = 0.0
 var _jump_target_x: float = 0.0
+var _steam_vent_timer: float = 0.0
+var _zero_g_jump_timer: float = 0.0
 
 # 几何视觉部件
 var _visual_root: Node3D
@@ -582,6 +587,12 @@ func set_claw_busy_checker(cb: Callable) -> void:
 	_claw_mutex_cb = cb
 
 
+## D-85 / D-92：按舱室重力倍率缩放 Boss 重力（1.0 = 34.0 m/s²，0.0 = 失重钳位防漂上天花板）
+func set_gravity_ratio(g_ratio: float) -> void:
+	gravity_ratio = clampf(g_ratio, 0.0, 2.5)
+	arena_gravity = BASE_ARENA_GRAVITY * gravity_ratio
+
+
 func wake_up() -> void:
 	if is_defeated or state != BossState.DORMANT:
 		return
@@ -637,6 +648,11 @@ func try_dodge_claw(threat_x: float, threat_radius: float = 3.15) -> bool:
 		or state == BossState.DODGE_CLAW
 		or state == BossState.JUMP_RISE
 		or state == BossState.JUMP_SLAM_DROP
+		or state == BossState.CHARGE_LASER
+		or state == BossState.CHARGE_RUSH
+		or state == BossState.WRENCH_SWING
+		or state == BossState.WELDER_FIRE
+		or state == BossState.BELL_WINDUP
 		or _dodge_cooldown > 0.0
 	):
 		return false
@@ -838,12 +854,18 @@ func _physics_process(delta: float) -> void:
 			# 跃向场地中央制造砸地巨响（吸引空闲巨爪移向 Boss 头顶！）
 			var dx: float = _jump_target_x - global_position.x
 			velocity.x = clampf(dx * 2.8, -8.5, 8.5)
-			if velocity.y <= 0.0:
+			if gravity_ratio <= 0.01:
+				_zero_g_jump_timer -= delta
+				velocity.y = clampf(velocity.y, 2.2, 6.5)
+				if _zero_g_jump_timer <= 0.0 or global_position.y >= 4.6:
+					_enter_state(BossState.JUMP_SLAM_DROP, 1.5)
+					velocity.y = -JUMP_DROP_SPEED * 0.72
+			elif velocity.y <= 0.0:
 				_enter_state(BossState.JUMP_SLAM_DROP, 1.5)
 				velocity.y = -JUMP_DROP_SPEED
 		BossState.JUMP_SLAM_DROP:
 			velocity.x = move_toward(velocity.x, 0.0, 8.0 * delta)
-			velocity.y = -JUMP_DROP_SPEED
+			velocity.y = -JUMP_DROP_SPEED * (0.72 if gravity_ratio <= 0.01 else 1.0)
 			if is_on_floor() or global_position.y <= 0.04:
 				_on_jump_slam_impact()
 		BossState.DODGE_CLAW:
@@ -851,7 +873,10 @@ func _physics_process(delta: float) -> void:
 			is_parryable = false
 			var d_dist: float = DODGE_DISTANCE_P2 if phase == 2 else DODGE_DISTANCE_P1
 			var d_dur: float = DODGE_DURATION_P2 if phase == 2 else DODGE_DURATION_P1
-			velocity.x = _dodge_dir * (d_dist / d_dur)
+			var d_prog: float = clampf(1.0 - (_state_timer / maxf(0.01, d_dur)), 0.0, 1.0)
+			# 起步喷射加速 + 末段利落刹车（均值精确 1.0，保持总位移不变）
+			var speed_curve: float = lerpf(1.52, 0.48, d_prog)
+			velocity.x = _dodge_dir * (d_dist / d_dur) * speed_curve
 			if _state_timer <= 0.0:
 				velocity.x *= 0.25
 				_enter_state(BossState.IDLE_STANCE, 0.62 if phase == 1 else 0.55)
@@ -876,12 +901,18 @@ func _physics_process(delta: float) -> void:
 				_enter_state(BossState.IDLE_STANCE, 0.70)
 
 	if state != BossState.JUMP_RISE and state != BossState.JUMP_SLAM_DROP:
-		if not is_on_floor():
+		if gravity_ratio <= 0.01:
+			# 失重模式下用轻微磁靴回拉，防止 Boss 漂死在天花板无法抓取
+			if global_position.y > 0.08:
+				velocity.y = maxf(velocity.y - 11.5 * delta, -9.0)
+			elif velocity.y < 0.0:
+				velocity.y = 0.0
+		elif not is_on_floor():
 			velocity.y = maxf(velocity.y - arena_gravity * delta, -28.0)
 		elif velocity.y < 0.0:
 			velocity.y = 0.0
 	else:
-		if state == BossState.JUMP_RISE:
+		if state == BossState.JUMP_RISE and gravity_ratio > 0.01:
 			velocity.y -= arena_gravity * delta
 
 	velocity.z = 0.0
@@ -889,6 +920,9 @@ func _physics_process(delta: float) -> void:
 	global_position.x = clampf(global_position.x, DECK_MIN_X, DECK_MAX_X)
 	if global_position.y < 0.0:
 		global_position.y = 0.0
+	if gravity_ratio <= 0.01 and global_position.y > 5.2:
+		global_position.y = 5.2
+		velocity.y = minf(velocity.y, 0.0)
 	global_position.z = 0.0
 	_update_visuals(delta)
 
@@ -920,9 +954,9 @@ func _tick_idle_stance(delta: float) -> void:
 			elif absf(dx) < desired_dist - 1.2:
 				velocity.x = move_toward(velocity.x, -_facing * spd * 0.85, 28.0 * delta)
 			else:
-				# 轻巧横向游走微调，保持机体灵动感
-				var weave: float = signf(sin(_anim_time * 3.1))
-				velocity.x = move_toward(velocity.x, weave * spd * 0.42, 22.0 * delta)
+				# 轻巧横向游走微调，保持机体灵动且有分量感
+				var weave: float = sin(_anim_time * 2.6)
+				velocity.x = move_toward(velocity.x, weave * spd * 0.44, 20.0 * delta)
 	else:
 		velocity.x = move_toward(velocity.x, 0.0, 24.0 * delta)
 	if _state_timer <= 0.0:
@@ -1027,7 +1061,9 @@ func start_fake_bell_ring() -> void:
 func start_jump_slam() -> void:
 	_jump_target_x = 0.0
 	jump_slams_done += 1
-	velocity = Vector3(0.0, JUMP_RISE_SPEED, 0.0)
+	_zero_g_jump_timer = 0.55
+	var rise_vy: float = 6.2 if gravity_ratio <= 0.01 else JUMP_RISE_SPEED
+	velocity = Vector3(0.0, rise_vy, 0.0)
 	_enter_state(BossState.JUMP_RISE, 1.6)
 	if audio_chime != null:
 		audio_chime.play_beetle_steam_chug()
@@ -1137,6 +1173,8 @@ func apply_pit_slam(damage: int = PIT_SLAM_DAMAGE, pit_x: float = 13.0) -> int:
 	var applied: int = _apply_damage_with_phase_gate(damage)
 	_hurt_flash_timer = 0.36
 	var tag: String = "-%d 过载爆槽!!" % applied if damage > PIT_SLAM_DAMAGE else "-%d 入槽重摔!!" % applied
+	if applied == 0 and phase == 1 and hp <= PHASE_2_THRESHOLD:
+		tag = "超载锁血! 进 P2!"
 	_spawn_popup(tag, Color(1.0, 0.56, 0.14))
 
 	if hp <= 0:
@@ -1344,6 +1382,8 @@ func force_retry_reset() -> void:
 	_bell_pending_after_windup = false
 	_bell_retry_pending = false
 	_bell_ring_progress = 1.0
+	_steam_vent_timer = 0.0
+	_zero_g_jump_timer = 0.0
 	_facing = -1.0
 	global_position = _home_pos
 	velocity = Vector3.ZERO
@@ -1400,6 +1440,8 @@ func _spawn_dodge_jet_puffs(puff_dir: float, count: int = 5) -> void:
 	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	mat.albedo_color = Color(1.0, 0.92, 0.64, 0.88)
+	var fade_tw := create_tween()
+	fade_tw.tween_property(mat, "albedo_color:a", 0.0, 0.36)
 	for i in range(count):
 		var puff := MeshInstance3D.new()
 		puff.mesh = sm
@@ -1412,7 +1454,34 @@ func _spawn_dodge_jet_puffs(puff_dir: float, count: int = 5) -> void:
 		tw.set_parallel(true)
 		tw.tween_property(puff, "global_position", origin + Vector3(puff_dir * randf_range(1.4, 2.8), randf_range(-0.1, 0.9), 0.0), 0.36)
 		tw.tween_property(puff, "scale", Vector3(1.65, 1.65, 1.65), 0.36)
-		tw.tween_property(mat, "albedo_color:a", 0.0, 0.36)
+		tw.chain().tween_callback(puff.queue_free)
+
+
+func _spawn_stagger_steam() -> void:
+	var parent_node: Node = get_parent()
+	if parent_node == null:
+		return
+	var sm := SphereMesh.new()
+	sm.radius = 0.22
+	sm.height = 0.44
+	var mat := StandardMaterial3D.new()
+	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	mat.albedo_color = Color(0.92, 0.96, 0.98, 0.62)
+	var fade_tw := create_tween()
+	fade_tw.tween_property(mat, "albedo_color:a", 0.0, 0.55)
+	for side in [-1.0, 1.0]:
+		var puff := MeshInstance3D.new()
+		puff.mesh = sm
+		puff.set_surface_override_material(0, mat)
+		puff.top_level = true
+		parent_node.add_child(puff)
+		var origin := Vector3(global_position.x + side * 0.95, global_position.y + 2.35, 0.25)
+		puff.global_position = origin
+		var tw := create_tween()
+		tw.set_parallel(true)
+		tw.tween_property(puff, "global_position", origin + Vector3(side * randf_range(0.35, 0.85), randf_range(1.1, 1.8), 0.0), 0.55)
+		tw.tween_property(puff, "scale", Vector3(1.65, 1.65, 1.65), 0.55)
 		tw.chain().tween_callback(puff.queue_free)
 
 
@@ -1427,6 +1496,8 @@ func _spawn_fake_smoke_puff() -> void:
 	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	mat.albedo_color = Color(0.42, 0.44, 0.46, 0.85)
 	mat.roughness = 0.95
+	var fade_tw := create_tween()
+	fade_tw.tween_property(mat, "albedo_color:a", 0.0, 0.65)
 	for i in range(4):
 		var puff := MeshInstance3D.new()
 		puff.mesh = sm
@@ -1438,7 +1509,6 @@ func _spawn_fake_smoke_puff() -> void:
 		tw.set_parallel(true)
 		tw.tween_property(puff, "global_position:y", puff.global_position.y + 1.4, 0.65)
 		tw.tween_property(puff, "scale", Vector3(1.8, 1.8, 1.8), 0.65)
-		tw.tween_property(mat, "albedo_color:a", 0.0, 0.65)
 		tw.chain().tween_callback(puff.queue_free)
 
 
@@ -1487,6 +1557,10 @@ func _update_visuals(delta: float) -> void:
 		if is_defeated or is_kneeling:
 			_leg_l.rotation.z = lerpf(_leg_l.rotation.z, 0.55, minf(1.0, delta * 6.0))
 			_leg_r.rotation.z = lerpf(_leg_r.rotation.z, -0.45, minf(1.0, delta * 6.0))
+		elif is_claw_carried:
+			# 被巨爪吊起拖行时双脚滑稽乱蹬！
+			_leg_l.rotation.z = sin(_anim_time * 24.0) * 0.68
+			_leg_r.rotation.z = -sin(_anim_time * 24.0 + 0.6) * 0.68
 		else:
 			_leg_l.rotation.z = sin(_anim_time * 9.0) * walk_amp
 			_leg_r.rotation.z = -sin(_anim_time * 9.0) * walk_amp
@@ -1525,7 +1599,11 @@ func _update_visuals(delta: float) -> void:
 			_bell_ring_mat_2.albedo_color.a = (1.0 - p2) * 0.88
 
 	if _chest_bell != null:
-		if state == BossState.BELL_WINDUP or active_ring:
+		if state == BossState.FAKE_BELL:
+			# 假摇铃：灰烟卡壳乱颤，与金光真摇铃形成搞笑反差
+			_chest_bell.position = Vector3(sin(_anim_time * 32.0) * 0.05, 1.71 + cos(_anim_time * 22.0) * 0.03, 0.70)
+			_chest_bell.scale = Vector3(0.92, 0.88, 0.92)
+		elif state == BossState.BELL_WINDUP or active_ring:
 			var shake_x: float = sin(_anim_time * 48.0) * 0.10
 			var swell: float = 1.24 if state == BossState.BELL_WINDUP else lerpf(1.30, 1.0, _bell_ring_progress)
 			_chest_bell.position = Vector3(shake_x, 1.74, 0.78)
@@ -1535,8 +1613,13 @@ func _update_visuals(delta: float) -> void:
 			_chest_bell.scale = Vector3.ONE
 
 	if _bell_mat != null:
-		var bell_glow: float = 4.6 if state == BossState.BELL_WINDUP else (lerpf(4.2, 0.45, _bell_ring_progress) if active_ring else 0.45)
-		_bell_mat.emission_energy_multiplier = bell_glow
+		if state == BossState.FAKE_BELL:
+			_bell_mat.albedo_color = Color(0.46, 0.48, 0.50)
+			_bell_mat.emission_energy_multiplier = 0.0
+		else:
+			_bell_mat.albedo_color = Color(0.92, 0.72, 0.28)
+			var bell_glow: float = 4.6 if state == BossState.BELL_WINDUP else (lerpf(4.2, 0.45, _bell_ring_progress) if active_ring else 0.45)
+			_bell_mat.emission_energy_multiplier = bell_glow
 
 	if _warn_halo != null:
 		_warn_halo.visible = state == BossState.WRENCH_WINDUP or state == BossState.WRENCH_SWING
@@ -1545,6 +1628,18 @@ func _update_visuals(delta: float) -> void:
 			_warn_halo.scale = Vector3(ws, ws, 1.0)
 
 	var vuln: bool = is_claw_vulnerable()
+	if vuln and not is_defeated:
+		_steam_vent_timer -= delta
+		if _steam_vent_timer <= 0.0:
+			_steam_vent_timer = 0.26
+			_spawn_stagger_steam()
+	else:
+		_steam_vent_timer = 0.0
+	if _eye_mat != null and not is_defeated:
+		if state == BossState.STUNNED or state == BossState.KNEEL_STAGGER:
+			_eye_mat.emission_energy_multiplier = 0.8 + 1.8 * absf(sin(_anim_time * 28.0))
+		else:
+			_eye_mat.emission_energy_multiplier = 2.6 if phase == 1 else 3.4
 	if _orange_handle_mat != null:
 		if vuln:
 			var flash_pulse: float = 0.5 + 0.5 * sin(_anim_time * 24.0)

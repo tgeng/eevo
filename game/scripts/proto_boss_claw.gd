@@ -70,9 +70,11 @@ const CRATE_RESPAWN_DELAY: float = 7.0
 const CRATE_HIT_BOSS_SPEED: float = 4.5
 const CRATE_DEFAULT_SPAWNS: Array[float] = [-2.4, 1.4]
 
+const BASE_CHAMBER_GRAVITY: float = 34.0
 const PLAYER_START_POS := Vector3(-7.4, 0.85, 0.0)
 const PLAYER_SAFE_CENTER := Vector3(0.0, 1.45, 0.0)
 const ESCAPE_HOLD_DURATION: float = 0.60
+const OPENING_DEMO_DURATION: float = 1.85
 
 enum ClawState {
 	PATROL,
@@ -106,6 +108,9 @@ enum ClawState {
 @onready var pit_status_label: Label = $HUD/BossBarWrap/Panel/VBox/MetaRow/PitStatusLabel
 @onready var boss_state_label: Label = $HUD/BossBarWrap/Panel/VBox/MetaRow/BossStateLabel
 @onready var retry_button: Button = $HUD/TopRight/RetryButton
+@onready var primary_hint_label: Label = $HUD/TopCenterBanner/Panel/VBox/PrimaryHintLabel
+@onready var env_badge_label: Label = $HUD/TopCenterBanner/Panel/VBox/EnvBadgeLabel
+@onready var escape_text_label: Label3D = $ClawParts/EscapeZone/EscapeText
 
 # 唯一中立摇铃巨爪状态（对外可读，供冒烟测试与 HUD 查询）
 var claw_state: ClawState = ClawState.PATROL
@@ -132,6 +137,10 @@ var claw_held_crate_idx: int = -1
 # P2 轮流过载槽位（-1 表示 P1 无过载，0 = 左电弧槽，1 = 右压机槽）
 var overloaded_pit_idx: int = -1
 var overload_switch_timer: float = OVERLOAD_SWITCH_INTERVAL
+
+# D-85 / D-92 舱室生态参数（默认 1.0g 增压）
+var chamber_gravity_ratio: float = 1.0
+var chamber_in_vacuum: bool = false
 
 # 统计指标（方便 HUD 与冒烟测试校验）
 var claw_drop_count: int = 0
@@ -160,6 +169,9 @@ var _prev_player_heavy: bool = false
 var _player_slam_cooldown: float = 0.0
 var _overhead_bell_cd: float = 0.0
 var _prev_retry_down: bool = false
+var _prev_attack_down: bool = false
+var _parry_flash_pinged: bool = false
+var _opening_demo_timer: float = OPENING_DEMO_DURATION
 var _player_in_escape_zone: bool = false
 var _escape_hold_timer: float = 0.0
 var _intro_timer: float = 3.5
@@ -174,7 +186,6 @@ var _base_light_color: Color = Color(1.0, 0.94, 0.84)
 
 # 带轮废料箱池（最多 2 个，均带亮橙色标准吊环！）
 var _crates: Array[Dictionary] = []
-var _shockwaves: Array[Dictionary] = []
 var _sparks: Array[Dictionary] = []
 var _noise_rings: Array[Dictionary] = []
 var _hp_pips: Array[ColorRect] = []
@@ -199,6 +210,9 @@ var _claw_floor_frame_mat: StandardMaterial3D
 var _claw_brass_arc: MeshInstance3D
 var _claw_brass_arc_mat: StandardMaterial3D
 var _claw_y_hint: Label3D
+var _demo_guide_beam: MeshInstance3D
+var _demo_guide_mat: StandardMaterial3D
+var _demo_badge: Label3D
 var _rail_arrows: Array[MeshInstance3D] = []
 var _rail_arrow_mat: StandardMaterial3D
 var _pit_mats: Array[StandardMaterial3D] = []
@@ -257,8 +271,9 @@ func _ready() -> void:
 
 	_refresh_player_hud()
 	_refresh_boss_hud()
+	_update_env_badge()
 	_update_claw_visuals(0.016)
-	_show_toast("单爪天车：[Y] 垂直落 · [B]砸地/震地巨响引爪 · 撞击/摇铃停步斜瞄锁定！", Color(1.0, 0.88, 0.34))
+	_show_toast("单爪天车：[Y] 垂直落 · [B] 砸地引红激光锁 · 撞击/摇铃停步斜瞄！", Color(1.0, 0.88, 0.34))
 
 
 func _exit_tree() -> void:
@@ -280,25 +295,29 @@ func _physics_process(delta: float) -> void:
 		return
 	_prev_retry_down = r_down
 
-	# D-77 高位撤离门：仅站在高位门龛并持续按住 RT 0.6s 才退出
+	# D-77 高位撤离门：仅站在高位门龛并持续按住 RT 0.6s 才退出（附进度显示防误解）
 	if _player_in_escape_zone and Input.is_action_pressed(&"tether_magnet"):
 		_escape_hold_timer += delta
+		if escape_text_label != null:
+			escape_text_label.text = "撤离中 %d%%" % int(roundf(clampf(_escape_hold_timer / ESCAPE_HOLD_DURATION, 0.0, 1.0) * 100.0))
 		if _escape_hold_timer >= ESCAPE_HOLD_DURATION:
 			_escape_to_hub()
 			return
 	else:
 		_escape_hold_timer = 0.0
+		if escape_text_label != null and escape_text_label.text != "按住 RT 撤离":
+			escape_text_label.text = "按住 RT 撤离"
 
 	# D-60 真时停时冻结舞台逻辑，确保 360° 瞄准绝对稳定
 	if player != null and player.has_swallowed_projectile:
 		_update_camera_shake(delta)
 		return
 
+	_opening_demo_timer = maxf(0.0, _opening_demo_timer - delta)
 	_tick_overload_pits(delta)
 	_check_player_heavy_slam(delta)
 	_tick_claw(delta)
 	_tick_crates(delta)
-	_tick_shockwaves(delta)
 	_tick_sparks(delta)
 	_tick_noise_rings(delta)
 	_update_claw_visuals(delta)
@@ -716,6 +735,35 @@ func _build_single_neutral_claw() -> void:
 	_claw_y_hint.visible = false
 	_claw_root.add_child(_claw_y_hint)
 
+	# 开场 1.85s 非阻塞无害演示：青金垂直导光柱 + “中立单爪 · 同色橙环可抓”短标
+	_demo_guide_mat = StandardMaterial3D.new()
+	_demo_guide_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	_demo_guide_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	_demo_guide_mat.albedo_color = Color(0.32, 0.95, 1.0, 0.24)
+	_demo_guide_beam = MeshInstance3D.new()
+	var dgm := CylinderMesh.new()
+	dgm.top_radius = 0.22
+	dgm.bottom_radius = 0.95
+	dgm.height = RAIL_Y - CLAW_REST_LENGTH
+	_demo_guide_beam.mesh = dgm
+	_demo_guide_beam.position = Vector3(0.0, (RAIL_Y - CLAW_REST_LENGTH) * 0.5, -0.25)
+	_demo_guide_beam.set_surface_override_material(0, _demo_guide_mat)
+	_demo_guide_beam.visible = false
+	parts_root.add_child(_demo_guide_beam)
+
+	_demo_badge = Label3D.new()
+	_demo_badge.text = "中立单爪 · 同色橙环可抓"
+	_demo_badge.position = Vector3(0.0, -2.55, 0.72)
+	_demo_badge.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+	_demo_badge.no_depth_test = true
+	_demo_badge.font_size = 30
+	_demo_badge.pixel_size = 0.011
+	_demo_badge.modulate = Color(0.42, 0.96, 1.0)
+	_demo_badge.outline_size = 6
+	_demo_badge.outline_modulate = Color(0.04, 0.06, 0.10, 0.95)
+	_demo_badge.visible = false
+	_claw_root.add_child(_demo_badge)
+
 
 func _build_claw_jaw(side: float, metal_mat: StandardMaterial3D, tip_mat: StandardMaterial3D) -> Node3D:
 	var pivot := Node3D.new()
@@ -848,7 +896,42 @@ func get_overloaded_pit_damage(pit_x: float) -> int:
 	return BossClaw.PIT_SLAM_DAMAGE
 
 
-## ── 6. 摇铃与巨响触发入口（100% 中立，绝不自己乱掉！）──
+## ── 6. 舱室生态挂钩（D-85 / D-92）与摇铃/巨响触发入口（100% 中立，绝不自己乱掉！）──
+
+## 对外接口：调节舱室重力倍率（1.0 = 34.0 m/s²，0.0 = 失重；与 proto_boss_connect4 对齐）
+func set_chamber_gravity(g_ratio: float) -> void:
+	chamber_gravity_ratio = clampf(g_ratio, 0.0, 2.5)
+	if player != null:
+		player.gravity_strength = BASE_CHAMBER_GRAVITY * chamber_gravity_ratio
+	if boss != null and boss.has_method("set_gravity_ratio"):
+		boss.set_gravity_ratio(chamber_gravity_ratio)
+	_update_env_badge()
+
+
+## 对外接口：切换舱室真空模式（D-13/D-79：真空下无空气传音，玩家须踩稳甲板骨导摇铃，且 0g 真空零阻力纯惯性）
+func set_vacuum_mode(vac: bool) -> void:
+	chamber_in_vacuum = vac
+	if player != null:
+		player.set_in_vacuum(vac)
+	_update_env_badge()
+
+
+func _update_env_badge() -> void:
+	if env_badge_label == null:
+		return
+	var tags: Array[String] = []
+	if not is_equal_approx(chamber_gravity_ratio, 1.0):
+		tags.append("失重 0.0g · 方向键只转朝向" if chamber_gravity_ratio <= 0.01 else "重力 %.2fg" % chamber_gravity_ratio)
+	if chamber_in_vacuum:
+		tags.append("真空 · 须踩地骨导摇铃")
+	if tags.is_empty():
+		env_badge_label.visible = false
+		env_badge_label.text = ""
+	else:
+		env_badge_label.visible = true
+		env_badge_label.text = " · ".join(tags)
+
+
 func _on_player_chime_started() -> void:
 	request_bell_drop(&"player_y")
 
@@ -873,6 +956,12 @@ func request_bell_drop(source: StringName = &"player_y") -> bool:
 		return false
 	if source == &"boss_bell":
 		return _begin_laser_lock(&"boss_bell")
+	# D-13 / D-88：真空环境下没有空气介质，悬空摇铃无法传声到天车；踩稳甲板可骨导摇铃！
+	if source == &"player_y" and chamber_in_vacuum and player != null:
+		if not player.is_on_floor() and player.global_position.y > 0.98:
+			_spawn_spark_burst(player.global_position + Vector3(0.0, 0.5, 0.2), 4, Color(0.42, 0.92, 1.0))
+			_show_toast("真空无空气传音！请贴地踩稳甲板骨导摇铃！", Color(0.42, 0.92, 1.0))
+			return false
 	# 玩家 [Y] 在 PATROL / SEEK_NOISE 期间触发：严格 0° 垂直空抓直落！
 	is_angled_lock = false
 	claw_aim_angle = 0.0
@@ -938,15 +1027,18 @@ func _start_drop_windup(pinned_from_laser: bool, fast_break_snap: bool = false) 
 	else:
 		claw_drop_windup_left = _get_current_windup_duration()
 	claw_descending = false
+	_parry_flash_pinged = false
 	claw_drop_count += 1
 	_recompute_aim_endpoints()
 	if pinned_from_laser and boss != null:
 		boss.play_bell_ring_pulse()
 	if audio_chime != null:
 		audio_chime.play_iron_clang()
-	# 若落点直接威胁未硬直的 Boss，立即触发其主动喷射闪避！
+	# 垂直 [Y] 直落威胁未硬直 Boss 时，Boss 主动喷射闪避；
+	# 斜瞄红激光已钉死时收窄判定（1.65m），避免 Boss 读心躲掉玩家刻意诱偏的 B+LB 反抓！
 	if boss != null and not boss.is_defeated:
-		boss.try_dodge_claw(grab_target_pos.x, CLAW_GRAB_HALF_WIDTH + 1.05)
+		var dodge_rad: float = 1.65 if is_angled_lock else (CLAW_GRAB_HALF_WIDTH + 1.05)
+		boss.try_dodge_claw(grab_target_pos.x, dodge_rad)
 
 
 ## 计算天车挂点 (claw_x, RAIL_Y) 指向目标点 (tx, ty) 的倾角（0=垂直向下，+右/-左，限 ±58°）
@@ -1159,11 +1251,17 @@ func _tick_claw(delta: float) -> void:
 				_start_drop_windup(true)
 
 		ClawState.DROP_WINDUP:
-			# 滑车与角度均冻结不动；未开始高速下刺前若 Boss 未硬直且在落点内则触发闪避！
+			# 滑车与角度均冻结不动；垂直落爪时若 Boss 未硬直且在落点内则闪避，斜瞄诱偏时仅直指胸口才闪
 			_recompute_aim_endpoints()
 			if not claw_descending and boss != null and not boss.is_defeated:
-				boss.try_dodge_claw(grab_target_pos.x, CLAW_GRAB_HALF_WIDTH + 1.05)
-			if player != null and is_in_claw_parry_flash():
+				var dodge_rad: float = 1.65 if is_angled_lock else (CLAW_GRAB_HALF_WIDTH + 1.05)
+				boss.try_dodge_claw(grab_target_pos.x, dodge_rad)
+			var now_in_flash: bool = is_in_claw_parry_flash()
+			if now_in_flash and not _parry_flash_pinged:
+				_parry_flash_pinged = true
+				if audio_chime != null:
+					audio_chime.play_orb_pickup()
+			if player != null and now_in_flash:
 				var p_tier: StringName = player.get_active_parry_tier()
 				if p_tier != &"":
 					if try_parry_claw(p_tier, player.global_position):
@@ -1235,7 +1333,18 @@ func _try_opportunistic_overhead_bell() -> void:
 		return
 	if boss == null or boss.is_defeated or boss.is_claw_vulnerable():
 		return
-	if boss.state == BossClaw.BossState.DORMANT or boss.state == BossClaw.BossState.CHARGE_RUSH or boss.state == BossClaw.BossState.CLAW_CARRIED:
+	if (
+		boss.state == BossClaw.BossState.DORMANT
+		or boss.state == BossClaw.BossState.CHARGE_LASER
+		or boss.state == BossClaw.BossState.CHARGE_RUSH
+		or boss.state == BossClaw.BossState.WRENCH_SWING
+		or boss.state == BossClaw.BossState.BELL_WINDUP
+		or boss.state == BossClaw.BossState.JUMP_RISE
+		or boss.state == BossClaw.BossState.JUMP_SLAM_DROP
+		or boss.state == BossClaw.BossState.DODGE_CLAW
+		or boss.state == BossClaw.BossState.PHASE_TRANSITION
+		or boss.state == BossClaw.BossState.CLAW_CARRIED
+	):
 		return
 	if absf(claw_x - player.global_position.x) > OVERHEAD_BELL_RADIUS:
 		return
@@ -1387,14 +1496,24 @@ func _tick_overload_pits(delta: float) -> void:
 
 	for i in range(_pit_mats.size()):
 		var is_ov: bool = (i == overloaded_pit_idx)
-		var pulse: float = 2.0 + 0.5 * sin(_anim_time * (14.0 if is_ov else 3.5))
-		_pit_mats[i].emission_energy_multiplier = (4.2 if is_ov else 2.0) + pulse * 0.35
+		var is_drag_target: bool = (
+			claw_state == ClawState.DRAG_TO_PIT
+			and claw_holding == &"boss"
+			and ((i == 0 and claw_drag_target_pit_x < 0.0) or (i == 1 and claw_drag_target_pit_x >= 0.0))
+		)
+		var pulse: float = 2.0 + 0.5 * sin(_anim_time * (18.0 if (is_ov or is_drag_target) else 3.5))
+		var base_em: float = 5.4 if is_drag_target else (4.2 if is_ov else 2.0)
+		_pit_mats[i].emission_energy_multiplier = base_em + pulse * 0.35
 		var base_name: String = "高压电弧槽" if i == 0 else "高温压机槽"
 		_pit_labels[i].text = "%s (-%d%s)" % [base_name, 22 if is_ov else 18, " ★过载!" if is_ov else ""]
 
 
 ## ── 10. 带轮废料箱物理推进、撞爆 Boss (6 HP) 与 D-60 吞弹引爆 ──
 func _tick_crates(delta: float) -> void:
+	var attack_down: bool = Input.is_action_pressed(&"attack")
+	var attack_edge: bool = attack_down and not _prev_attack_down
+	_prev_attack_down = attack_down
+
 	for i in range(_crates.size()):
 		var cr: Dictionary = _crates[i]
 		var node := cr["node"] as Node3D
@@ -1418,6 +1537,23 @@ func _tick_crates(delta: float) -> void:
 
 		var cx: float = float(cr["x"])
 		var vx: float = float(cr["vx"])
+
+		# 玩家 X/J 抽击也可利落抽飞带轮废料箱（不耗蓝、随时能借箱子炸 Boss！）
+		if (
+			attack_edge
+			and player != null
+			and player.current_state != EevoPlayer.MoveState.RESPAWN
+			and not player.is_parry_whiff_locked()
+		):
+			var w_dx: float = cx - player.global_position.x
+			var w_dy: float = absf(player.global_position.y - CRATE_HALF_H)
+			var facing_crate: bool = (w_dx * player.facing >= -0.4) and absf(w_dx) <= CRATE_HALF_W + 2.35
+			if facing_crate and w_dy <= 1.85:
+				var kick_dir: float = (1.0 if player.facing >= 0.0 else -1.0) if absf(w_dx) < 0.15 else (1.0 if w_dx >= 0.0 else -1.0)
+				vx = kick_dir * maxf(absf(vx), 8.6)
+				_spawn_spark_burst(Vector3(cx - kick_dir * CRATE_HALF_W, CRATE_HALF_H + 0.2, 0.35), 4, Color(1.0, 0.84, 0.36))
+				if audio_chime != null:
+					audio_chime.play_iron_clang()
 
 		# 玩家 B+RB / 高速滚 B / 冲刺推箱滑行
 		if player != null and player.current_state != EevoPlayer.MoveState.RESPAWN:
@@ -1514,43 +1650,14 @@ func get_active_crate_count() -> int:
 	return c
 
 
-## ── 11. 跳砸低矮地面冲击波与火花粒子 ──
+## ── 11. 跳砸低矮地波（D-87 原生 BossGroundWave：can_parry=false，只能跳躲！）与火花粒子 ──
 func _spawn_floor_shockwave(origin: Vector3) -> void:
 	for dir in [-1.0, 1.0]:
-		var m := MeshInstance3D.new()
-		var bm := BoxMesh.new()
-		bm.size = Vector3(1.1, 0.56, 1.8)
-		m.mesh = bm
-		var mat := StandardMaterial3D.new()
-		mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-		mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-		mat.albedo_color = Color(1.0, 0.68, 0.18, 0.90)
-		m.set_surface_override_material(0, mat)
-		add_child(m)
-		m.global_position = origin
-		_shockwaves.append({"node": m, "mat": mat, "dir": dir, "life": 0.95, "hit_player": false})
-
-
-func _tick_shockwaves(delta: float) -> void:
-	var i: int = _shockwaves.size() - 1
-	while i >= 0:
-		var sw: Dictionary = _shockwaves[i]
-		var n: MeshInstance3D = sw["node"]
-		sw["life"] = float(sw["life"]) - delta
-		if not is_instance_valid(n) or float(sw["life"]) <= 0.0:
-			if is_instance_valid(n):
-				n.queue_free()
-			_shockwaves.remove_at(i)
-			i -= 1
-			continue
-		n.global_position.x += float(sw["dir"]) * 12.5 * delta
-		if not bool(sw["hit_player"]) and player != null and player.current_state != EevoPlayer.MoveState.RESPAWN:
-			if absf(player.global_position.x - n.global_position.x) <= 0.82 and player.global_position.y <= 0.85:
-				sw["hit_player"] = true
-				player.take_damage(1, Vector3(float(sw["dir"]), 0.4, 0.0), &"shockwave")
-		(sw["mat"] as StandardMaterial3D).albedo_color.a = clampf(float(sw["life"]) / 0.45, 0.0, 1.0)
-		_shockwaves[i] = sw
-		i -= 1
+		var wave := BossGroundWave.new()
+		wave.name = "JumpSlamGroundWave_%s" % ("L" if dir < 0.0 else "R")
+		wave.setup_wave(dir, 11.5, boss, HALL_MIN_X + 0.5, HALL_MAX_X - 0.5)
+		add_child(wave)
+		wave.global_position = Vector3(origin.x + dir * 0.65, 0.0, 0.0)
 
 
 func _spawn_spark_burst(origin: Vector3, count: int, col: Color) -> void:
@@ -1766,6 +1873,20 @@ func _update_claw_visuals(delta: float) -> void:
 		var hs: float = 1.0 + 0.14 * sin(_anim_time * 12.0)
 		_claw_y_hint.scale = Vector3(hs, hs, 1.0)
 
+	# 开场 1.85s 非阻塞演示导光柱 & 短标
+	var demo_active: bool = _opening_demo_timer > 0.0 and claw_state == ClawState.PATROL
+	if _demo_guide_beam != null:
+		_demo_guide_beam.visible = demo_active
+		if demo_active:
+			var df: float = clampf(_opening_demo_timer / OPENING_DEMO_DURATION, 0.0, 1.0)
+			_demo_guide_beam.position = Vector3(claw_x, (RAIL_Y - CLAW_REST_LENGTH) * 0.5, -0.25)
+			if _demo_guide_mat != null:
+				_demo_guide_mat.albedo_color.a = df * (0.20 + 0.08 * sin(_anim_time * 14.0))
+	if _demo_badge != null:
+		_demo_badge.visible = demo_active
+		if demo_active:
+			_demo_badge.modulate.a = clampf(_opening_demo_timer / 0.6, 0.0, 1.0)
+
 
 func _update_rail_arrows(_delta: float) -> void:
 	if _rail_arrows.is_empty():
@@ -1813,19 +1934,14 @@ func reset_fight() -> void:
 	Engine.time_scale = 1.0
 	_hitstop_active = false
 
-	for sw in _shockwaves:
-		var sn: Node = sw.get("node")
-		if is_instance_valid(sn):
-			sn.queue_free()
-	_shockwaves.clear()
 	for sp in _sparks:
-		var pn: Node = sp.get("node")
-		if is_instance_valid(pn):
+		var pn = sp.get("node")
+		if pn != null and is_instance_valid(pn):
 			pn.queue_free()
 	_sparks.clear()
 	for nr in _noise_rings:
-		var nn: Node = nr.get("node")
-		if is_instance_valid(nn):
+		var nn = nr.get("node")
+		if nn != null and is_instance_valid(nn):
 			nn.queue_free()
 	_noise_rings.clear()
 	for p in get_tree().get_nodes_in_group(&"enemy_projectiles"):
@@ -1850,6 +1966,7 @@ func reset_fight() -> void:
 	claw_lock_timer = 0.0
 	claw_drag_elapsed = 0.0
 	claw_drag_start_x = 0.0
+	claw_drag_target_pit_x = PIT_RIGHT_X
 	claw_held_crate_idx = -1
 	overloaded_pit_idx = -1
 	overload_switch_timer = OVERLOAD_SWITCH_INTERVAL
@@ -1860,9 +1977,14 @@ func reset_fight() -> void:
 	_prev_player_on_floor = true
 	_prev_player_vy = 0.0
 	_prev_player_heavy = false
+	_prev_attack_down = false
+	_parry_flash_pinged = false
+	_opening_demo_timer = OPENING_DEMO_DURATION
 	_player_slam_cooldown = 0.0
 	_overhead_bell_cd = 0.0
 	_escape_hold_timer = 0.0
+	if escape_text_label != null:
+		escape_text_label.text = "按住 RT 撤离"
 	_intro_timer = 3.5
 
 	claw_drop_count = 0
@@ -1897,6 +2019,8 @@ func reset_fight() -> void:
 		player.collision_mask = 1
 	if boss != null:
 		boss.force_retry_reset()
+	set_chamber_gravity(1.0)
+	set_vacuum_mode(false)
 
 	_update_claw_visuals(0.016)
 	_refresh_player_hud()
@@ -2048,6 +2172,42 @@ func _refresh_boss_hud() -> void:
 		pit_status_label.text = "槽位：电弧(-%d) / 压机(-%d)" % [l_dmg, r_dmg]
 	if boss_state_label != null:
 		boss_state_label.text = boss.get_state_display_text()
+	_refresh_primary_hint()
+
+
+func _refresh_primary_hint() -> void:
+	if primary_hint_label == null or boss == null:
+		return
+	if boss.is_defeated:
+		primary_hint_label.text = "✓ 修船机甲已绿眸安息 · 按 [R] 再战或左上按住 [RT] 离开"
+		primary_hint_label.add_theme_color_override("font_color", Color(0.46, 0.98, 0.68))
+	elif is_in_claw_parry_flash():
+		primary_hint_label.text = "★ 白金闪窗！按 [B+LB] 荡偏反抓 Boss（-18/22 HP）· 或单按 [LB] 无伤滑脱！"
+		primary_hint_label.add_theme_color_override("font_color", Color(1.0, 0.96, 0.42))
+	elif claw_state == ClawState.LASER_LOCK_PLAYER:
+		primary_hint_label.text = "红激光死锁！高速爆发 [RB/B+RB/RT] 钉角 → 闪白金按 [B+LB] 反抓！"
+		primary_hint_label.add_theme_color_override("font_color", Color(1.0, 0.38, 0.32))
+	elif claw_state == ClawState.DRAG_TO_PIT and claw_holding == &"boss":
+		primary_hint_label.text = "★ 拖向槽位！快跳起来 [X/J] 追砍白赚 +2 HP/刀！"
+		primary_hint_label.add_theme_color_override("font_color", Color(1.0, 0.86, 0.28))
+	elif boss.is_claw_vulnerable() and _is_claw_ready():
+		primary_hint_label.text = "★ Boss 硬直破绽！等巨爪移到它头顶按 [Y] 垂直抓摔（-18/22 HP）！"
+		primary_hint_label.add_theme_color_override("font_color", Color(0.46, 0.98, 1.0))
+	elif boss.state == BossClaw.BossState.CHARGE_LASER:
+		primary_hint_label.text = "水平红激光冲锋！按 [B+LB] 借力滑退 4.5m 或高速躲开！"
+		primary_hint_label.add_theme_color_override("font_color", Color(1.0, 0.36, 0.30))
+	elif boss.state == BossClaw.BossState.WRENCH_WINDUP:
+		primary_hint_label.text = "重管钳轻扫（无激光）！单按 [LB] 弹反打 1.1s 破绽！"
+		primary_hint_label.add_theme_color_override("font_color", Color(1.0, 0.96, 0.72))
+	elif boss.state == BossClaw.BossState.FAKE_BELL:
+		primary_hint_label.text = "假摇铃冒灰烟！别慌按 LB，免费 [X/J] 猛砍！"
+		primary_hint_label.add_theme_color_override("font_color", Color(0.82, 0.86, 0.90))
+	elif chamber_in_vacuum:
+		primary_hint_label.text = "真空环境：须踩稳甲板 [Y] 骨导摇铃 · 或诱红激光白金闪窗 [B+LB] 反抓"
+		primary_hint_label.add_theme_color_override("font_color", Color(0.46, 0.94, 1.0))
+	else:
+		primary_hint_label.text = "最优先：红激光白金闪窗 [B+LB] 荡偏反抓摔槽（-18/22 HP）· 或打硬直后 [Y] 抓"
+		primary_hint_label.add_theme_color_override("font_color", Color(1.0, 0.90, 0.42))
 
 
 func _show_toast(message: String, color: Color) -> void:

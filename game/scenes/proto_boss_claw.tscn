@@ -667,10 +667,10 @@ horizontal_alignment = 2
 anchors_preset = 1
 anchor_left = 1.0
 anchor_right = 1.0
-offset_left = -450.0
+offset_left = -360.0
 offset_top = 12.0
 offset_right = -14.0
-offset_bottom = 112.0
+offset_bottom = 96.0
 grow_horizontal = 0
 theme_override_constants/separation = 6
 
@@ -680,7 +680,41 @@ text = "R 秒重打 (96/96)"
 
 [node name="HintLabel" type="Label" parent="HUD/TopRight"]
 layout_mode = 2
-theme_override_colors/font_color = Color(0.84, 0.92, 0.96, 0.94)
-theme_override_font_size = 13
-text = "Y 摇铃落爪 · B+RB/箱撞触发红激光锁 · 闪窗 LB 滑脱 / B+LB 荡偏反抓 Boss"
+theme_override_colors/font_color = Color(0.76, 0.86, 0.92, 0.88)
+theme_override_font_size = 12
+text = "Y 摇铃垂直落 · B 砸地引锁 · 闪窗 LB 滑脱 / B+LB 反抓"
 horizontal_alignment = 2
+
+[node name="TopCenterBanner" type="CenterContainer" parent="HUD"]
+anchors_preset = 10
+anchor_right = 1.0
+offset_top = 12.0
+offset_bottom = 82.0
+grow_horizontal = 2
+mouse_filter = 2
+
+[node name="Panel" type="PanelContainer" parent="HUD/TopCenterBanner"]
+custom_minimum_size = Vector2(560, 0)
+layout_mode = 2
+mouse_filter = 2
+theme_override_styles/panel = SubResource("Style_hud_panel")
+
+[node name="VBox" type="VBoxContainer" parent="HUD/TopCenterBanner/Panel"]
+layout_mode = 2
+mouse_filter = 2
+theme_override_constants/separation = 2
+
+[node name="PrimaryHintLabel" type="Label" parent="HUD/TopCenterBanner/Panel/VBox"]
+layout_mode = 2
+theme_override_colors/font_color = Color(1.0, 0.90, 0.42, 1)
+theme_override_font_size = 15
+text = "最优先：红激光白金闪窗按 [B+LB] 反抓摔槽（-18/22 HP）· 或打硬直后 [Y] 抓"
+horizontal_alignment = 1
+
+[node name="EnvBadgeLabel" type="Label" parent="HUD/TopCenterBanner/Panel/VBox"]
+visible = false
+layout_mode = 2
+theme_override_colors/font_color = Color(0.42, 0.95, 1.0, 1)
+theme_override_font_size = 12
+text = ""
+horizontal_alignment = 1
