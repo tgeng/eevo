@@ -280,6 +280,8 @@ const RAIL_CANNON_SPECS: Array[Dictionary] = [
 
 const STUCK_TIME_LIMIT: float = 0.35
 const STUCK_DISP_LIMIT: float = 0.25
+const BASE_PLAYER_GRAVITY: float = 34.0
+const INTRO_DEMO_DURATION: float = 1.30
 
 @onready var player: EevoPlayer = $EevoPlayer
 @onready var boss: BossPinballBeetle = $BossPinballBeetle
@@ -319,11 +321,21 @@ const STUCK_DISP_LIMIT: float = 0.25
 @onready var drop_label: Label = $HUD/BossBarWrap/Panel/VBox/MetaRow/DropLabel
 @onready var fever_label: Label = $HUD/BossBarWrap/Panel/VBox/MetaRow/FeverLabel
 @onready var jackpot_label: Label = $HUD/BossBarWrap/Panel/VBox/MetaRow/JackpotLabel
+@onready var rail_label: Label = $HUD/BossBarWrap/Panel/VBox/MetaRow/RailLabel
 @onready var boss_state_label: Label = $HUD/BossBarWrap/Panel/VBox/MetaRow/BossStateLabel
+@onready var top_banner: PanelContainer = $HUD/TopBanner
+@onready var top_banner_label: Label = $HUD/TopBanner/BannerLabel
 @onready var retry_button: Button = $HUD/TopRight/RetryButton
 @onready var flash_overlay: ColorRect = $HUD/FlashOverlay
 
 # 机关运行态（供冒烟测试与 HUD 精确查核）
+var chamber_gravity_ratio: float = 1.0
+var chamber_in_vacuum: bool = false
+var intro_demo_timer: float = 0.0
+var intro_demo_triggered: bool = false
+var _player_in_escape_zone: bool = false
+var _hitstop_gen: int = 0
+var _bumper_intro_wave_idx: int = -1
 var bumper_hits_this_wave: int = 0
 var jackpot_cooldown_timer: float = 0.0
 var jackpot_boost_tier: int = 0 # 0=基础(10/6s), 1=双灯(12/7s), 2=四灯全亮(16/8s)
@@ -465,12 +477,14 @@ func _ready() -> void:
 
 	if escape_door_area != null:
 		escape_door_area.body_entered.connect(_on_escape_zone_entered)
+		escape_door_area.body_exited.connect(_on_escape_zone_exited)
 	if retry_button != null:
 		retry_button.pressed.connect(full_retry_reset)
 
 	_refresh_player_hud()
 	_refresh_boss_hud()
-	_show_toast("38×22m 双层弹球大厅！3 条追光轨道炮筒已上线（轰 Boss 10/14 伤）· B+LB 狂欢全景！", Color(0.35, 0.96, 1.0))
+	_start_intro_demo()
+	_show_toast("主反击：红激光按 B+LB 借满屋机关爆弹（18 伤）· 跳进发光轨道炮 10/14 伤！", Color(0.35, 0.96, 1.0))
 
 
 func _exit_tree() -> void:
@@ -526,7 +540,16 @@ func _process(delta: float) -> void:
 
 	if boss != null and boss_state_label != null:
 		boss_state_label.text = boss.get_state_label()
+	_refresh_top_banner()
 	_refresh_meta_hud()
+
+	# D-77 仪式退门：站在高位退门区内主动敲 Y（钟）才会脱战，彻底杜绝走位/弹飞误触！
+	if _player_in_escape_zone and Input.is_action_just_pressed(&"chime") and not PinballRailCannon.is_any_capturing() and not player.is_pinball_rally_active():
+		escape_reset()
+		return
+
+	if intro_demo_timer > 0.0:
+		_tick_intro_demo(delta)
 
 	if _toast_timer > 0.0:
 		_toast_timer = maxf(0.0, _toast_timer - delta)
@@ -2425,21 +2448,69 @@ func rescue_player_to_center() -> void:
 	player.velocity = to_center.normalized() * 19.0
 
 
-## ── 脱战 & R 秒重打（D-72：高位带护栏退门，按住 B 或高速飞掠绝不误触！）──
+## ── 脱战 & R 秒重打（D-77 仪式门：站上高位带护栏门龛并主动敲 Y 才退战，彻底防误触！）──
 func _on_escape_zone_entered(body: Node3D) -> void:
 	if not body.is_in_group(&"player"):
 		return
-	if PinballRailCannon.is_any_capturing() or player.is_pinball_rally_active() or player.is_holding_iron_ball() or player.velocity.length() > 10.0:
-		return
-	escape_reset()
+	_player_in_escape_zone = true
+	if not PinballRailCannon.is_any_capturing() and not player.is_pinball_rally_active():
+		_show_toast("高位退门：按 [Y] 敲钟脱战回满血（碰门绝不误退！）", Color(0.46, 0.96, 1.0))
+
+
+func _on_escape_zone_exited(body: Node3D) -> void:
+	if body.is_in_group(&"player"):
+		_player_in_escape_zone = false
+
+
+## ── D-85 / D-92 舱室环境接口（Tier 2 手动拼舱兼容）──
+func set_chamber_gravity(g_ratio: float) -> void:
+	chamber_gravity_ratio = clampf(g_ratio, 0.0, 2.5)
+	var effective_ratio: float = 0.0 if chamber_gravity_ratio < 0.15 else chamber_gravity_ratio
+	if player != null:
+		player.gravity_strength = BASE_PLAYER_GRAVITY * effective_ratio
+	if boss != null and boss.has_method("set_gravity_ratio"):
+		boss.set_gravity_ratio(effective_ratio)
+	_refresh_top_banner()
+
+
+func set_vacuum_mode(vac: bool) -> void:
+	chamber_in_vacuum = vac
+	if player != null:
+		player.set_in_vacuum(vac)
+	_refresh_top_banner()
+
+
+## 开场 1.3s 无害声光预演（逐波点亮撞柱与 3 条追光轨道炮 + Boss 喷汽闪灯，不阻挡任何操作！）
+func _start_intro_demo() -> void:
+	intro_demo_timer = INTRO_DEMO_DURATION
+	intro_demo_triggered = true
+	_bumper_intro_wave_idx = -1
+	for c in _rail_cannons:
+		if is_instance_valid(c):
+			c.pulse_intro_wave()
+	if boss != null and boss.has_method("play_intro_demo"):
+		boss.play_intro_demo()
+
+
+func _tick_intro_demo(delta: float) -> void:
+	intro_demo_timer = maxf(0.0, intro_demo_timer - delta)
+	var progress: float = 1.0 - (intro_demo_timer / INTRO_DEMO_DURATION)
+	var wave_idx: int = clampi(int(progress * float(_bumper_nodes.size())), 0, _bumper_nodes.size() - 1)
+	if wave_idx != _bumper_intro_wave_idx and wave_idx < _bumper_nodes.size():
+		_bumper_intro_wave_idx = wave_idx
+		_pulse_bumper(wave_idx)
 
 
 func escape_reset() -> void:
 	_abort_all_rail_cannons(true)
+	_hitstop_gen += 1
 	Engine.time_scale = 1.0
 	_hitstop_active = false
+	_player_in_escape_zone = false
 	_clear_projectiles()
 	player.reset_for_playground(Vector3(-8.4, 0.85, 0.0))
+	player.gravity_strength = BASE_PLAYER_GRAVITY * (0.0 if chamber_gravity_ratio < 0.15 else chamber_gravity_ratio)
+	player.set_in_vacuum(chamber_in_vacuum)
 	if boss != null:
 		boss.reset_to_full()
 	bumper_hits_this_wave = 0
@@ -2456,8 +2527,10 @@ func escape_reset() -> void:
 
 func full_retry_reset() -> void:
 	_abort_all_rail_cannons(true)
+	_hitstop_gen += 1
 	Engine.time_scale = 1.0
 	_hitstop_active = false
+	_player_in_escape_zone = false
 	_clear_projectiles()
 	bumper_hits_this_wave = 0
 	jackpot_cooldown_timer = 0.0
@@ -2485,8 +2558,11 @@ func full_retry_reset() -> void:
 	cam_zoom_hold_timer = 0.0
 	cam_zoom_t = 0.0
 	player.reset_for_playground(Vector3(-8.4, 0.85, 0.0))
+	player.gravity_strength = BASE_PLAYER_GRAVITY * (0.0 if chamber_gravity_ratio < 0.15 else chamber_gravity_ratio)
+	player.set_in_vacuum(chamber_in_vacuum)
 	player.flipper_override_active = false
 	boss.force_retry_reset()
+	_start_intro_demo()
 	_refresh_player_hud()
 	_refresh_boss_hud()
 	_show_toast("已重打！100/100 HP · 全厅机关、轨道炮筒与金库已复原！", Color(0.35, 0.96, 1.0))
@@ -2633,8 +2709,12 @@ func _on_hitstop(duration: float) -> void:
 	if _hitstop_active or player.has_swallowed_projectile or PinballRailCannon.is_any_aim_freezing() or (boss != null and boss.is_tutorial_slowmo_active):
 		return
 	_hitstop_active = true
+	_hitstop_gen += 1
+	var my_gen: int = _hitstop_gen
 	Engine.time_scale = 0.08
 	await get_tree().create_timer(duration, true, false, true).timeout
+	if my_gen != _hitstop_gen:
+		return
 	_hitstop_active = false
 	if not player.has_swallowed_projectile and not PinballRailCannon.is_any_aim_freezing() and (boss == null or not boss.is_tutorial_slowmo_active):
 		Engine.time_scale = 1.0
@@ -2751,6 +2831,79 @@ func _refresh_meta_hud() -> void:
 		else:
 			jackpot_label.text = "金钟 就绪!"
 			jackpot_label.add_theme_color_override("font_color", Color(1.0, 0.88, 0.28))
+	if rail_label != null:
+		var parts: Array[String] = []
+		var labels: Array[String] = ["左", "右", "中"]
+		for i in range(mini(_rail_cannons.size(), 3)):
+			var c: PinballRailCannon = _rail_cannons[i]
+			if is_instance_valid(c):
+				if c.state == PinballRailCannon.RailState.COOLDOWN:
+					parts.append("%s%ds" % [labels[i], int(ceilf(c.cooldown_timer))])
+				elif c.is_capturing():
+					parts.append("%s发射" % labels[i])
+				else:
+					parts.append("%s✓" % labels[i])
+		rail_label.text = "炮:" + " ".join(parts)
+		rail_label.add_theme_color_override("font_color", Color(0.42, 0.96, 1.0) if "✓" in rail_label.text else Color(0.68, 0.76, 0.84))
+
+
+## 置顶主反击提示（随 Boss 状态/轨道炮实时切换，确保玩家任何瞬间一眼看懂最优反制！）
+func _refresh_top_banner() -> void:
+	if top_banner_label == null or boss == null:
+		return
+	var env_tag: String = ""
+	if chamber_gravity_ratio < 0.15:
+		env_tag += "[0g 失重] "
+	elif not is_equal_approx(chamber_gravity_ratio, 1.0):
+		env_tag += "[%.1fg] " % chamber_gravity_ratio
+	if chamber_in_vacuum:
+		env_tag += "[真空] "
+
+	var txt: String = "主招：红激光按 [B+LB] 借满屋机关爆弹(18伤) · 跳进发光轨道炮 10/14 伤"
+	var col: Color = Color(1.0, 0.90, 0.36)
+	if PinballRailCannon.is_any_aim_freezing():
+		txt = "轨道炮真时停！摇杆 360° 瞄准 Boss · 按 [A/B/RB/X] 立刻发射！"
+		col = Color(1.0, 0.96, 0.38)
+	elif PinballRailCannon.is_any_capturing():
+		txt = "追光轨道滚轨中（无敌）！到炮口进入真时停瞄准！"
+		col = Color(0.42, 0.96, 1.0)
+	elif player != null and player.has_swallowed_projectile:
+		txt = "吞弹真时停！摇杆 360° 选向（不推自动锁 Boss）· 反吐 4 伤！"
+		col = Color(0.45, 0.98, 0.92)
+	elif boss.is_defeated:
+		txt = "试航合格！按 [R] 秒重打，或按 ` 切换其他 Boss"
+		col = Color(0.96, 0.98, 0.82)
+	elif boss.is_pinball_vulnerable():
+		txt = "★ 弹球狂欢！按住 [B] 同弹（松开 B 停），撞满 18 HP！（追击炮/反吐不打断）"
+		col = Color(0.42, 0.98, 1.0)
+	else:
+		match boss.state:
+			BossPinballBeetle.BossState.HEAVY_TELEGRAPH, BossPinballBeetle.BossState.HEAVY_CHARGE, BossPinballBeetle.BossState.AERIAL_TELEGRAPH, BossPinballBeetle.BossState.AERIAL_DIVE, BossPinballBeetle.BossState.UPWARD_TELEGRAPH, BossPinballBeetle.BossState.UPWARD_RICOCHET:
+				txt = "⚠ 红激光重冲！迎击按 [B+LB] 爆弹狂欢（或 [RB] 高速闪开）！"
+				col = Color(1.0, 0.42, 0.24)
+			BossPinballBeetle.BossState.TAIL_SWEEP_TELEGRAPH, BossPinballBeetle.BossState.TAIL_SWEEP_ACTIVE:
+				txt = "黄光轻扫！单按 [LB] 0耗弹反震晕 1.1s！"
+				col = Color(1.0, 0.92, 0.30)
+			BossPinballBeetle.BossState.RIVET_TELEGRAPH, BossPinballBeetle.BossState.RIVET_FIRE:
+				txt = "火星弹！单按 [LB] 吞弹真时停反吐 4 伤（B+LB 不吞弹！）"
+				col = Color(1.0, 0.72, 0.30)
+			BossPinballBeetle.BossState.HOP_SHOCKWAVE:
+				txt = "贴地金波不可弹反！按 [A] 跳躲 / 空中 [X/J] 下劈！"
+				col = Color(1.0, 0.84, 0.32)
+			BossPinballBeetle.BossState.COOLING_VENT:
+				txt = "散热破防！安全贴身 [X/J] 连斩 2 伤 / [B] 砸背 5 伤！"
+				col = Color(1.0, 0.94, 0.42)
+			BossPinballBeetle.BossState.STUN_FLIPPED:
+				txt = "震晕掀盖！快接 [X/J] 连斩 2 伤 / [B] 重砸 5 伤！"
+				col = Color(0.50, 0.98, 0.92)
+			_:
+				pass
+	top_banner_label.text = env_tag + txt
+	top_banner_label.add_theme_color_override("font_color", col)
+	if top_banner != null:
+		var style := top_banner.get_theme_stylebox("panel") as StyleBoxFlat
+		if style != null:
+			style.border_color = col
 
 
 func _show_toast(message: String, color: Color) -> void:

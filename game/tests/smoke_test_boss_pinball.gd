@@ -197,6 +197,9 @@ func _run_checks() -> void:
 
 	# 4b. ★ 弹反失败短后摇验证（轻 0.16s / 重 0.24s 禁攻/禁再弹反/禁跳/禁冲；点按早松也要走完 0.28s 窗再进后摇！）
 	_clear_inputs()
+	scene._hitstop_gen += 1
+	scene._hitstop_active = false
+	Engine.time_scale = 1.0
 	boss._enter_state(BossPinballBeetle.BossState.DORMANT, 0.0)
 	boss.global_position = Vector3(14.0, 0.0, 0.0)
 	player.reset_for_playground(Vector3(-8.4, 0.65, 0.0))
@@ -673,6 +676,78 @@ func _run_checks() -> void:
 	_assert(is_equal_approx(Engine.time_scale, 0.0), "Precondition: RailCannon_R re-entered AIM_FREEZE")
 	scene.call("escape_reset")
 	_assert(is_equal_approx(Engine.time_scale, 1.0) and rail_r.state == PinballRailCannon.RailState.READY and player.is_physics_processing(), "escape_reset() during AIM_FREEZE MUST restore time_scale == 1.0 and player control")
+
+	# 12. ★ Round 1 & 2 自主打磨验证（安全无碰撞伤 + 追击不打断狂欢 + D-77 仪式退门 + D-85/D-92 环境挂钩 + 置顶提示）
+	scene.call("full_retry_reset")
+	_clear_inputs()
+	# 12a. 开场无害预演 + 置顶横幅 + 轨道炮 HUD
+	_assert(scene.intro_demo_triggered and scene.intro_demo_timer > 0.0, "Opening harmless intro demo must trigger on start/retry")
+	_assert(scene.top_banner_label != null and scene.rail_label != null, "TopBanner & RailLabel HUD nodes must exist")
+	scene.call("_refresh_top_banner")
+	scene.call("_refresh_meta_hud")
+	_assert("B+LB" in scene.top_banner_label.text, "Default TopBanner must highlight [B+LB] main counter")
+	_assert("左✓" in scene.rail_label.text and "中✓" in scene.rail_label.text, "RailLabel must show ready cannons")
+
+	# 12b. COOLING_VENT 缩短至 1.85/1.45s 且无接触伤害（真贴身站 10 物理帧 0 掉血！）；Boss 状态横幅动态切换
+	boss.phase = 1
+	boss.global_position = Vector3(4.0, 0.0, 0.0)
+	boss._start_cooling_vent()
+	_assert(is_equal_approx(boss._state_duration, 1.85) and boss.stun_timer > 0.0, "P1 COOLING_VENT must be 1.85s and safe (stun_timer > 0)")
+	scene.call("_refresh_top_banner")
+	_assert("安全" in scene.top_banner_label.text, "TopBanner must show safe melee window during COOLING_VENT")
+	player.reset_for_playground(Vector3(3.6, 0.85, 0.0))
+	player.hp = 5
+	player._invuln_timer = 0.0
+	player._enemy_hit_cooldown = 0.0
+	for _f in range(10):
+		await physics_frame
+	_assert(player.hp == 5, "Hugging COOLING_VENT Boss for 10 frames must deal 0 contact damage (got hp=%d)" % player.hp)
+	boss.phase = 2
+	boss._start_cooling_vent()
+	_assert(is_equal_approx(boss._state_duration, 1.45) and boss.stun_timer > 0.0, "P2 COOLING_VENT must be 1.45s and safe (stun_timer > 0)")
+
+	# 12c. PINBALL_FLIGHT 可弹射态保持 stun_timer > 0（松开 B 不误伤）+ 追击炮 & 追击反吐不打断狂欢态！
+	boss.force_retry_reset()
+	boss.global_position = Vector3(0.0, 6.0, 0.0)
+	boss.on_heavy_parried(Vector3(-4.0, 0.85, 0.0), Vector3.UP)
+	_assert(boss.is_pinball_vulnerable() and boss.stun_timer > 0.5, "pinball_vulnerable Boss must keep stun_timer > 0 so releasing B causes 0 contact dmg")
+	_assert(boss.take_damage(3, Vector3.RIGHT, true, true, &"swallow_shot") and boss.hp == 96 and boss.is_pinball_vulnerable(), "D-60 swallow_shot on vulnerable Boss must add 4 HP WITHOUT clearing pinball_vulnerable")
+	player.reset_for_playground(rail_l.get_entry_pos())
+	_assert(rail_l.try_capture_player(), "RailCannon_L capture for follow-up combo check")
+	rail_l._process_rolling(rail_l.roll_duration + 0.05)
+	rail_l.last_aim_dir = (boss.get_hit_center() - rail_l.get_muzzle_pos()).normalized()
+	rail_l.force_fire()
+	for _f in range(30):
+		rail_l._process_firing(0.016)
+		if rail_l.state == PinballRailCannon.RailState.COOLDOWN:
+			break
+	_assert(boss.hp == 86 and boss.is_pinball_vulnerable(), "RailCannon follow-up on vulnerable Boss must deal 10 HP WITHOUT clearing pinball_vulnerable (got hp=%d)" % boss.hp)
+	rail_l._update_visual_animations(0.016)
+	_assert("充能" in rail_l._label_3d.text, "RailCannon label must dynamically display cooldown seconds")
+
+	# 12d. D-77 仪式退门：仅进入 EscapeZone 不退战；站在门内主动敲 Y（chime）才退战！
+	scene.call("full_retry_reset")
+	boss.hp = 72
+	scene.call("_on_escape_zone_entered", player)
+	await physics_frame
+	_assert(boss.hp == 72 and scene._player_in_escape_zone, "Touching EscapeZone MUST NOT accidentally retreat")
+	Input.action_press(&"chime")
+	await process_frame
+	Input.action_release(&"chime")
+	await process_frame
+	_assert(boss.hp == 100 and not scene._player_in_escape_zone, "Pressing Y (chime) inside EscapeZone MUST intentionally retreat & reset Boss HP")
+
+	# 12e. D-85 / D-92 RoomEnv 接口：set_chamber_gravity() & set_vacuum_mode()（含 retry 保留）
+	scene.call("set_chamber_gravity", 0.05)
+	scene.call("set_vacuum_mode", true)
+	_assert(is_zero_approx(player.gravity_strength) and player.in_vacuum and is_zero_approx(boss.gravity_ratio), "set_chamber_gravity(<0.15) & set_vacuum_mode(true) must activate 0g & vacuum")
+	scene.call("_refresh_top_banner")
+	_assert("[0g 失重]" in scene.top_banner_label.text and "[真空]" in scene.top_banner_label.text, "TopBanner must surface active 0g/vacuum env tags")
+	scene.call("full_retry_reset")
+	_assert(is_zero_approx(player.gravity_strength) and player.in_vacuum, "full_retry_reset must preserve chamber env overrides")
+	scene.call("set_chamber_gravity", 1.0)
+	scene.call("set_vacuum_mode", false)
+	_assert(is_equal_approx(player.gravity_strength, 34.0) and not player.in_vacuum and is_equal_approx(boss.gravity_ratio, 1.0), "Restoring 1.0g & pressurized must reset player and Boss env")
 
 	Engine.time_scale = 1.0
 	_clear_inputs()
