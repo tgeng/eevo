@@ -147,6 +147,7 @@ var _hit_cooldown: float = 0.0
 var _hurt_flash_timer: float = 0.0
 var _anim_time: float = 0.0
 var _phase2_triggered: bool = false
+var _tanky_hint_shown: bool = false
 var _ultimate_stun_cap_frame: int = -1
 var _hp_zero_emitted: bool = false
 
@@ -1263,6 +1264,10 @@ func take_damage(amount: int, _hit_dir: Vector3, cause_stun: bool = false, ignor
 	_hit_cooldown = 0.14
 	_hurt_flash_timer = 0.16
 
+	if not _tanky_hint_shown and hit_source == &"whip" and hp > 150:
+		_tanky_hint_shown = true
+		boss_feedback.emit("监工护甲极厚 (220 HP)！清光 7 盏断料灯可直接收编，比硬磨更快！", Color(1.0, 0.86, 0.42))
+
 	# 若正在焊接补梁，被 X/J 或 LT/Q 击中立刻打断并弹梁为 CRACKED（不扣灯！）
 	if (hit_source == &"whip" or is_ultimate) and (state == BossState.REPAIR_WELD_CHANNEL or state == BossState.REPAIR_WELD_MOVE) and hp > 0:
 		interrupt_repair_weld()
@@ -1381,6 +1386,7 @@ func force_retry_reset() -> void:
 	stun_timer = 0.0
 	attack_weight = &"light"
 	_phase2_triggered = false
+	_tanky_hint_shown = false
 	_hp_zero_emitted = false
 	_ultimate_stun_cap_frame = -1
 	_move_index = 0
