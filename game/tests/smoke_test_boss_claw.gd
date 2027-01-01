@@ -120,7 +120,11 @@ func _run_checks() -> void:
 	_assert(bool(boss.call("is_bell_ring_vfx_active")), "Boss chest bell golden ring VFX must be active after ringing")
 	_assert(int(scene.get("claw_state")) == 2 and bool(scene.get("is_angled_lock")), "Boss real bell must lock player diagonally (LASER_LOCK_PLAYER=2, is_angled_lock=true)")
 
-	# 3. 撞击触发停步旋转斜瞄红激光锁：滑车 X 绝对冻结、炮塔旋转跟人、高速爆发冻结斜角并斜线伸出！
+	# 3. 撞击触发停步旋转斜瞄红激光锁：滑车 X 绝对冻结、炮塔高速旋转紧跟慢走/跑跳/下落、高速爆发冻结斜角并瞬间斜线伸出！
+	_assert(float(scene.get("CLAW_ANGLE_TRACK_SPEED")) >= 11.0, "Turret rotation speed must be >= 11 rad/s")
+	_assert(float(scene.get("CLAW_DESCEND_SPEED")) >= 60.0, "Claw snap-stab descend speed must be fast (>= 60 m/s)")
+	_assert(float(scene.get("BREAK_LOCK_SPEED_THRESHOLD")) >= 15.5, "Break-lock speed threshold must be >= 15.5 m/s")
+	_assert(BossClaw.WALK_SPEED_P1 >= 5.5 and BossClaw.WALK_SPEED_P2 >= 7.0, "Boss patrol speeds must feel agile")
 	scene.call("reset_fight")
 	boss.set_physics_process(false)
 	await _step_frames(2)
@@ -138,7 +142,7 @@ func _run_checks() -> void:
 	_assert(absf(float(scene.get("claw_x")) - frozen_carriage_x) <= 0.001, "Carriage MUST FREEZE horizontally during LASER_LOCK_PLAYER")
 	_assert(float(scene.get("claw_aim_angle")) > 0.15, "Turret must rotate positively toward player on the right")
 	player.velocity = Vector3.ZERO
-	# 慢速右走 16 帧，滑车仍冻结在 frozen_carriage_x，角度持续增大追踪玩家！
+	# 慢速右走 16 帧，滑车仍冻结在 frozen_carriage_x，角度紧贴追踪玩家！
 	var angle_before_walk: float = float(scene.get("claw_aim_angle"))
 	Input.action_press(&"move_right")
 	await _step_frames(16)
@@ -146,17 +150,26 @@ func _run_checks() -> void:
 	_assert(int(scene.get("claw_state")) == 2 and not bool(scene.get("claw_laser_pinned")), "Slow walking must NOT break LASER_LOCK_PLAYER")
 	_assert(absf(float(scene.get("claw_x")) - frozen_carriage_x) <= 0.001, "Carriage must remain FROZEN while tracking slow walk")
 	_assert(float(scene.get("claw_aim_angle")) > angle_before_walk, "Turret angle must rotate to follow slow-walking player")
-	_assert(absf((scene.get("grab_target_pos") as Vector3).x - player.global_position.x) <= 1.5, "Diagonal laser floor target must track slow-walking player")
-	# 高速爆发（speed >= 14.0）瞬间甩脱并钉死斜角，沿斜线伸出！
+	_assert(absf((scene.get("grab_target_pos") as Vector3).x - player.global_position.x) <= 0.65, "Tight diagonal laser target must glue close to slow-walking player")
+	# 正常跑跳（斜向总速度 ~17.5 > 15.5）和下落绝不误断锁！
+	player.current_state = EevoPlayer.MoveState.NORMAL
+	player.velocity = Vector3(9.4, 14.8, 0.0)
+	await _step_frames(3)
+	_assert(int(scene.get("claw_state")) == 2 and not bool(scene.get("claw_laser_pinned")), "Normal running jump (vx=9.4, vy=14.8) must NOT break LASER_LOCK_PLAYER")
+	player.velocity = Vector3(9.4, -17.0, 0.0)
+	await _step_frames(3)
+	_assert(int(scene.get("claw_state")) == 2 and not bool(scene.get("claw_laser_pinned")), "Normal falling (vx=9.4, vy=-17.0) must NOT break LASER_LOCK_PLAYER")
+	# 高速爆发（speed >= 15.5）瞬间甩脱并钉死斜角，极短前摇后沿斜线快刺！
 	player.velocity = Vector3(20.5, 0.0, 0.0)
 	var pre_break_angle: float = float(scene.get("claw_aim_angle"))
 	var pre_break_target_x: float = (scene.get("grab_target_pos") as Vector3).x
 	await _step_frames(2)
 	_assert(bool(scene.get("claw_laser_pinned")), "High-speed burst must pin the diagonal red laser")
 	_assert(int(scene.get("claw_state")) == 3, "Breaking laser lock must enter DROP_WINDUP (3)")
+	_assert(float(scene.get("claw_drop_windup_left")) <= 0.43, "Laser-break snap must enter DROP_WINDUP with minimal delay before 0.38s flash")
 	_assert(absf(float(scene.get("claw_x")) - frozen_carriage_x) <= 0.001, "Carriage must stay frozen during angled DROP_WINDUP")
 	_assert(absf(float(scene.get("claw_aim_angle")) - pre_break_angle) <= 0.02, "Pinned diagonal angle must freeze at burst moment")
-	# 等待斜向伸缩臂伸展到 grab_target_pos 附近
+	# 等待斜向伸缩臂高速伸展到 grab_target_pos 附近
 	for _i in range(45):
 		await physics_frame
 		if bool(scene.get("claw_descending")) and float(scene.get("claw_ext_len")) > 6.0:
@@ -164,6 +177,85 @@ func _run_checks() -> void:
 	var tip: Vector3 = scene.get("claw_tip_pos")
 	_assert(absf(tip.x - frozen_carriage_x) > 2.0 and float(scene.get("claw_ext_len")) > 6.0, "Claw head must telescope diagonally along aim vector (tip=%s carriage=%.2f)" % [str(tip), frozen_carriage_x])
 	_assert(absf((scene.get("grab_target_pos") as Vector3).x - pre_break_target_x) <= 0.25, "Grab endpoint must stay pinned to diagonal laser hit point")
+
+	# 3b. Boss 主动喷射闪爪（DODGE_CLAW）与硬直易抓对比！
+	scene.call("reset_fight")
+	boss.set_physics_process(true)
+	await _step_frames(2)
+	player.global_position = Vector3(-8.5, 0.85, 0.0)
+	player.velocity = Vector3.ZERO
+	boss.global_position = Vector3(1.0, 0.0, 0.0)
+	boss.velocity = Vector3.ZERO
+	boss.call("_enter_state", BossClaw.BossState.IDLE_STANCE, 5.0)
+	scene.set("claw_x", 1.0)
+	_assert(not boss.is_claw_vulnerable(), "Idle Boss must NOT be claw-vulnerable")
+	var boss_start_x: float = boss.global_position.x
+	var max_dodge_disp: float = 0.0
+	player.chime_started.emit()
+	_assert(boss.state == BossClaw.BossState.DODGE_CLAW, "Un-staggered Boss under Y drop must actively enter DODGE_CLAW")
+	_assert(boss.claw_dodges_done == 1, "claw_dodges_done must increment on active dodge")
+	for _i in range(70):
+		await physics_frame
+		max_dodge_disp = maxf(max_dodge_disp, absf(boss.global_position.x - boss_start_x))
+		if int(scene.get("claw_state")) == 6:
+			break
+	_assert(int(scene.get("boss_grab_count")) == 0, "Un-staggered Boss must escape Y drop via DODGE_CLAW")
+	_assert(max_dodge_disp >= 4.5, "Boss dodge must displace >= 4.5m away from grab center (peak moved %.2fm)" % max_dodge_disp)
+	# 边缘防撞墙：贴右边界时必须向左反向闪开，不能傻傻顶墙被抓！
+	scene.call("reset_fight")
+	boss.set_physics_process(true)
+	await _step_frames(2)
+	player.global_position = Vector3(-8.5, 0.85, 0.0)
+	boss.global_position = Vector3(8.5, 0.0, 0.0)
+	boss.velocity = Vector3.ZERO
+	boss.call("_enter_state", BossClaw.BossState.IDLE_STANCE, 5.0)
+	scene.set("claw_x", 8.2)
+	player.chime_started.emit()
+	_assert(boss.state == BossClaw.BossState.DODGE_CLAW, "Cornered un-staggered Boss must still DODGE_CLAW")
+	for _i in range(70):
+		await physics_frame
+		if int(scene.get("claw_state")) == 6:
+			break
+	_assert(int(scene.get("boss_grab_count")) == 0 and boss.global_position.x < 5.0, "Cornered Boss must dodge LEFT away from wall and escape grab (got x=%.2f)" % boss.global_position.x)
+
+	# 硬直后 Y 垂直落爪必须稳稳抓中并砸槽 18 HP（P2 过载 22 HP）！
+	scene.call("reset_fight")
+	boss.set_physics_process(true)
+	await _step_frames(2)
+	player.global_position = Vector3(-8.5, 0.85, 0.0)
+	boss.global_position = Vector3(2.0, 0.0, 0.0)
+	boss.velocity = Vector3.ZERO
+	boss.on_parried(Vector3.ZERO, &"light")
+	_assert(boss.is_claw_vulnerable(), "Parried Boss must be claw-vulnerable")
+	scene.set("claw_x", 2.0)
+	player.chime_started.emit()
+	_assert(boss.state != BossClaw.BossState.DODGE_CLAW, "Staggered Boss must NOT dodge Y drop")
+	for _i in range(160):
+		await physics_frame
+		if int(scene.get("pit_slam_count")) >= 1:
+			break
+	_assert(int(scene.get("boss_grab_count")) == 1 and int(scene.get("pit_slam_count")) == 1, "Staggered Boss must be cleanly grabbed & pit-slammed")
+	_assert(int(scene.get("last_pit_slam_damage")) == 18, "P1 staggered Y-drop pit slam must deal 18 HP (got %d)" % int(scene.get("last_pit_slam_damage")))
+
+	# D-60 熔渣反吐短硬直 0.85s 同样可被 Y 抓，P2 过载槽位结算 22 HP！
+	scene.call("reset_fight")
+	boss.set_physics_process(true)
+	await _step_frames(2)
+	boss.hp = 48
+	boss.phase = 2
+	scene.set("overloaded_pit_idx", 1) # 右侧高温压机槽过载 22 HP
+	player.global_position = Vector3(-8.5, 0.85, 0.0)
+	boss.global_position = Vector3(3.0, 0.0, 0.0)
+	boss.velocity = Vector3.ZERO
+	boss.take_damage(2, Vector3.RIGHT, false, true, &"swallow_shot")
+	_assert(boss.is_claw_vulnerable() and boss.stun_timer >= 0.80, "D-60 slag shot must briefly stagger Boss (~0.85s) so claw can grab it")
+	scene.set("claw_x", 3.0)
+	player.chime_started.emit()
+	for _i in range(160):
+		await physics_frame
+		if int(scene.get("pit_slam_count")) >= 1:
+			break
+	_assert(int(scene.get("boss_grab_count")) == 1 and int(scene.get("last_pit_slam_damage")) == 22, "P2 slag-staggered Boss grabbed into overloaded pit must take 22 HP (got %d)" % int(scene.get("last_pit_slam_damage")))
 
 	# 4. 末段 0.38s 白金闪窗（支持斜刺落点！）：LB 轻弹反无伤滑脱 + 满蓝 + 爆槽；B+LB 重钟荡偏反抓 Boss 18 HP！
 	scene.call("reset_fight")
@@ -201,6 +293,7 @@ func _run_checks() -> void:
 	scene.set("claw_laser_pinned", true)
 	scene.call("_start_drop_windup", true)
 	scene.set("claw_drop_windup_left", 0.30)
+	_assert(not boss.is_claw_vulnerable(), "Verify un-staggered Boss is STILL caught by B+LB heavy claw deflect")
 	var deflected: bool = bool(scene.call("try_parry_claw", &"heavy", player.global_position))
 	_assert(deflected and int(scene.get("claw_state")) == 5, "B+LB heavy parry on angled grab must deflect and grab Boss (DRAG_TO_PIT=5)")
 	_assert(boss.is_claw_carried, "Boss must enter CLAW_CARRIED during low spark drag")
@@ -238,12 +331,17 @@ func _run_checks() -> void:
 	_assert(int(scene.get("claw_state")) == 1, "SEEK_NOISE must hold ~1.3s at slam target (got state=%d)" % int(scene.get("claw_state")))
 	_assert(int(scene.get("claw_drop_count")) == 0, "Holding at noise target must NEVER auto-drop")
 
-	# 5b. 玩家按 B 变重砸地巨响 → 同样发出噪声环并把天车爪吸引到玩家脚下（且在 SEEK_NOISE 中也可重定向，不改 eevo_player.gd）！
+	# 5a-2. SEEK_NOISE 途中再次发出巨响，目标点必须即时更新到新位置（绝不自动落爪）！
+	scene.call("notify_noise", 2.5)
+	_assert(int(scene.get("claw_state")) == 1 and absf(float(scene.get("claw_noise_target_x")) - 2.5) <= 0.05, "New noise during SEEK_NOISE must retarget claw cleanly")
+
+	# 5b. 玩家按 B 变重砸地巨响 → 若爪子就绪，直接惊动盲爪进入斜瞄红激光锁玩家！（不替 Boss 响胸铃；忙碌时不叠加！）
 	scene.call("reset_fight")
 	boss.set_physics_process(false)
 	await _step_frames(2)
 	scene.set("claw_x", 7.0)
 	boss.global_position = Vector3(9.0, 0.0, 0.0)
+	var bells_pre_slam: int = boss.real_bells_rung
 	player.global_position = Vector3(-5.0, 3.8, 0.0)
 	player.velocity = Vector3(0.0, -14.0, 0.0)
 	Input.action_press(&"iron_ball")
@@ -253,12 +351,22 @@ func _run_checks() -> void:
 			break
 	Input.action_release(&"iron_ball")
 	_assert(int(scene.get("player_slam_noise_count")) >= 1, "Player heavy B ground-slam must emit noise event")
-	_assert(int(scene.get("claw_state")) == 1, "Player heavy ground-slam must switch claw to SEEK_NOISE (1)")
-	_assert(absf(float(scene.get("claw_noise_target_x")) - (-5.0)) <= 0.8, "Claw noise target must match player slam X")
-	_assert(int(scene.get("claw_drop_count")) == 0, "Player slam SEEK_NOISE must NOT auto-drop claw")
-	# SEEK_NOISE 途中再次发出巨响，目标点必须即时更新到新位置！
-	scene.call("notify_noise", 2.5)
-	_assert(int(scene.get("claw_state")) == 1 and absf(float(scene.get("claw_noise_target_x")) - 2.5) <= 0.05, "New noise during SEEK_NOISE must retarget claw cleanly")
+	_assert(int(scene.get("claw_state")) == 2 and bool(scene.get("is_angled_lock")), "Player heavy B ground-slam with ready claw must trigger LASER_LOCK_PLAYER (2) diagonally on player")
+	_assert(absf((scene.get("grab_target_pos") as Vector3).x - player.global_position.x) <= 2.2, "Player slam laser lock must aim toward player (target=%.2f player=%.2f)" % [(scene.get("grab_target_pos") as Vector3).x, player.global_position.x])
+	_assert(boss.real_bells_rung == bells_pre_slam, "Player slam direct claw lock must NOT falsely increment Boss real_bells_rung")
+	# 爪子忙碌/冷却时再砸地 → 只放声波环，绝不叠锁！
+	scene.set("claw_state", 6) # COOLDOWN
+	scene.set("claw_cooldown_timer", 2.5)
+	scene.set("_player_slam_cooldown", 0.0)
+	player.global_position = Vector3(-5.0, 3.8, 0.0)
+	player.velocity = Vector3(0.0, -14.0, 0.0)
+	Input.action_press(&"iron_ball")
+	for _i in range(35):
+		await physics_frame
+		if int(scene.get("player_slam_noise_count")) >= 2:
+			break
+	Input.action_release(&"iron_ball")
+	_assert(int(scene.get("claw_state")) == 6, "Player heavy B slam during COOLDOWN must NOT stack or override claw lock")
 
 	# 6. 误抓玩家：轻擦 1 HP + 弹回中央 + 0.6s 无敌；1 HP 下绝不秒死、绝不扔坑！
 	scene.call("reset_fight")
@@ -300,7 +408,7 @@ func _run_checks() -> void:
 	boss.stun_timer = 0.0
 	boss.global_position = Vector3(2.0, 0.0, 0.0)
 	boss.on_heavy_parried(Vector3.ZERO, Vector3.RIGHT)
-	_assert(boss.skids_taken == 1 and absf(boss.stun_timer - 1.2) <= 0.05, "BULLDOZER_CHARGE B+LB must skid & stagger 1.2s")
+	_assert(boss.skids_taken == 1 and absf(boss.stun_timer - 1.2) <= 0.05 and boss.is_claw_vulnerable(), "BULLDOZER_CHARGE B+LB must skid & stagger 1.2s (claw-vulnerable)")
 	_assert(int(scene.get("claw_state")) == 2, "B+LB impact on Boss must also trigger LASER_LOCK_PLAYER (D-84)")
 	var hp_pre_slag: int = boss.hp
 	boss.take_damage(2, Vector3.RIGHT, false, true, &"swallow_shot")
@@ -313,7 +421,7 @@ func _run_checks() -> void:
 	var hp_pre_crate: int = boss.hp
 	scene.call("push_crate", 1, 14.0)
 	await _step_frames(20)
-	_assert(int(scene.get("crate_boss_hit_count")) == 1 and boss.hp == hp_pre_crate - 6, "Scrap crate blast must deal 6 HP (got %d -> %d)" % [hp_pre_crate, boss.hp])
+	_assert(int(scene.get("crate_boss_hit_count")) == 1 and boss.hp == hp_pre_crate - 6 and boss.is_claw_vulnerable() and boss.stun_timer >= 0.55, "Scrap crate blast must deal 6 HP & stagger Boss ~0.9s (got %d -> %d, stun=%.2f)" % [hp_pre_crate, boss.hp, boss.stun_timer])
 
 	# 9. P2 半血硬锁 48 HP + 轮流过载 22 HP + 假摇铃不落爪 + 仍只 1 只爪 + 胜利绿眸跪地
 	scene.call("reset_fight")

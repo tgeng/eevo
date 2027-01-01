@@ -20,7 +20,7 @@ const CLAW_IDLE_Y: float = 12.2
 const CLAW_REST_LENGTH: float = 2.6
 const CLAW_DROP_Y: float = 2.05
 const CLAW_DRAG_Y: float = 2.05
-const CLAW_DESCEND_SPEED: float = 42.0
+const CLAW_DESCEND_SPEED: float = 68.0
 const CLAW_RISE_SPEED: float = 17.5
 const CLAW_MAX_AIM_ANGLE_DEG: float = 58.0
 const CLAW_MAX_AIM_ANGLE: float = deg_to_rad(CLAW_MAX_AIM_ANGLE_DEG)
@@ -36,12 +36,14 @@ const CLAW_PATROL_SPEED_P2: float = 4.2
 const CLAW_SEEK_SPEED_P1: float = 9.5
 const CLAW_SEEK_SPEED_P2: float = 12.0
 const SEEK_HOLD_DURATION: float = 1.30
-const CLAW_ANGLE_TRACK_SPEED: float = 6.0
-const CLAW_LOCK_TRACK_SPEED: float = 26.0
-const LOCK_HOLD_P1: float = 0.90
-const LOCK_HOLD_P2: float = 0.75
-const DROP_WINDUP_P1: float = 0.60
-const DROP_WINDUP_P2: float = 0.50
+const CLAW_ANGLE_TRACK_SPEED: float = 13.5
+const CLAW_LOCK_TRACK_SPEED: float = 28.0
+const LOCK_HOLD_P1: float = 0.68
+const LOCK_HOLD_P2: float = 0.55
+const DROP_WINDUP_P1: float = 0.50
+const DROP_WINDUP_P2: float = 0.44
+const BREAK_LOCK_DROP_WINDUP_P1: float = 0.42
+const BREAK_LOCK_DROP_WINDUP_P2: float = 0.36
 const PARRY_FLASH_P1: float = 0.38
 const PARRY_FLASH_P2: float = 0.34
 const DRAG_DURATION: float = 1.35
@@ -55,7 +57,8 @@ const COOLDOWN_BOSS: float = 5.5
 const CLAW_TARGET_FRAME_WIDTH: float = 4.2
 const CLAW_GRAB_HALF_WIDTH: float = 2.1
 const CLAW_PARRY_DEFLECT_DIST: float = 4.5
-const BREAK_LOCK_SPEED_THRESHOLD: float = 14.0
+const BREAK_LOCK_SPEED_THRESHOLD: float = 15.5
+const BREAK_LOCK_VERTICAL_BURST_SPEED: float = 18.0
 const OVERLOAD_SWITCH_INTERVAL: float = 6.0
 
 const CRATE_HALF_W: float = 0.78
@@ -894,8 +897,8 @@ func _on_boss_impact_hit(_source: StringName) -> void:
 	trigger_laser_lock_player()
 
 
-func trigger_laser_lock_player() -> bool:
-	return _begin_laser_lock(&"impact")
+func trigger_laser_lock_player(source: StringName = &"impact") -> bool:
+	return _begin_laser_lock(source)
 
 
 func _begin_laser_lock(source: StringName) -> bool:
@@ -907,21 +910,29 @@ func _begin_laser_lock(source: StringName) -> bool:
 	claw_lock_timer = LOCK_HOLD_P1 if (boss == null or boss.phase == 1) else LOCK_HOLD_P2
 	_lock_break_grace_timer = 0.18
 	laser_lock_count += 1
-	# 停步后立即朝向玩家计算初始旋转角
-	var desired_ang: float = _compute_angle_to_point(player.global_position.x, player.global_position.y + 0.85)
-	claw_aim_angle = move_toward(claw_aim_angle, desired_ang, 0.65)
+	# 停步后立即高速朝向玩家脚下/本体中心旋转初瞄（贴地时直瞄地面，消除脚下偏移！）
+	var aim_y: float = 0.0 if player.is_on_floor() else maxf(0.0, player.global_position.y)
+	var desired_ang: float = _compute_angle_to_point(player.global_position.x, aim_y)
+	claw_aim_angle = move_toward(claw_aim_angle, desired_ang, 1.05)
 	_recompute_aim_endpoints()
-	if source != &"boss_bell" and boss != null:
+	if source != &"boss_bell" and source != &"player_slam" and boss != null:
 		boss.trigger_forced_bell_ring()
 	if audio_chime != null:
 		audio_chime.play_iron_clang()
-	_show_toast("停步斜瞄锁定！高速爆发定住角度 → 闪白金 [LB]/[B+LB]！", Color(1.0, 0.28, 0.22))
+	if source == &"player_slam":
+		_show_toast("重砸惊动巨爪！停步斜瞄锁定你！（小心用 B 下砸！）", Color(1.0, 0.30, 0.22))
+	else:
+		_show_toast("停步斜瞄锁定！高速爆发定住角度 → 闪白金 [LB]/[B+LB]！", Color(1.0, 0.28, 0.22))
 	return true
 
 
-func _start_drop_windup(pinned_from_laser: bool) -> void:
+func _start_drop_windup(pinned_from_laser: bool, fast_break_snap: bool = false) -> void:
 	claw_state = ClawState.DROP_WINDUP
-	claw_drop_windup_left = _get_current_windup_duration()
+	var p2: bool = boss != null and boss.phase == 2
+	if fast_break_snap:
+		claw_drop_windup_left = BREAK_LOCK_DROP_WINDUP_P2 if p2 else BREAK_LOCK_DROP_WINDUP_P1
+	else:
+		claw_drop_windup_left = _get_current_windup_duration()
 	claw_descending = false
 	claw_drop_count += 1
 	_recompute_aim_endpoints()
@@ -929,6 +940,9 @@ func _start_drop_windup(pinned_from_laser: bool) -> void:
 		boss.play_bell_ring_pulse()
 	if audio_chime != null:
 		audio_chime.play_iron_clang()
+	# 若落点直接威胁未硬直的 Boss，立即触发其主动喷射闪避！
+	if boss != null and not boss.is_defeated:
+		boss.try_dodge_claw(grab_target_pos.x, CLAW_GRAB_HALF_WIDTH + 1.05)
 
 
 ## 计算天车挂点 (claw_x, RAIL_Y) 指向目标点 (tx, ty) 的倾角（0=垂直向下，+右/-左，限 ±58°）
@@ -998,7 +1012,12 @@ func _check_player_heavy_slam(delta: float) -> void:
 		_on_camera_shake(0.18, 0.12)
 		if audio_chime != null:
 			audio_chime.play_heavy_clash_boom()
-		notify_noise(player.global_position.x)
+		if _is_claw_ready():
+			# 玩家重砸巨响会直接惊动就绪的盲爪锁定自己！（高风险高回报，慎用 B 下砸！）
+			_spawn_noise_ring(player.global_position.x, Color(1.0, 0.34, 0.22))
+			trigger_laser_lock_player(&"player_slam")
+		else:
+			_spawn_noise_ring(player.global_position.x, Color(1.0, 0.72, 0.24))
 	_prev_player_on_floor = on_floor_now
 	_prev_player_vy = player.velocity.y
 	_prev_player_heavy = heavy_now
@@ -1015,7 +1034,7 @@ func _is_player_high_speed_burst() -> bool:
 		or player._last_orange_bounce_type != &""
 	):
 		return true
-	return absf(player.velocity.x) >= BREAK_LOCK_SPEED_THRESHOLD or player.velocity.length() >= BREAK_LOCK_SPEED_THRESHOLD
+	return absf(player.velocity.x) >= BREAK_LOCK_SPEED_THRESHOLD or player.velocity.y >= BREAK_LOCK_VERTICAL_BURST_SPEED
 
 
 ## ── 7. 闪白金窗内玩家 LB 滑脱 / B+LB 荡偏反抓 Boss（公开可测，支持斜刺落点！）──
@@ -1120,10 +1139,11 @@ func _tick_claw(delta: float) -> void:
 					claw_laser_pinned = true
 					laser_break_count += 1
 					_recompute_aim_endpoints()
-					_show_toast("高速甩脱！斜向激光钉死，诱导砸 Boss！", Color(0.46, 0.98, 1.0))
-					_start_drop_windup(true)
+					_show_toast("高速甩脱！斜向激光钉死，瞬间落爪！", Color(0.46, 0.98, 1.0))
+					_start_drop_windup(true, true)
 					return
-				var target_ang: float = _compute_angle_to_point(player.global_position.x, player.global_position.y + 0.85)
+				var aim_y: float = 0.0 if player.is_on_floor() else maxf(0.0, player.global_position.y)
+				var target_ang: float = _compute_angle_to_point(player.global_position.x, aim_y)
 				claw_aim_angle = move_toward(claw_aim_angle, target_ang, CLAW_ANGLE_TRACK_SPEED * delta)
 				claw_patrol_dir = 1.0 if player.global_position.x >= claw_x else -1.0
 			claw_ext_len = move_toward(claw_ext_len, CLAW_REST_LENGTH, CLAW_RISE_SPEED * delta)
@@ -1134,8 +1154,10 @@ func _tick_claw(delta: float) -> void:
 				_start_drop_windup(true)
 
 		ClawState.DROP_WINDUP:
-			# 滑车与角度均冻结不动；末段闪白金窗监听 LB / B+LB！
+			# 滑车与角度均冻结不动；未开始高速下刺前若 Boss 未硬直且在落点内则触发闪避！
 			_recompute_aim_endpoints()
+			if not claw_descending and boss != null and not boss.is_defeated:
+				boss.try_dodge_claw(grab_target_pos.x, CLAW_GRAB_HALF_WIDTH + 1.05)
 			if player != null and is_in_claw_parry_flash():
 				var p_tier: StringName = player.get_active_parry_tier()
 				if p_tier != &"":

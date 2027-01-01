@@ -44,6 +44,7 @@ enum BossState {
 	JUMP_SLAM_DROP,
 	STUNNED,
 	KNEEL_STAGGER,
+	DODGE_CLAW,
 	CLAW_CARRIED,
 	PHASE_TRANSITION,
 	DEFEATED,
@@ -62,8 +63,23 @@ const CRATE_BLAST_DAMAGE: int = 6
 const PIT_SLAM_DAMAGE: int = 18
 const PIT_SLAM_DAMAGE_OVERLOADED: int = 22
 
-const WALK_SPEED_P1: float = 3.8
-const WALK_SPEED_P2: float = 4.9
+const WALK_SPEED_P1: float = 5.8
+const WALK_SPEED_P2: float = 7.4
+const IDLE_DUR_P1: float = 0.72
+const IDLE_DUR_P2: float = 0.58
+const SIDE_HOP_COOLDOWN_P1: float = 1.75
+const SIDE_HOP_COOLDOWN_P2: float = 1.25
+const SIDE_HOP_SPEED_P1: float = 9.8
+const SIDE_HOP_SPEED_P2: float = 12.2
+const SIDE_HOP_VY: float = 7.6
+const DODGE_DISTANCE_P1: float = 5.6
+const DODGE_DISTANCE_P2: float = 6.0
+const DODGE_DURATION_P1: float = 0.26
+const DODGE_DURATION_P2: float = 0.24
+const DODGE_HOP_SPEED: float = 6.2
+const DODGE_COOLDOWN: float = 0.55
+const SLAG_STUN_DURATION: float = 0.85
+const CRATE_STUN_DURATION: float = 0.90
 const WRENCH_WINDUP_P1: float = 0.50
 const WRENCH_WINDUP_P2: float = 0.42
 const WELDER_WINDUP_DUR: float = 0.45
@@ -126,6 +142,7 @@ var bulldozer_charges_done: int = 0
 var wrench_swipes_done: int = 0
 var welder_shots_fired: int = 0
 var skids_taken: int = 0
+var claw_dodges_done: int = 0
 
 var _player_ref: Node3D = null
 var _claw_mutex_cb: Callable = Callable()
@@ -140,6 +157,9 @@ var _welder_cd: float = 0.0
 var _wrench_hit_done: bool = false
 var _skid_remaining: float = 0.0
 var _skid_dir: float = 1.0
+var _dodge_dir: float = 1.0
+var _dodge_cooldown: float = 0.0
+var _hop_cooldown: float = 0.9
 var _bell_pending_after_windup: bool = false
 var _bell_retry_pending: bool = false
 var _anim_time: float = 0.0
@@ -166,6 +186,8 @@ var _bell_ring_mesh_2: MeshInstance3D
 var _bell_ring_mat_2: StandardMaterial3D
 var _bell_ring_progress: float = 1.0
 var _stun_stars: Node3D
+var _vulnerable_ring: MeshInstance3D
+var _vulnerable_ring_mat: StandardMaterial3D
 var _warn_halo: MeshInstance3D
 var _status_label: Label3D
 var _sys_font: SystemFont
@@ -411,6 +433,24 @@ func _build_visuals() -> void:
 		st.position = Vector3(cos(ang) * 0.88, 0.0, sin(ang) * 0.88)
 		_stun_stars.add_child(st)
 
+	# 易抓破绽金色光环（硬直/跪地/重招收招时高亮，提示“现在按 Y 抓它！”）
+	_vulnerable_ring_mat = StandardMaterial3D.new()
+	_vulnerable_ring_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	_vulnerable_ring_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	_vulnerable_ring_mat.albedo_color = Color(1.0, 0.88, 0.22, 0.90)
+	_vulnerable_ring = MeshInstance3D.new()
+	var vr := TorusMesh.new()
+	vr.inner_radius = 1.46
+	vr.outer_radius = 1.66
+	vr.rings = 40
+	vr.ring_segments = 10
+	_vulnerable_ring.mesh = vr
+	_vulnerable_ring.rotation = Vector3(PI * 0.5, 0.0, 0.0)
+	_vulnerable_ring.position = Vector3(0.0, 2.55, 0.0)
+	_vulnerable_ring.set_surface_override_material(0, _vulnerable_ring_mat)
+	_vulnerable_ring.visible = false
+	_body_pivot.add_child(_vulnerable_ring)
+
 	# 轻攻击白金提示圈（区别于红激光！）
 	_warn_halo = MeshInstance3D.new()
 	var wh := TorusMesh.new()
@@ -545,7 +585,7 @@ func set_claw_busy_checker(cb: Callable) -> void:
 func wake_up() -> void:
 	if is_defeated or state != BossState.DORMANT:
 		return
-	_enter_state(BossState.IDLE_STANCE, 1.0)
+	_enter_state(BossState.IDLE_STANCE, IDLE_DUR_P1)
 	hp_changed.emit(hp, max_hp, phase)
 
 
@@ -572,6 +612,67 @@ func get_heavy_impact_response() -> Dictionary:
 
 func is_grabbable_by_claw() -> bool:
 	return not is_defeated and not is_claw_carried
+
+
+## 仅在硬直/眩晕/跪地/转阶段或重冲撞收招瞬间无法主动闪避巨爪！
+func is_claw_vulnerable() -> bool:
+	if is_defeated or is_claw_carried:
+		return false
+	return (
+		stun_timer > 0.0
+		or is_kneeling
+		or state == BossState.STUNNED
+		or state == BossState.KNEEL_STAGGER
+		or state == BossState.PHASE_TRANSITION
+		or (state == BossState.CHARGE_RUSH and _state_timer <= 0.16)
+	)
+
+
+## 巨爪落爪预警时主动喷射闪避（除非处于硬直破绽！B+LB 重钟荡偏直接抓人，不走本函数）
+func try_dodge_claw(threat_x: float, threat_radius: float = 3.15) -> bool:
+	if is_defeated or is_claw_carried or is_claw_vulnerable():
+		return false
+	if (
+		state == BossState.DORMANT
+		or state == BossState.DODGE_CLAW
+		or state == BossState.JUMP_RISE
+		or state == BossState.JUMP_SLAM_DROP
+		or _dodge_cooldown > 0.0
+	):
+		return false
+	if absf(global_position.x - threat_x) > threat_radius:
+		return false
+
+	# 优先背离巨爪落点方向；若贴近场地边缘则自动反向逃离，防止顶墙吃爪！
+	var away_dir: float = 1.0 if global_position.x >= threat_x else -1.0
+	var left_room: float = global_position.x - DECK_MIN_X
+	var right_room: float = DECK_MAX_X - global_position.x
+	if away_dir > 0.0 and right_room < 4.4 and left_room > right_room:
+		away_dir = -1.0
+	elif away_dir < 0.0 and left_room < 4.4 and right_room > left_room:
+		away_dir = 1.0
+
+	_dodge_dir = away_dir
+	_facing = -away_dir
+	_dodge_cooldown = DODGE_COOLDOWN
+	_bell_pending_after_windup = false
+	_skid_remaining = 0.0
+	is_telegraphing = false
+	is_parryable = false
+	claw_dodges_done += 1
+
+	var dist: float = DODGE_DISTANCE_P2 if phase == 2 else DODGE_DISTANCE_P1
+	var dur: float = DODGE_DURATION_P2 if phase == 2 else DODGE_DURATION_P1
+	velocity.x = _dodge_dir * (dist / dur)
+	if is_on_floor() or global_position.y <= 0.12:
+		velocity.y = DODGE_HOP_SPEED
+	_enter_state(BossState.DODGE_CLAW, dur)
+	_spawn_dodge_jet_puffs(-_dodge_dir)
+	_spawn_popup("闪开!", Color(1.0, 0.92, 0.56))
+	if audio_chime != null:
+		audio_chime.play_beetle_steam_chug()
+	boss_feedback.emit("机甲喷射闪开巨爪！先打硬直（LB/B+LB/反吐/废料箱）再用 [Y] 抓！", Color(1.0, 0.88, 0.42))
+	return true
 
 
 ## 当爪子激光锁被玩家撞击/甩脱或倒计时触发时，由舞台控制器呼唤 Boss 摇响胸铃！
@@ -618,7 +719,9 @@ func get_state_display_text() -> String:
 		BossState.STUNNED:
 			return "失衡破绽！（快输出或 Y 摇铃抓它！）"
 		BossState.KNEEL_STAGGER:
-			return "跪地硬直中！（快猛攻！）"
+			return "跪地硬直中！（快 [Y] 抓它或猛攻！）"
+		BossState.DODGE_CLAW:
+			return "喷射闪爪！（先打硬直再用 [Y] 抓！）"
 		BossState.CLAW_CARRIED:
 			return "被巨爪低空火花拖行！（快跳砍 +2 HP！）"
 		BossState.PHASE_TRANSITION:
@@ -632,6 +735,8 @@ func _physics_process(delta: float) -> void:
 	_anim_time += delta
 	_hurt_cooldown = maxf(0.0, _hurt_cooldown - delta)
 	_hurt_flash_timer = maxf(0.0, _hurt_flash_timer - delta)
+	_dodge_cooldown = maxf(0.0, _dodge_cooldown - delta)
+	_hop_cooldown = maxf(0.0, _hop_cooldown - delta)
 	stun_timer = maxf(0.0, stun_timer - delta)
 	_bell_ring_progress = minf(1.0, _bell_ring_progress + delta * 1.18)
 
@@ -673,7 +778,7 @@ func _physics_process(delta: float) -> void:
 				_wrench_hit_done = true
 				_check_wrench_hit_player()
 			if _state_timer <= 0.0:
-				_enter_state(BossState.IDLE_STANCE, 1.05 if phase == 1 else 0.80)
+				_enter_state(BossState.IDLE_STANCE, IDLE_DUR_P1 if phase == 1 else IDLE_DUR_P2)
 		BossState.WELDER_WINDUP:
 			velocity.x = move_toward(velocity.x, 0.0, 28.0 * delta)
 			_face_player()
@@ -690,7 +795,7 @@ func _physics_process(delta: float) -> void:
 				_welder_left -= 1
 				_welder_cd = WELDER_INTERVAL
 			elif _welder_left <= 0 and _state_timer <= 0.30:
-				_enter_state(BossState.IDLE_STANCE, 1.05 if phase == 1 else 0.85)
+				_enter_state(BossState.IDLE_STANCE, 0.75 if phase == 1 else 0.58)
 		BossState.CHARGE_LASER:
 			velocity.x = move_toward(velocity.x, 0.0, 32.0 * delta)
 			is_telegraphing = true
@@ -714,21 +819,21 @@ func _physics_process(delta: float) -> void:
 				camera_shake_requested.emit(0.22, 0.14)
 				noise_emitted.emit(global_position.x)
 				_spawn_popup("撞墙巨响!", Color(1.0, 0.86, 0.30))
-				_enter_state(BossState.IDLE_STANCE, 1.0 if phase == 1 else 0.78)
+				_enter_state(BossState.IDLE_STANCE, 0.68 if phase == 1 else 0.55)
 			elif _state_timer <= 0.0:
 				velocity.x *= 0.25
-				_enter_state(BossState.IDLE_STANCE, 1.0 if phase == 1 else 0.78)
+				_enter_state(BossState.IDLE_STANCE, 0.68 if phase == 1 else 0.55)
 		BossState.BELL_WINDUP:
 			velocity.x = move_toward(velocity.x, 0.0, 28.0 * delta)
 			if _state_timer <= 0.0:
 				if _bell_pending_after_windup:
 					_bell_pending_after_windup = false
 					_emit_real_bell()
-				_enter_state(BossState.IDLE_STANCE, 1.05 if phase == 1 else 0.85)
+				_enter_state(BossState.IDLE_STANCE, IDLE_DUR_P1 if phase == 1 else IDLE_DUR_P2)
 		BossState.FAKE_BELL:
 			velocity.x = move_toward(velocity.x, 0.0, 28.0 * delta)
 			if _state_timer <= 0.0:
-				_enter_state(BossState.IDLE_STANCE, 0.75)
+				_enter_state(BossState.IDLE_STANCE, 0.55)
 		BossState.JUMP_RISE:
 			# 跃向场地中央制造砸地巨响（吸引空闲巨爪移向 Boss 头顶！）
 			var dx: float = _jump_target_x - global_position.x
@@ -741,6 +846,15 @@ func _physics_process(delta: float) -> void:
 			velocity.y = -JUMP_DROP_SPEED
 			if is_on_floor() or global_position.y <= 0.04:
 				_on_jump_slam_impact()
+		BossState.DODGE_CLAW:
+			is_telegraphing = false
+			is_parryable = false
+			var d_dist: float = DODGE_DISTANCE_P2 if phase == 2 else DODGE_DISTANCE_P1
+			var d_dur: float = DODGE_DURATION_P2 if phase == 2 else DODGE_DURATION_P1
+			velocity.x = _dodge_dir * (d_dist / d_dur)
+			if _state_timer <= 0.0:
+				velocity.x *= 0.25
+				_enter_state(BossState.IDLE_STANCE, 0.62 if phase == 1 else 0.55)
 		BossState.STUNNED, BossState.KNEEL_STAGGER:
 			is_telegraphing = false
 			is_parryable = false
@@ -754,12 +868,12 @@ func _physics_process(delta: float) -> void:
 				velocity.x = move_toward(velocity.x, 0.0, 24.0 * delta)
 			if stun_timer <= 0.0 and _state_timer <= 0.0:
 				is_kneeling = false
-				_enter_state(BossState.IDLE_STANCE, 0.90 if phase == 1 else 0.72)
+				_enter_state(BossState.IDLE_STANCE, 0.65 if phase == 1 else 0.55)
 		BossState.PHASE_TRANSITION:
 			velocity.x = move_toward(velocity.x, 0.0, 32.0 * delta)
 			if _state_timer <= 0.0:
 				is_kneeling = false
-				_enter_state(BossState.IDLE_STANCE, 0.95)
+				_enter_state(BossState.IDLE_STANCE, 0.70)
 
 	if state != BossState.JUMP_RISE and state != BossState.JUMP_SLAM_DROP:
 		if not is_on_floor():
@@ -787,15 +901,30 @@ func _tick_idle_stance(delta: float) -> void:
 	if _player_ref != null and is_instance_valid(_player_ref):
 		var dx: float = _player_ref.global_position.x - global_position.x
 		_facing = 1.0 if dx >= 0.0 else -1.0
-		var desired_dist: float = 5.2
-		if absf(dx) > desired_dist + 0.8:
-			velocity.x = move_toward(velocity.x, _facing * spd, 18.0 * delta)
-		elif absf(dx) < desired_dist - 1.4:
-			velocity.x = move_toward(velocity.x, -_facing * spd * 0.65, 18.0 * delta)
-		else:
-			velocity.x = move_toward(velocity.x, 0.0, 20.0 * delta)
+		var desired_dist: float = 5.0
+		var grounded: bool = is_on_floor() or global_position.y <= 0.08
+		if grounded and _hop_cooldown <= 0.0 and absf(dx) < 3.6:
+			# 敏捷后撤侧跳，避免笨重站桩！
+			var back_dir: float = -_facing
+			if back_dir > 0.0 and (DECK_MAX_X - global_position.x) < 2.8:
+				back_dir = -1.0
+			elif back_dir < 0.0 and (global_position.x - DECK_MIN_X) < 2.8:
+				back_dir = 1.0
+			velocity.x = back_dir * (SIDE_HOP_SPEED_P2 if phase == 2 else SIDE_HOP_SPEED_P1)
+			velocity.y = SIDE_HOP_VY
+			_hop_cooldown = SIDE_HOP_COOLDOWN_P2 if phase == 2 else SIDE_HOP_COOLDOWN_P1
+			_spawn_dodge_jet_puffs(-back_dir, 3)
+		elif grounded:
+			if absf(dx) > desired_dist + 0.6:
+				velocity.x = move_toward(velocity.x, _facing * spd, 28.0 * delta)
+			elif absf(dx) < desired_dist - 1.2:
+				velocity.x = move_toward(velocity.x, -_facing * spd * 0.85, 28.0 * delta)
+			else:
+				# 轻巧横向游走微调，保持机体灵动感
+				var weave: float = signf(sin(_anim_time * 3.1))
+				velocity.x = move_toward(velocity.x, weave * spd * 0.42, 22.0 * delta)
 	else:
-		velocity.x = move_toward(velocity.x, 0.0, 18.0 * delta)
+		velocity.x = move_toward(velocity.x, 0.0, 24.0 * delta)
 	if _state_timer <= 0.0:
 		_trigger_next_move()
 
@@ -923,7 +1052,7 @@ func _on_jump_slam_impact() -> void:
 	shockwave_requested.emit(Vector3(global_position.x, 0.32, 0.0))
 	noise_emitted.emit(global_position.x)
 	_spawn_popup("巨响! 引爪!", Color(1.0, 0.88, 0.34))
-	_enter_state(BossState.IDLE_STANCE, 1.25 if phase == 1 else 0.95)
+	_enter_state(BossState.IDLE_STANCE, 0.82 if phase == 1 else 0.62)
 
 
 func _check_wrench_hit_player() -> void:
@@ -1081,8 +1210,13 @@ func take_damage(amount: int, hit_dir: Vector3, cause_stun: bool = false, ignore
 		_enter_phase_2()
 		return true
 
-	if not is_claw_carried and (cause_stun or hit_source == &"crate_blast"):
-		apply_stun(0.8 if hit_source == &"crate_blast" else 0.9, Vector3.ZERO)
+	if not is_claw_carried and (cause_stun or hit_source == &"crate_blast" or hit_source == &"swallow_shot"):
+		var stun_dur: float = 0.9
+		if hit_source == &"crate_blast":
+			stun_dur = CRATE_STUN_DURATION
+		elif hit_source == &"swallow_shot":
+			stun_dur = SLAG_STUN_DURATION
+		apply_stun(stun_dur, Vector3.ZERO)
 	return true
 
 
@@ -1196,6 +1330,7 @@ func force_retry_reset() -> void:
 	wrench_swipes_done = 0
 	welder_shots_fired = 0
 	skids_taken = 0
+	claw_dodges_done = 0
 	_next_move_idx = 0
 	_hurt_cooldown = 0.0
 	_hurt_flash_timer = 0.0
@@ -1203,6 +1338,9 @@ func force_retry_reset() -> void:
 	_welder_cd = 0.0
 	_wrench_hit_done = false
 	_skid_remaining = 0.0
+	_dodge_dir = 1.0
+	_dodge_cooldown = 0.0
+	_hop_cooldown = 0.9
 	_bell_pending_after_windup = false
 	_bell_retry_pending = false
 	_bell_ring_progress = 1.0
@@ -1212,8 +1350,10 @@ func force_retry_reset() -> void:
 	_set_body_collider_disabled(false)
 	if _status_label != null:
 		_status_label.visible = false
+	if _vulnerable_ring != null:
+		_vulnerable_ring.visible = false
 	_apply_phase_visuals()
-	_enter_state(BossState.IDLE_STANCE, 0.95)
+	_enter_state(BossState.IDLE_STANCE, IDLE_DUR_P1)
 	hp_changed.emit(hp, max_hp, phase)
 
 
@@ -1247,6 +1387,33 @@ func _apply_phase_visuals() -> void:
 
 func _spawn_bell_ring_vfx(_is_fake: bool) -> void:
 	_bell_ring_progress = 0.0
+
+
+func _spawn_dodge_jet_puffs(puff_dir: float, count: int = 5) -> void:
+	var parent_node: Node = get_parent()
+	if parent_node == null:
+		return
+	var sm := SphereMesh.new()
+	sm.radius = 0.28
+	sm.height = 0.56
+	var mat := StandardMaterial3D.new()
+	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	mat.albedo_color = Color(1.0, 0.92, 0.64, 0.88)
+	for i in range(count):
+		var puff := MeshInstance3D.new()
+		puff.mesh = sm
+		puff.set_surface_override_material(0, mat)
+		puff.top_level = true
+		parent_node.add_child(puff)
+		var origin := Vector3(global_position.x + puff_dir * 0.6, global_position.y + 0.9 + randf_range(-0.3, 0.5), 0.45)
+		puff.global_position = origin
+		var tw := create_tween()
+		tw.set_parallel(true)
+		tw.tween_property(puff, "global_position", origin + Vector3(puff_dir * randf_range(1.4, 2.8), randf_range(-0.1, 0.9), 0.0), 0.36)
+		tw.tween_property(puff, "scale", Vector3(1.65, 1.65, 1.65), 0.36)
+		tw.tween_property(mat, "albedo_color:a", 0.0, 0.36)
+		tw.chain().tween_callback(puff.queue_free)
 
 
 func _spawn_fake_smoke_puff() -> void:
@@ -1305,6 +1472,9 @@ func _update_visuals(delta: float) -> void:
 		elif state == BossState.CHARGE_LASER:
 			_body_pivot.position.y = -0.14
 			_body_pivot.rotation.z = -0.12
+		elif state == BossState.DODGE_CLAW:
+			_body_pivot.position.y = 0.08
+			_body_pivot.rotation.z = -0.28 * _dodge_dir * (1.0 if _facing >= 0.0 else -1.0)
 		elif state == BossState.STUNNED:
 			_body_pivot.position.y = -0.10
 			_body_pivot.rotation.z = sin(_anim_time * 11.0) * 0.10
@@ -1374,8 +1544,29 @@ func _update_visuals(delta: float) -> void:
 			var ws: float = 1.0 + 0.10 * sin(_anim_time * 24.0)
 			_warn_halo.scale = Vector3(ws, ws, 1.0)
 
+	var vuln: bool = is_claw_vulnerable()
+	if _orange_handle_mat != null:
+		if vuln:
+			var flash_pulse: float = 0.5 + 0.5 * sin(_anim_time * 24.0)
+			_orange_handle_mat.albedo_color = Color(1.0, 0.72, 0.14).lerp(Color(1.0, 0.96, 0.42), flash_pulse)
+			_orange_handle_mat.emission = Color(1.0, 0.88, 0.24)
+			_orange_handle_mat.emission_energy_multiplier = lerpf(2.2, 4.6, flash_pulse)
+		else:
+			_orange_handle_mat.albedo_color = Color(1.0, 0.44, 0.08)
+			_orange_handle_mat.emission = Color(1.0, 0.38, 0.06)
+			_orange_handle_mat.emission_energy_multiplier = 0.75
+
+	if _vulnerable_ring != null:
+		_vulnerable_ring.visible = vuln
+		if vuln:
+			var rs: float = 1.0 + 0.12 * sin(_anim_time * 18.0)
+			_vulnerable_ring.scale = Vector3(rs, rs, 1.0)
+			_vulnerable_ring.rotation.z += delta * 2.5
+			if _vulnerable_ring_mat != null:
+				_vulnerable_ring_mat.albedo_color.a = 0.62 + 0.32 * sin(_anim_time * 24.0)
+
 	if _stun_stars != null:
-		_stun_stars.visible = state == BossState.STUNNED or state == BossState.KNEEL_STAGGER
+		_stun_stars.visible = vuln
 		if _stun_stars.visible:
 			_stun_stars.rotation.y += delta * 6.0
 
@@ -1392,9 +1583,13 @@ func _update_visuals(delta: float) -> void:
 			_status_label.text = "[轻 LB 弹反]"
 			_status_label.modulate = Color(1.0, 0.96, 0.72)
 			_status_label.visible = true
-		elif state == BossState.STUNNED or state == BossState.KNEEL_STAGGER:
-			_status_label.text = "硬直!"
-			_status_label.modulate = Color(1.0, 0.88, 0.30)
+		elif state == BossState.DODGE_CLAW:
+			_status_label.text = "闪开!"
+			_status_label.modulate = Color(1.0, 0.92, 0.56)
+			_status_label.visible = true
+		elif vuln:
+			_status_label.text = "硬直! 快 [Y] 抓!"
+			_status_label.modulate = Color(1.0, 0.92, 0.26)
 			_status_label.visible = true
 		else:
 			_status_label.visible = false
