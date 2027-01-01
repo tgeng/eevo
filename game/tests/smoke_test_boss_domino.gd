@@ -253,6 +253,19 @@ func _run_checks() -> void:
 		await physics_frame
 	_assert(int(scene.call("get_minion_count")) >= 1, "Defeated minions MUST infinitely respawn from vents")
 
+	# 8d. Intact dropped spare beam: player can crack it, OR new minion picks it up intact!
+	scene.call("full_retry_reset")
+	for _f in range(2):
+		await physics_frame
+	boss.state = BossDomino.BossState.DORMANT
+	scene.call("_spawn_dropped_intact_beam", -3.0)
+	scene.set("rack_spare_count", int(scene.get("rack_spare_count")) - 1)
+	_assert(int(scene.call("get_dropped_intact_count")) == 1 and int(scene.call("get_cracked_floor_count")) == 0, "Dropped spare beam must spawn INTACT (not cracked)")
+	_assert(int(scene.call("get_conservation_total")) == 18, "Conservation total must stay 18 with intact dropped beam")
+	var cracked_hits: int = int(scene.call("damage_dropped_intact_near", -3.0, 1.5, &"whip"))
+	_assert(cracked_hits == 1 and int(scene.call("get_dropped_intact_count")) == 0 and int(scene.call("get_cracked_floor_count")) == 1, "Player hitting intact dropped beam must crack it into CRACKED")
+	_assert(int(scene.call("get_conservation_total")) == 18, "Conservation total must stay 18 after cracking dropped beam")
+
 	# 9. Environment hooks: 0.0g hydraulic piston rail & vacuum bone-conduction bell
 	scene.call("full_retry_reset")
 	for _f in range(2):

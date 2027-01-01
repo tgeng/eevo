@@ -179,6 +179,7 @@ var _resonance_wave_timer: float = 0.0
 var _resonance_wave_duration: float = 0.95
 var _resonance_line_mat: StandardMaterial3D = null
 
+var _dropped_intact_beams: Array[Dictionary] = [] # {x, node, hp} 完好掉落备梁：小弟可捡回续用，玩家也可趁机打成裂梁
 var _cracked_beams: Array[Dictionary] = [] # {x, node, last_touched_by_player}
 var _minions: Array[Dictionary] = [] # {node, beam_mesh, state, x, y, carrying, target_slot, timer, lamp_mat}
 var _salvage_piles: Array[Dictionary] = [] # {x, amount, node, collected}
@@ -909,6 +910,10 @@ func get_fallen_count() -> int:
 	return c
 
 
+func get_dropped_intact_count() -> int:
+	return _dropped_intact_beams.size()
+
+
 func get_cracked_floor_count() -> int:
 	return _cracked_beams.size()
 
@@ -926,7 +931,7 @@ func get_minion_count() -> int:
 
 
 func get_conservation_total() -> int:
-	return get_standing_count() + get_fallen_count() + rack_spare_count + get_carrying_beam_count() + _cracked_beams.size() + destroyed_beams
+	return get_standing_count() + get_fallen_count() + rack_spare_count + get_carrying_beam_count() + _dropped_intact_beams.size() + _cracked_beams.size() + destroyed_beams
 
 
 func _recompute_inventory_metrics() -> void:
@@ -972,6 +977,12 @@ func _reset_inventory_and_visuals() -> void:
 		_resonance_wave_mesh.visible = false
 	if _resonance_line_mat != null:
 		_resonance_line_mat.emission_energy_multiplier = 0.65
+
+	for db in _dropped_intact_beams:
+		var dn := db.get("node") as Node
+		if dn != null and is_instance_valid(dn):
+			dn.queue_free()
+	_dropped_intact_beams.clear()
 
 	for c in _cracked_beams:
 		var n := c.get("node") as Node
@@ -1068,6 +1079,60 @@ func _refresh_rack_visuals() -> void:
 		_release_bolt_node.visible = bolt_pulls_used < MAX_BOLT_PULLS
 		_release_bolt_mat.albedo_color = Color(0.98, 0.42, 0.18) if usable else Color(0.32, 0.36, 0.40)
 		_release_bolt_mat.emission_energy_multiplier = 2.2 if usable else 0.0
+
+
+func _spawn_dropped_intact_beam(world_x: float) -> int:
+	var clamped_x: float = clampf(world_x, -10.8, 10.6)
+	var bnode := Node3D.new()
+	bnode.name = "DroppedIntactSpareBeam"
+	bnode.position = Vector3(clamped_x, 0.28, 0.16)
+	var bm := MeshInstance3D.new()
+	var box := BoxMesh.new()
+	box.size = Vector3(1.55, 0.42, 0.62)
+	bm.mesh = box
+	bm.rotation.z = randf_range(-0.08, 0.08)
+	bm.set_surface_override_material(0, _brass_mat)
+	bnode.add_child(bm)
+	# 顶部细青色谐振晶带，一眼区分于发光橙色裂梁
+	var trim := MeshInstance3D.new()
+	var tbox := BoxMesh.new()
+	tbox.size = Vector3(1.60, 0.10, 0.66)
+	trim.mesh = tbox
+	trim.position = Vector3(0.0, 0.16, 0.0)
+	if _resonance_line_mat != null:
+		trim.set_surface_override_material(0, _resonance_line_mat)
+	bm.add_child(trim)
+	bridge_root.add_child(bnode)
+	_dropped_intact_beams.append({
+		"x": clamped_x,
+		"node": bnode,
+		"hp": 2,
+	})
+	return _dropped_intact_beams.size() - 1
+
+
+## 玩家趁机打击地上完好掉落的备梁（1 下 X/J 打成 CRACKED 裂梁）
+func damage_dropped_intact_near(world_x: float, radius: float, source: StringName = &"whip") -> int:
+	var hit_count: int = 0
+	var i: int = _dropped_intact_beams.size() - 1
+	while i >= 0:
+		var rec: Dictionary = _dropped_intact_beams[i]
+		var bx: float = float(rec.get("x", 0.0))
+		if absf(bx - world_x) <= radius:
+			hit_count += 1
+			rec["hp"] = int(rec.get("hp", 2)) - 2
+			if int(rec["hp"]) <= 0:
+				var bn := rec.get("node") as Node
+				if bn != null and is_instance_valid(bn):
+					bn.queue_free()
+				_dropped_intact_beams.remove_at(i)
+				_spawn_cracked_floor_beam(bx, true)
+				_spawn_spark_burst(Vector3(bx, 0.42, 0.55), Color(1.0, 0.66, 0.22), 10)
+				_show_toast("击裂掉落备梁(%s)！再打 1 下彻底粉碎 -1 灯" % String(source), Color(1.0, 0.78, 0.28))
+				if audio_chime != null:
+					audio_chime.play_iron_clang()
+		i -= 1
+	return hit_count
 
 
 func _spawn_cracked_floor_beam(world_x: float, touched_by_player: bool = false) -> int:
@@ -1241,6 +1306,12 @@ func fill_slot_from_spare(slot_idx: int, use_source: String = "auto") -> bool:
 		return false
 	var took_beam: bool = false
 	if use_source == "carried":
+		took_beam = true
+	elif not _dropped_intact_beams.is_empty():
+		var rec_d: Dictionary = _dropped_intact_beams.pop_back()
+		var nd := rec_d.get("node") as Node
+		if nd != null and is_instance_valid(nd):
+			nd.queue_free()
 		took_beam = true
 	elif rack_spare_count > 0:
 		rack_spare_count -= 1
@@ -1642,8 +1713,8 @@ func damage_minion_near(world_x: float, radius: float, dmg: int = 2) -> int:
 				if bool(m["carrying"]):
 					m["carrying"] = false
 					(m["beam_mesh"] as MeshInstance3D).visible = false
-					_spawn_cracked_floor_beam(mx, true)
-					_show_toast("击退运梁小工！备梁掉成裂梁（会不断刷新补员）", Color(1.0, 0.84, 0.34))
+					_spawn_dropped_intact_beam(mx)
+					_show_toast("击退运梁小工！备梁完好掉落（趁机打碎，否则小弟会捡回去用！）", Color(1.0, 0.84, 0.34))
 				else:
 					_spawn_spark_burst(Vector3(mx, 0.55, 0.45), Color(0.56, 0.94, 0.98), 8)
 				var mn := m.get("node") as Node
@@ -1728,14 +1799,33 @@ func _tick_minions(delta: float) -> void:
 			continue
 
 		if st == MinionState.FETCH_SPARE:
+			var target_dropped_idx: int = -1
 			var fetch_x: float = -11.4
-			if rack_spare_count <= 0 and not _cracked_beams.is_empty():
+			if not _dropped_intact_beams.is_empty():
+				var best_dd: float = 999.0
+				for di in range(_dropped_intact_beams.size()):
+					var dd: float = absf(float(_dropped_intact_beams[di].get("x", 0.0)) - float(m["x"]))
+					if dd < best_dd:
+						best_dd = dd
+						target_dropped_idx = di
+						fetch_x = float(_dropped_intact_beams[di].get("x", 0.0))
+			elif rack_spare_count <= 0 and not _cracked_beams.is_empty():
 				fetch_x = float(_cracked_beams[0].get("x", -11.4))
 			var dx: float = fetch_x - float(m["x"])
 			if absf(dx) > 0.35:
 				m["x"] = float(m["x"]) + signf(dx) * spd * delta
 			else:
-				if rack_spare_count > 0:
+				if target_dropped_idx >= 0 and target_dropped_idx < _dropped_intact_beams.size():
+					var rec_d: Dictionary = _dropped_intact_beams[target_dropped_idx]
+					var dn := rec_d.get("node") as Node
+					if dn != null and is_instance_valid(dn):
+						dn.queue_free()
+					_dropped_intact_beams.remove_at(target_dropped_idx)
+					m["carrying"] = true
+					(m["beam_mesh"] as MeshInstance3D).visible = true
+					m["target_slot"] = _pick_empty_slot_near(float(m["x"]))
+					m["state"] = MinionState.CARRY_TO_SLOT
+				elif rack_spare_count > 0:
 					rack_spare_count -= 1
 					_refresh_rack_visuals()
 					m["carrying"] = true
@@ -1865,8 +1955,9 @@ func _tick_player_beam_interactions() -> void:
 				return
 		# 2. 打断运梁小工
 		interrupt_minion_near(wc.x, 1.65)
-		# 3. 粉碎地上 CRACKED 梁（1 下即毁 -1 灯）
+		# 3. 粉碎地上 CRACKED 梁（1 下即毁 -1 灯），以及趁机把完好掉落的备梁打成裂梁！
 		try_shatter_cracked_near(wc.x, 1.55, &"whip")
+		damage_dropped_intact_near(wc.x, 1.55, &"whip")
 		# 4. 打击立梁
 		for i in range(SLOT_COUNT):
 			if _slot_states[i] != SlotState.EMPTY and _slot_cooldowns[i] <= 0.0:
@@ -1899,7 +1990,7 @@ func _sync_boss_weld_context() -> void:
 	for i in range(SLOT_COUNT):
 		if _slot_states[i] == SlotState.EMPTY:
 			open_slots.append({"slot": i, "x": _slot_x[i]})
-	boss.set_bridge_weld_context(open_slots, rack_spare_count > 0 or not _cracked_beams.is_empty(), bell_alarm_active)
+	boss.set_bridge_weld_context(open_slots, rack_spare_count > 0 or not _dropped_intact_beams.is_empty() or not _cracked_beams.is_empty(), bell_alarm_active)
 
 
 func _on_boss_swing_hit_check(center: Vector3, half_extents: Vector2) -> void:
@@ -2363,7 +2454,7 @@ func _refresh_shaft_hud() -> void:
 	if hammer_label != null:
 		hammer_label.text = "敲锤 %d / %d%s" % [topples_completed, MAX_TOPPLES, (" · 导轨" if hammer_on_rail else "")]
 	if rack_stat_label != null:
-		rack_stat_label.text = "备梁 %d · 立 %d/%d · 倒 %d · 裂 %d" % [rack_spare_count, get_standing_count(), SLOT_COUNT, get_fallen_count(), _cracked_beams.size()]
+		rack_stat_label.text = "备梁 %d · 立 %d/%d · 倒 %d · 掉 %d · 裂 %d" % [rack_spare_count, get_standing_count(), SLOT_COUNT, get_fallen_count(), _dropped_intact_beams.size(), _cracked_beams.size()]
 	if alarm_label != null:
 		if bell_alarm_active:
 			alarm_label.text = "警铃 %.2fs！" % bell_alarm_timer
