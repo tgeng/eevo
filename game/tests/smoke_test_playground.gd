@@ -197,7 +197,8 @@ func _run_checks() -> void:
 			break
 	_assert(saw_overcharge_refill, "Continuous jet should drain normal_energy first, then convert overcharge_energy into normal_energy")
 	_assert(not player._continuous_jet_active, "Continuous jet must auto-stop when all energy runs out")
-	_assert(player.energy_exhausted and player.normal_energy <= 0.01 and player.overcharge_energy <= 0.01, "All energy should be depleted upon auto-stop")
+	# D-78：耗光瞬间进入 energy_exhausted 并立刻开始兜底自动回蓝（故 normal_energy 可能已微涨约 1~2 帧分量）
+	_assert(player.energy_exhausted and player.is_regenerating and player.normal_energy < 5.0 and player.overcharge_energy <= 0.01, "All energy should be depleted upon auto-stop and immediately begin D-78 recovery (normal=%.3f)" % player.normal_energy)
 	_assert(player._jet_lock_until_release, "Exhausted jet should stay locked until RB is released")
 	Input.action_release(&"move_up")
 	Input.action_release(&"dash_jet")
@@ -415,9 +416,10 @@ func _run_checks() -> void:
 	Input.action_release(&"move_up")
 	Input.action_release(&"dash_jet")
 	await physics_frame
-	_assert(player.energy_exhausted and player.normal_energy <= 0.001 and player.overcharge_energy <= 0.001, "Draining both normal and overcharge energy must trigger energy_exhausted")
+	_assert(player.energy_exhausted and player.is_regenerating and player.normal_energy < 5.0 and player.overcharge_energy <= 0.001, "Draining both normal and overcharge energy must trigger energy_exhausted and D-78 auto-regen (normal=%.3f)" % player.normal_energy)
 
 	# 13e. 力竭状态下局部回蓝（如吃 +50 球）不解锁；所有耗能技能全锁，免费敲钟/哑钟与基础跳跃放行
+	player.normal_energy = 0.0
 	player._refill_normal_energy(50.0)
 	_assert(is_equal_approx(player.normal_energy, 50.0) and player.energy_exhausted, "Partial refill to 50 must NOT clear energy_exhausted")
 
@@ -485,11 +487,11 @@ func _run_checks() -> void:
 	Input.action_release(&"jump_glide")
 	await physics_frame
 
-	# 免费 Y 敲钟仍可用，按 LB 依然可哑钟掐停（轻弹反按 0.42s 固定冷却规则运行）
+	# 免费 Y 敲钟仍可用，按 LB 依然可哑钟掐停（D-78 力竭期间自动回蓝，只需确认敲钟不扣蓝）
 	var energy_pre_chime: float = player.normal_energy
 	Input.action_press(&"chime")
 	await physics_frame
-	_assert(player.is_chiming and is_equal_approx(player.normal_energy, energy_pre_chime), "Free Y chime must still work while exhausted")
+	_assert(player.is_chiming and player.normal_energy >= energy_pre_chime, "Free Y chime must still work while exhausted with 0 cost (pre=%.2f, post=%.2f)" % [energy_pre_chime, player.normal_energy])
 	Input.action_release(&"chime")
 	Input.action_press(&"bell_tuck")
 	await physics_frame
@@ -500,6 +502,36 @@ func _run_checks() -> void:
 	# 13f. 力竭期间获得爆槽不会解除力竭
 	player.gain_overcharge(1)
 	_assert(player.overcharge_energy >= 99.0 and player.energy_exhausted and not player._has_any_energy(), "gain_overcharge while exhausted must NOT clear energy_exhausted")
+
+	# 13f2. D-78：力竭兜底——即便在地面奔跑、空中下落、0g 漂浮或按住 LB 且有回蓝延迟，也立刻自动按百分比回蓝（回满前仍锁技能）
+	player.global_position = Vector3(-18.5, 0.7, 0.0)
+	player.velocity = Vector3.ZERO
+	player.overcharge_energy = 0.0
+	player.normal_energy = 10.0
+	player.energy_exhausted = true
+	player._energy_regen_delay = 10.0
+	Input.action_press(&"move_right")
+	Input.action_press(&"bell_tuck")
+	for _f in range(12):
+		await physics_frame
+	_assert(player.is_regenerating and player.normal_energy > 12.0 and player.energy_exhausted, "D-78: Exhausted player moving/holding LB must auto-regen even with regen delay (got %.2f)" % player.normal_energy)
+	Input.action_release(&"move_right")
+	Input.action_release(&"bell_tuck")
+	await physics_frame
+
+	player.global_position = Vector3(-6.0, 12.0, 0.0)
+	player.gravity_strength = 0.0
+	player.velocity = Vector3(5.0, 0.0, 0.0)
+	player.normal_energy = 20.0
+	player.energy_exhausted = true
+	player._energy_regen_delay = 10.0
+	Input.action_press(&"move_right")
+	for _f in range(12):
+		await physics_frame
+	_assert(player.is_regenerating and player.normal_energy > 22.0 and player.energy_exhausted, "D-78: Exhausted player drifting in 0g must auto-regen unconditionally (got %.2f)" % player.normal_energy)
+	Input.action_release(&"move_right")
+	player.gravity_strength = 34.0
+	await physics_frame
 
 	# 13g. 静止回满至 100.0 后自动解除力竭并恢复技能
 	player.global_position = Vector3(-18.5, 0.7, 0.0)
@@ -1234,12 +1266,13 @@ func _run_checks() -> void:
 	player._energy_regen_delay = 10.0
 	await physics_frame
 	var hp_pre_whip: int = enemy.hp
+	var energy_pre_whip: float = player.normal_energy
 	Input.action_press(&"attack")
 	await physics_frame
 	Input.action_release(&"attack")
 	await physics_frame
 	_assert(enemy.hp == hp_pre_whip - 1, "21a: X/J horizontal whip must deal 1 HP even when exhausted (before=%d, after=%d)" % [hp_pre_whip, enemy.hp])
-	_assert(is_zero_approx(player.normal_energy), "21a: X/J whip must cost 0 energy (got %.4f)" % player.normal_energy)
+	_assert(player.normal_energy >= energy_pre_whip and player.energy_exhausted, "21a: X/J whip must cost 0 energy while exhausted (D-78 may auto-regen; pre=%.4f, post=%.4f)" % [energy_pre_whip, player.normal_energy])
 
 	# 21b. 空中下劈命中敌人触发 pogo 弹跳并刷新空中冲刺
 	Engine.time_scale = 1.0

@@ -194,21 +194,35 @@ func _run_checks() -> void:
 	await physics_frame
 	_assert(player.current_state == RadialEevoPlayer.MoveState.NORMAL, "D-57: Releasing LB must return to NORMAL")
 
-	# 8. 验证 D-62：X/J 三向鞭击与 Y/K 敲钟力竭下均 0 耗能可用，LB 免费静音
+	# 8. 验证 D-62：X/J 三向鞭击与 Y/K 敲钟力竭下均 0 耗能可用，LB 免费静音（D-78 力竭立即自动回蓝，故检查不扣蓝）
 	player.normal_energy = 0.0
 	player.energy_exhausted = true
+	var e_pre_attack: float = player.normal_energy
 	Input.action_press(&"attack")
 	await physics_frame
-	_assert(player._attack_cooldown > 0.0 and is_zero_approx(player.normal_energy), "D-62: X/J whip attack must fire for 0 energy even when exhausted")
+	_assert(player._attack_cooldown > 0.0 and player.normal_energy >= e_pre_attack and player.energy_exhausted, "D-62: X/J whip attack must fire for 0 energy even when exhausted (pre=%.3f, post=%.3f)" % [e_pre_attack, player.normal_energy])
 	Input.action_release(&"attack")
+	var e_pre_chime: float = player.normal_energy
 	Input.action_press(&"chime")
 	await physics_frame
-	_assert(player.is_chiming and is_zero_approx(player.normal_energy), "D-62: Y/K chime must work for 0 energy even when exhausted")
+	_assert(player.is_chiming and player.normal_energy >= e_pre_chime and player.energy_exhausted, "D-62: Y/K chime must work for 0 energy even when exhausted (pre=%.3f, post=%.3f)" % [e_pre_chime, player.normal_energy])
 	Input.action_release(&"chime")
 	Input.action_press(&"bell_tuck")
 	await physics_frame
 	_assert(not player.is_chiming, "D-62: LB must mute Y/K chime for free")
 	Input.action_release(&"bell_tuck")
+	await physics_frame
+
+	# 8b. D-78：0.0g 漂浮移动 + 力竭态 + 延迟未归零 -> 仍立刻自动按百分比回蓝，回满前保持锁定
+	player.teleport_to(Vector3.ZERO, true)
+	player.normal_energy = 10.0
+	player.energy_exhausted = true
+	player._energy_regen_delay = 10.0
+	Input.action_press(&"move_right")
+	for _i in range(15):
+		await physics_frame
+	_assert(player.is_regenerating and player.normal_energy > 12.5 and player.energy_exhausted, "D-78: Exhausted player drifting in 0g must auto-regen unconditionally (got %.2f)" % player.normal_energy)
+	Input.action_release(&"move_right")
 	await physics_frame
 
 	# 9. D-76：0.0g 瓷铃铛自动朝向摇杆 + 按 A 水母 360° 自由推进 + 回到 1.0g 恢复直立
@@ -269,6 +283,90 @@ func _run_checks() -> void:
 		await physics_frame
 	_assert(player.get_zero_g_aim_dir().is_equal_approx(Vector2(0.0, 1.0)), "D-76: returning to 1g must reset zero_g_aim_dir to (0,+1), got %s" % str(player.get_zero_g_aim_dir()))
 	_assert(absf(angle_difference(player._normal_rig.rotation.z, 0.0)) < 0.08, "D-76: returning to 1g must smoothly restore upright rig rotation.z ≈ 0.0 (got %.3f)" % player._normal_rig.rotation.z)
+
+	# 9d. D-79：0.0g 大气双态水母与张伞刹车（使用右侧断裂失重区 15m 净空对比距离与速度）
+	field.fractured = true
+	player.set_in_vacuum(false)
+	var d79_start := Vector3(13.0, -1.5, 0.0)
+
+	# 有空气 · 点按 A 后立即松开 -> 低阻力远滑
+	player.teleport_to(d79_start, true)
+	cam.rotation.z = 0.0
+	player.rotation.z = 0.0
+	player.normal_energy = 100.0
+	player.energy_exhausted = false
+	Input.action_press(&"move_right")
+	for _i in range(18):
+		await physics_frame
+	Input.action_release(&"move_right")
+	player.teleport_to(d79_start, true)
+	await physics_frame
+	Input.action_press(&"jump_glide")
+	await physics_frame
+	Input.action_release(&"jump_glide")
+	var d79_coast_vx_035: float = 0.0
+	for _i in range(32):
+		await physics_frame
+		if _i == 19:
+			d79_coast_vx_035 = player.velocity.x
+	var d79_coast_dist: float = player.global_position.x - d79_start.x
+	_assert(d79_coast_vx_035 > 8.5, "D-79 air coast: releasing A after tap must stay fast at 0.35s (vx=%.2f)" % d79_coast_vx_035)
+
+	# 有空气 · 点按并持续按住 A -> 张伞高阻力快刹车（GLIDE + 0.35s 降至 < 3.5 m/s）
+	player.teleport_to(d79_start, true)
+	player.normal_energy = 100.0
+	player.energy_exhausted = false
+	await physics_frame
+	Input.action_press(&"jump_glide")
+	await physics_frame
+	var d79_brake_vx_035: float = 0.0
+	for _i in range(32):
+		await physics_frame
+		if _i == 19:
+			d79_brake_vx_035 = player.velocity.x
+			_assert(player.current_state == RadialEevoPlayer.MoveState.GLIDE, "D-79 air brake: holding A in 0g air must enter GLIDE umbrella flare")
+	var d79_brake_dist: float = player.global_position.x - d79_start.x
+	Input.action_release(&"jump_glide")
+	_assert(d79_brake_vx_035 < 3.5, "D-79 air brake: holding A for 0.35s must brake below 3.5 m/s (got %.2f)" % d79_brake_vx_035)
+	_assert(d79_coast_dist > d79_brake_dist * 2.0, "D-79: coast distance (%.2f) must be > 2x brake distance (%.2f)" % [d79_coast_dist, d79_brake_dist])
+
+	# 真空 · 水母推进彻底失效不扣蓝，按住/松开 A 均保持极低漂浮阻力，RB 喷气正常前进
+	var d79_msgs: Array[String] = []
+	var d79_on_fb := func(msg: String, _c: Color) -> void: d79_msgs.append(msg)
+	player.state_feedback.connect(d79_on_fb)
+	player.set_in_vacuum(true)
+	player.teleport_to(d79_start, true)
+	player.normal_energy = 80.0
+	player.energy_exhausted = false
+	player._energy_regen_delay = 10.0
+	await physics_frame
+	Input.action_press(&"jump_glide")
+	await physics_frame
+	_assert(player.current_state != RadialEevoPlayer.MoveState.JELLY and player.velocity.length() < 0.1, "D-79 vacuum: pressing A must NOT trigger jelly propulsion (vel=%s)" % str(player.velocity))
+	_assert(is_equal_approx(player.normal_energy, 80.0), "D-79 vacuum: failed jelly must NOT spend energy (got %.2f)" % player.normal_energy)
+	_assert(d79_msgs.any(func(m: String) -> bool: return m.contains("真空中无空气")), "D-79 vacuum: must emit clear vacuum jelly-disabled hint")
+
+	# 赋予初速后持续按住 A，真空下无空气刹车 -> 0.35s 后依然高速惯性滑行 > 9.0 m/s
+	player.velocity = Vector3(10.0, 0.0, 0.0)
+	for _i in range(21):
+		await physics_frame
+	_assert(player.velocity.x > 9.0, "D-79 vacuum: holding A must NOT air-brake in vacuum (vx=%.2f)" % player.velocity.x)
+	Input.action_release(&"jump_glide")
+
+	# 真空下 RB 喷气推进正常可用
+	player.teleport_to(d79_start, true)
+	player.normal_energy = 100.0
+	player._dash_cooldown = 0.0
+	Input.action_press(&"move_right")
+	Input.action_press(&"dash_jet")
+	await physics_frame
+	_assert(player.current_state == RadialEevoPlayer.MoveState.DASH and player.velocity.x > 14.0, "D-79 vacuum: RB jet dash must still propel in 0g vacuum (vel=%s)" % str(player.velocity))
+	Input.action_release(&"dash_jet")
+	Input.action_release(&"move_right")
+	player.state_feedback.disconnect(d79_on_fb)
+	player.set_in_vacuum(false)
+	field.fractured = false
+	await physics_frame
 
 	# 10. 快速验证 C / G / R 测试热键无报错
 	var key_c := InputEventKey.new()

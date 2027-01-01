@@ -58,15 +58,17 @@ const PINBALL_BANANA_ACCEL: float = 18.0
 const PLAYER_BOUNCE_MIN_SPEED: float = 5.5
 const ORANGE_BOUNCE_MIN_NORMAL_SPEED: float = 0.8
 
-# D-76：0.0g 零重力瓷铃铛转向与柔和空间阻尼参数（3D XY 平面正上方为 (0, +1)，注意勿用 2D 的 Vector2.UP=(0,-1)！）
+# D-76 / D-79：0.0g 零重力瓷铃铛转向与大气双态水母/张伞刹车参数（3D XY 平面正上方为 (0, +1)，注意勿用 2D 的 Vector2.UP=(0,-1)！）
 const ZERO_G_UP := Vector2(0.0, 1.0)
 const ZERO_G_AIM_TURN_SPEED: float = 16.0
-const ZERO_G_JELLY_DAMP: float = 5.0
-const ZERO_G_IDLE_DAMP: float = 10.0
+const ZERO_G_AIR_BRAKE_DECEL: float = 28.0 # 有空气 0g 按住 A 张伞高阻力快刹车（0.35s 内 11.4 -> ~2.0 m/s）
+const ZERO_G_AIR_COAST_DECEL: float = 2.4 # 有空气 0g 松开 A 收伞极低阻力远滑（滑停 ~27m）
+const ZERO_G_VACUUM_DAMP: float = 0.5 # 真空 0g 近乎惯性的极低漂浮微阻尼
 
 # 移动与跳跃参数（参考 Ori：起步急刹干脆，空中灵活不发飘）
 @export var gravity_dir: Vector3 = Vector3(0.0, -1.0, 0.0)
 @export var gravity_strength: float = 34.0
+@export var in_vacuum: bool = false # D-79：真空标志（默认 false = 有空气增压态）
 @export var run_speed: float = 9.4
 @export var ground_accel: float = 84.0
 @export var ground_decel: float = 96.0
@@ -915,7 +917,7 @@ func _handle_energy_regen(delta: float, move_x: float, aim_input: Vector2) -> vo
 		is_regenerating = false
 		return
 
-	# D-35 / D-36：仅完全静止时按百分比总耗时缓慢恢复普通蓝（含 0g 空中无输入且静止悬停）
+	# D-35 / D-36：未力竭时仅完全静止按百分比总耗时缓慢恢复普通蓝（含 0g 空中无输入且静止悬停）
 	var is_zero_g: bool = gravity_strength <= 0.001
 	var has_move_input: bool = absf(move_x) > 0.05 or (is_zero_g and aim_input.length_squared() > 0.0025)
 	var grounded_ok: bool = is_zero_g or is_on_floor()
@@ -929,7 +931,9 @@ func _handle_energy_regen(delta: float, move_x: float, aim_input: Vector2) -> vo
 		and _jet_timer <= 0.0
 	)
 
-	if _energy_regen_delay <= 0.0 and is_stationary and normal_energy < max_normal_energy:
+	# D-78：力竭兜底——进入 energy_exhausted 后无论是否移动/漂浮/空中/0g/按住 LB，均立刻按百分比自动回满至 100%
+	var can_regen: bool = energy_exhausted or (_energy_regen_delay <= 0.0 and is_stationary)
+	if can_regen and (normal_energy < max_normal_energy or energy_exhausted):
 		is_regenerating = true
 		normal_energy = minf(max_normal_energy, normal_energy + get_regen_rate_per_second() * delta)
 		if normal_energy >= max_normal_energy - 0.01:
@@ -991,32 +995,21 @@ func stop_chime(by_mute: bool) -> void:
 
 func _process_normal_air_ground(delta: float, move_x: float, just_jump: bool, holding_jump: bool, released_jump: bool) -> void:
 	_apply_collider_mode(false)
-	var is_zero_g: bool = _is_zero_g()
-	var in_zero_g_jelly: bool = is_zero_g and _jelly_pulse_timer > 0.0
+	if _is_zero_g():
+		_process_zero_g(delta, move_x, just_jump, holding_jump)
+		return
 
-	if in_zero_g_jelly:
-		# 0.0g 水母推进脉冲期间保留完整 360° 喷游初速，仅施加柔和空间阻尼
-		velocity = velocity.move_toward(Vector3.ZERO, ZERO_G_JELLY_DAMP * delta)
-	elif is_zero_g:
-		if absf(move_x) > 0.05:
-			velocity.x = move_toward(velocity.x, move_x * run_speed, air_accel * delta)
-		else:
-			velocity.x = move_toward(velocity.x, 0.0, ZERO_G_IDLE_DAMP * delta)
-		# 无上下输入时柔和阻尼至静止，保证任意 0.0g 场景松键后都能触发 D-35 静止回蓝
-		if absf(Input.get_axis(&"move_down", &"move_up")) <= 0.05:
-			velocity.y = move_toward(velocity.y, 0.0, ZERO_G_IDLE_DAMP * delta)
+	var target_vx: float = move_x * run_speed
+	var accel: float = ground_accel if is_on_floor() else air_accel
+	var decel: float = ground_decel if is_on_floor() else air_decel
+	if absf(move_x) > 0.05:
+		velocity.x = move_toward(velocity.x, target_vx, accel * delta)
 	else:
-		var target_vx: float = move_x * run_speed
-		var accel: float = ground_accel if is_on_floor() else air_accel
-		var decel: float = ground_decel if is_on_floor() else air_decel
-		if absf(move_x) > 0.05:
-			velocity.x = move_toward(velocity.x, target_vx, accel * delta)
-		else:
-			velocity.x = move_toward(velocity.x, 0.0, decel * delta)
+		velocity.x = move_toward(velocity.x, 0.0, decel * delta)
 
-	# 跳跃（含 0.12s 土狼时间与跳跃缓冲；0.0g 无地面起跳概念，统一交由 360° 水母推进处理）
+	# 跳跃（含 0.12s 土狼时间与跳跃缓冲）
 	var jumped_this_frame: bool = false
-	if not is_zero_g and _jump_buffer_timer > 0.0 and _coyote_timer > 0.0:
+	if _jump_buffer_timer > 0.0 and _coyote_timer > 0.0:
 		velocity.y = jump_speed
 		_coyote_timer = 0.0
 		_jump_buffer_timer = 0.0
@@ -1025,27 +1018,18 @@ func _process_normal_air_ground(delta: float, move_x: float, just_jump: bool, ho
 		_was_gliding = false
 		current_state = MoveState.NORMAL
 
-	# 松开跳跃键提前截断上升（变高跳，仅在有重力态生效）
-	if not is_zero_g and released_jump and velocity.y > 5.0:
+	# 松开跳跃键提前截断上升（变高跳）
+	if released_jump and velocity.y > 5.0:
 		velocity.y *= 0.52
 
-	# 空中再次点按 jump_glide（或 0.0g 下任意时刻按 A）→ 水母推进！（含 0.12~0.35s 节奏窗口奖励！）
+	# 空中再次点按 jump_glide → 水母上冲！（含 0.12~0.35s 节奏窗口奖励！）
 	var is_gliding: bool = false
-	var can_trigger_jelly: bool = (is_zero_g or not is_on_floor()) and not jumped_this_frame and just_jump and _has_any_energy()
-	if can_trigger_jelly:
+	if not is_on_floor() and not jumped_this_frame and just_jump and _has_any_energy():
 		var perfect: bool = _jelly_rhythm_timer >= 0.12 and _jelly_rhythm_timer <= 0.35
 		var cost: float = jelly_cost * (0.5 if perfect else 1.0)
 		var boost: float = jelly_boost * (1.20 if perfect else 1.0)
 		if _spend_energy(cost):
-			if is_zero_g:
-				# D-76：0.0g 下直接沿瓷铃铛当前朝向 360° 喷射推进（松摇杆仍沿最后朝向巡航！）
-				var thrust_dir := Vector3(_zero_g_aim_dir.x, _zero_g_aim_dir.y, 0.0).normalized()
-				velocity = thrust_dir * boost
-				_jump_buffer_timer = 0.0
-				_coyote_timer = 0.0
-				floor_snap_length = 0.0
-			else:
-				velocity.y = maxf(velocity.y * 0.25, boost)
+			velocity.y = maxf(velocity.y * 0.25, boost)
 			_jelly_pulse_timer = 0.18
 			_jelly_rhythm_timer = 0.0 # 重新计时，下一拍 0.12~0.35s 可继续卡节奏！
 			_was_gliding = false
@@ -1053,18 +1037,13 @@ func _process_normal_air_ground(delta: float, move_x: float, just_jump: bool, ho
 			_flash_jelly_ring(perfect)
 			if audio_chime != null:
 				audio_chime.play_jelly_pulse(perfect)
-			if is_zero_g:
-				if perfect:
-					state_feedback.emit("0g 水母推进 · 节奏完美！+20% / 省一半蓝", Color(0.88, 0.96, 1.0))
-				else:
-					state_feedback.emit("0g 水母推进！沿铃铛朝向 360° 喷游", Color(0.54, 0.88, 0.95))
-			elif perfect:
+			if perfect:
 				state_feedback.emit("水母上冲 · 节奏完美！+20% / 省一半蓝", Color(0.88, 0.96, 1.0))
 			else:
 				state_feedback.emit("水母上冲！收翅后 0.12~0.35s 再按更省蓝", Color(0.54, 0.88, 0.95))
 
-	# 空中下落按住 jump_glide → 开伞漂浮！（0.0g 无下坠重力，跳过开伞以免打断向下 360° 喷游）
-	if not is_zero_g and not is_on_floor() and holding_jump and velocity.y < 0.0 and _jelly_pulse_timer <= 0.0 and _has_any_energy():
+	# 空中下落按住 jump_glide → 开伞漂浮！
+	if not is_on_floor() and holding_jump and velocity.y < 0.0 and _jelly_pulse_timer <= 0.0 and _has_any_energy():
 		if _spend_energy(glide_drain * delta) and not energy_exhausted:
 			is_gliding = true
 			current_state = MoveState.GLIDE
@@ -1072,16 +1051,74 @@ func _process_normal_air_ground(delta: float, move_x: float, just_jump: bool, ho
 		elif not energy_exhausted:
 			state_feedback.emit("能量耗尽，开伞自动收拢", Color(0.65, 0.85, 0.90))
 	if not is_gliding:
-		if not is_zero_g:
-			# 自定义重力
-			velocity += gravity_dir * gravity_strength * delta
-			velocity.y = maxf(velocity.y, -26.0)
+		# 自定义重力
+		velocity += gravity_dir * gravity_strength * delta
+		velocity.y = maxf(velocity.y, -26.0)
 		if _jelly_pulse_timer > 0.0:
 			current_state = MoveState.JELLY
 		else:
 			current_state = MoveState.NORMAL
 
 	# 收翅瞬间开始计入水母节奏窗口（0.12 ~ 0.35s）
+	if _was_gliding and not is_gliding:
+		_jelly_rhythm_timer = 0.0
+	_was_gliding = is_gliding
+
+
+## D-76 / D-79：0.0g 失重双态物理
+## - 有空气（not in_vacuum）：点按 A 水母沿铃铛朝向推进；按住 A 张伞高阻力快刹车；松开 A 收伞低阻力远滑
+## - 真空（in_vacuum）：水母失效不扣蓝，按住/松开 A 均保持极低漂浮阻力，只能靠 RB 喷气或外力前进
+func _process_zero_g(delta: float, move_x: float, just_jump: bool, holding_jump: bool) -> void:
+	floor_snap_length = 0.0
+	var is_gliding: bool = false
+
+	if in_vacuum:
+		if just_jump:
+			_jump_buffer_timer = 0.0
+			_coyote_timer = 0.0
+			state_feedback.emit("真空中无空气，水母无法推进（请用 RB 喷气）", Color(0.84, 0.88, 0.96))
+		_jelly_pulse_timer = 0.0
+		current_state = MoveState.NORMAL
+		velocity = velocity.move_toward(Vector3.ZERO, ZERO_G_VACUUM_DAMP * delta)
+		_was_gliding = false
+		return
+
+	if just_jump and _has_any_energy():
+		var perfect: bool = _jelly_rhythm_timer >= 0.12 and _jelly_rhythm_timer <= 0.35
+		var cost: float = jelly_cost * (0.5 if perfect else 1.0)
+		var boost: float = jelly_boost * (1.20 if perfect else 1.0)
+		if _spend_energy(cost):
+			var thrust_dir := Vector3(_zero_g_aim_dir.x, _zero_g_aim_dir.y, 0.0).normalized()
+			velocity = thrust_dir * boost
+			_jump_buffer_timer = 0.0
+			_coyote_timer = 0.0
+			_jelly_pulse_timer = 0.18
+			_jelly_rhythm_timer = 0.0
+			_was_gliding = false
+			current_state = MoveState.JELLY
+			_flash_jelly_ring(perfect)
+			if audio_chime != null:
+				audio_chime.play_jelly_pulse(perfect)
+			if perfect:
+				state_feedback.emit("0g 水母推进 · 节奏完美！+20% / 省一半蓝", Color(0.88, 0.96, 1.0))
+			else:
+				state_feedback.emit("0g 水母推进！按住 A 张伞刹车 · 松开远滑", Color(0.54, 0.88, 0.95))
+			return
+
+	if holding_jump:
+		is_gliding = true
+		_jelly_pulse_timer = 0.0
+		current_state = MoveState.GLIDE
+		velocity = velocity.move_toward(Vector3.ZERO, ZERO_G_AIR_BRAKE_DECEL * delta)
+	else:
+		# 松开 A 收拢伞灯：低阻力远滑；速度低于 run_speed 时允许轻推左右微调漂移
+		if absf(move_x) > 0.05 and velocity.length() <= run_speed:
+			velocity.x = move_toward(velocity.x, move_x * run_speed, air_accel * delta)
+			velocity.y = move_toward(velocity.y, 0.0, ZERO_G_AIR_COAST_DECEL * delta)
+		else:
+			velocity = velocity.move_toward(Vector3.ZERO, ZERO_G_AIR_COAST_DECEL * delta)
+		current_state = MoveState.JELLY if _jelly_pulse_timer > 0.0 else MoveState.NORMAL
+
 	if _was_gliding and not is_gliding:
 		_jelly_rhythm_timer = 0.0
 	_was_gliding = is_gliding
@@ -1607,6 +1644,11 @@ func get_dash_aim_vector() -> Vector2:
 
 func _is_zero_g() -> bool:
 	return gravity_strength <= 0.01
+
+
+## D-79：切换当前是否处于真空环境（供大气分区或测试场景调用）
+func set_in_vacuum(vacuum: bool) -> void:
+	in_vacuum = vacuum
 
 
 ## D-76：查询 0.0g 下瓷铃铛当前的指向单位向量（有重力时固定为 3D XY 正上方 (0, +1)）
@@ -2279,7 +2321,7 @@ func _start_iron_jet(move_x: float, holding_down: bool) -> void:
 
 ## 执行带多子步防穿墙的移动，并在碰撞前后用「碰撞前一帧速度」判定三态撞墙！
 func _perform_move_and_collide(delta: float, move_x: float) -> void:
-	if current_state == MoveState.MAGNET or current_state == MoveState.SWING or _bounce_unsnap_timer > 0.0 or _dash_timer > 0.0 or _jet_timer > 0.0 or _continuous_jet_active or velocity.y > 0.5:
+	if _is_zero_g() or current_state == MoveState.MAGNET or current_state == MoveState.SWING or _bounce_unsnap_timer > 0.0 or _dash_timer > 0.0 or _jet_timer > 0.0 or _continuous_jet_active or velocity.y > 0.5:
 		floor_snap_length = 0.0
 	elif current_state == MoveState.IRON_BALL and is_on_floor():
 		floor_snap_length = 0.42
@@ -3289,7 +3331,7 @@ func _enter_exhausted_state() -> void:
 	_bounce_dir_lock_timer = 0.0
 	_exit_magnet()
 	_exit_swing()
-	state_feedback.emit("能量耗尽！需完全静止回满能量后才能再用技能", Color(0.95, 0.42, 0.36))
+	state_feedback.emit("能量耗尽！自动回满至 100% 后恢复技能", Color(0.95, 0.42, 0.36))
 
 
 func _has_any_energy() -> bool:
@@ -3368,7 +3410,7 @@ func get_state_label_text() -> String:
 	var base_text: String = ""
 	match current_state:
 		MoveState.GLIDE:
-			base_text = "开伞漂浮（持续耗能）"
+			base_text = "0g 张伞刹车（松开 A 滑行）" if _is_zero_g() else "开伞漂浮（持续耗能）"
 		MoveState.JELLY:
 			base_text = "水母上冲！"
 		MoveState.BELL_TUCK:
@@ -3416,9 +3458,9 @@ func get_state_label_text() -> String:
 	if is_parry_whiff_locked():
 		base_text += " · 弹反空挥后摇"
 	if energy_exhausted:
-		base_text += " (力竭·静止回满)"
+		base_text += " (力竭·自动回满)"
 	if is_regenerating:
-		base_text += " · 静止回能中"
+		base_text += " · 自动回能中" if energy_exhausted else " · 静止回能中"
 	return base_text
 
 
@@ -3512,7 +3554,7 @@ func _update_visuals(delta: float) -> void:
 			var target_rig_rot: float = 0.0
 			if current_state == MoveState.MAGNET:
 				target_rig_rot = atan2(-_magnet_normal.x, _magnet_normal.y)
-			elif _is_zero_g() and (current_state == MoveState.NORMAL or current_state == MoveState.JELLY):
+			elif _is_zero_g() and (current_state == MoveState.NORMAL or current_state == MoveState.JELLY or current_state == MoveState.GLIDE):
 				target_rig_rot = atan2(-_zero_g_aim_dir.x, _zero_g_aim_dir.y)
 			_normal_rig.rotation.z = lerp_angle(_normal_rig.rotation.z, target_rig_rot, minf(1.0, delta * 18.0))
 

@@ -281,6 +281,89 @@ func _run_checks() -> void:
 	_assert(player.current_state == EevoPlayer.MoveState.JELLY and player.velocity.x < -6.0 and player.velocity.y < -6.0, "D-76 F7: down-left jelly boost must propel (-X,-Y) (state=%s, vel=%s)" % [str(player.current_state), str(player.velocity)])
 	Input.action_release(&"jump_glide")
 
+	# 12. D-79：F7 0.0g 大气双态水母与张伞刹车（有空气按住 A 快刹车 vs 松开低阻远滑；真空水母失效、低阻滑行仅靠 RB 喷气）
+	_clear_inputs()
+	boss._enter_state(BossBilliards.BossState.DORMANT, 0.0)
+	player.set_in_vacuum(false)
+	var d79_origin := Vector3(-8.0, 11.2, 0.0)
+
+	# 12a. 先将瓷铃铛朝右 (+X)
+	player.reset_for_playground(d79_origin)
+	player.gravity_strength = 0.0
+	player.gravity_dir = Vector3.ZERO
+	Input.action_press(&"move_right")
+	for _i in range(18):
+		await physics_frame
+	Input.action_release(&"move_right")
+
+	# 松开 A 收伞滑行 0.55s（第 20 帧 ≈ 0.35s 采速）
+	player.global_position = d79_origin
+	player.velocity = Vector3.ZERO
+	player.normal_energy = 100.0
+	await physics_frame
+	Input.action_press(&"jump_glide")
+	await physics_frame
+	Input.action_release(&"jump_glide")
+	var coast_vx_035: float = 0.0
+	for _i in range(32):
+		await physics_frame
+		if _i == 19:
+			coast_vx_035 = player.velocity.x
+	var coast_dist: float = player.global_position.x - d79_origin.x
+	_assert(coast_vx_035 > 8.5, "D-79 F7 coast: releasing A must keep high speed at 0.35s (vx=%.2f)" % coast_vx_035)
+
+	# 持续按住 A 张伞刹车 0.55s（GLIDE + 0.35s < 3.5 m/s）
+	player.global_position = d79_origin
+	player.velocity = Vector3.ZERO
+	player.normal_energy = 100.0
+	await physics_frame
+	Input.action_press(&"jump_glide")
+	await physics_frame
+	var brake_vx_035: float = 0.0
+	for _i in range(32):
+		await physics_frame
+		if _i == 19:
+			brake_vx_035 = player.velocity.x
+			_assert(player.current_state == EevoPlayer.MoveState.GLIDE, "D-79 F7 brake: holding A in 0g air must enter GLIDE umbrella brake")
+	var brake_dist: float = player.global_position.x - d79_origin.x
+	Input.action_release(&"jump_glide")
+	_assert(brake_vx_035 < 3.5, "D-79 F7 brake: holding A for 0.35s must brake below 3.5 m/s (got %.2f)" % brake_vx_035)
+	_assert(coast_dist > brake_dist * 2.0, "D-79 F7: coast dist (%.2f) must be > 2x brake dist (%.2f)" % [coast_dist, brake_dist])
+
+	# 12b. 真空态：水母推进失效不扣蓝，按住 A 不刹车，RB 喷气正常推进
+	var d79_f7_msgs: Array[String] = []
+	var d79_f7_fb := func(msg: String, _c: Color) -> void: d79_f7_msgs.append(msg)
+	player.state_feedback.connect(d79_f7_fb)
+	player.set_in_vacuum(true)
+	player.global_position = d79_origin
+	player.velocity = Vector3.ZERO
+	player.normal_energy = 80.0
+	player._energy_regen_delay = 10.0
+	await physics_frame
+	Input.action_press(&"jump_glide")
+	await physics_frame
+	_assert(player.current_state != EevoPlayer.MoveState.JELLY and player.velocity.length() < 0.1, "D-79 F7 vacuum: A must NOT propel in vacuum (vel=%s)" % str(player.velocity))
+	_assert(is_equal_approx(player.normal_energy, 80.0), "D-79 F7 vacuum: failed jelly must NOT spend energy (got %.2f)" % player.normal_energy)
+	_assert(d79_f7_msgs.any(func(m: String) -> bool: return m.contains("真空中无空气")), "D-79 F7 vacuum: must emit vacuum hint")
+
+	player.velocity = Vector3(10.0, 0.0, 0.0)
+	for _i in range(21):
+		await physics_frame
+	_assert(player.velocity.x > 9.0, "D-79 F7 vacuum: holding A must NOT brake in vacuum (vx=%.2f)" % player.velocity.x)
+	Input.action_release(&"jump_glide")
+
+	player.global_position = d79_origin
+	player.velocity = Vector3.ZERO
+	player.normal_energy = 100.0
+	Input.action_press(&"move_right")
+	Input.action_press(&"dash_jet")
+	await physics_frame
+	_assert(player.velocity.x > 16.0, "D-79 F7 vacuum: RB jet must still propel in 0g vacuum (vel=%s)" % str(player.velocity))
+	Input.action_release(&"dash_jet")
+	Input.action_release(&"move_right")
+	player.state_feedback.disconnect(d79_f7_fb)
+	player.set_in_vacuum(false)
+
 	Engine.time_scale = 1.0
 	_clear_inputs()
 	await create_timer(0.08, true, false, true).timeout

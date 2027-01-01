@@ -33,10 +33,15 @@ const MAX_NORMAL_ENERGY: float = 100.0
 @export var zero_g_accel: float = 26.0
 @export var zero_g_decel: float = 18.0
 @export var zero_g_boost_speed: float = 18.5
-# D-76：0.0g 铃铛平滑转向与水母脉冲柔和空间阻尼（3D XY 平面正上方为 (0, +1)，注意勿用 2D 的 Vector2.UP=(0,-1)！）
+# D-76 / D-79：0.0g 铃铛平滑转向与大气双态水母/张伞刹车参数（3D XY 平面正上方为 (0, +1)，注意勿用 2D 的 Vector2.UP=(0,-1)！）
 const ZERO_G_UP := Vector2(0.0, 1.0)
 const ZERO_G_AIM_TURN_SPEED: float = 16.0
-const ZERO_G_JELLY_DAMP: float = 5.0
+const ZERO_G_AIR_BRAKE_DECEL: float = 28.0 # 有空气 0g 按住 A 张伞高阻力快刹车（0.35s 内 11.2 -> ~1.9 m/s）
+const ZERO_G_AIR_COAST_DECEL: float = 2.4 # 有空气 0g 松开 A 收伞极低阻力远滑（滑停 ~26m）
+const ZERO_G_VACUUM_DAMP: float = 0.5 # 真空 0g 近乎惯性的极低漂浮微阻尼
+
+# D-79：真空标志（默认 false = 有空气增压态；兼容外部 air_zone.gd 调用 set_in_vacuum）
+@export var in_vacuum: bool = false
 
 # D-36：百分比静止回能（默认 5.0s 从 0% 回满 100%，即 20%/s）
 @export var max_normal_energy: float = MAX_NORMAL_ENERGY
@@ -542,7 +547,7 @@ func _physics_process(delta: float) -> void:
 		if _dash_timer <= 0.0:
 			velocity *= 0.58 if not is_in_zero_g else 0.72
 	elif is_in_zero_g:
-		_process_zero_g(delta, aim_world, screen_right, screen_up, just_jump, can_use_energy)
+		_process_zero_g(delta, aim_world, screen_right, screen_up, just_jump and not block_jump, holding_jump and not block_jump, can_use_energy)
 	elif want_iron_ball:
 		if current_state != MoveState.IRON_BALL:
 			_enter_iron_ball()
@@ -673,11 +678,35 @@ func _update_zero_g_aim(delta: float, raw_aim: Vector2) -> void:
 	_zero_g_aim_dir = Vector2(cos(next_ang), sin(next_ang)).normalized()
 
 
-func _process_zero_g(delta: float, aim_world: Vector3, screen_right: Vector3, screen_up: Vector3, just_jump: bool, can_use_energy: bool) -> void:
+## D-79：切换当前是否处于真空环境（供大气分区或测试场景调用）
+func set_in_vacuum(vacuum: bool) -> void:
+	in_vacuum = vacuum
+
+
+## D-76 / D-79：0.0g 失重双态物理
+## - 有空气（not in_vacuum）：点按 A 水母沿铃铛朝向推进；按住 A 张伞高阻力快刹车；松开 A 收伞低阻力远滑
+## - 真空（in_vacuum）：水母失效不扣蓝，按住/松开 A 均保持极低漂浮阻力，只能靠 RB 喷气或外力前进
+func _process_zero_g(
+	delta: float,
+	aim_world: Vector3,
+	screen_right: Vector3,
+	screen_up: Vector3,
+	just_jump: bool,
+	holding_jump: bool,
+	can_use_energy: bool
+) -> void:
 	_apply_collider_mode(false)
 	floor_snap_length = 0.0
 
-	# D-76：0.0g 下按 A/Space 沿瓷铃铛当前朝向 360° 注入水母推进速度（耗能与常态水母一致）
+	if in_vacuum:
+		if just_jump:
+			state_feedback.emit("真空中无空气，水母无法推进（请用 RB 喷气）", Color(0.84, 0.88, 0.96))
+		_jelly_pulse_timer = 0.0
+		current_state = MoveState.ZERO_G_DRIFT
+		velocity = velocity.move_toward(Vector3.ZERO, ZERO_G_VACUUM_DAMP * delta)
+		return
+
+	# 点按 A / Space：沿瓷铃铛朝向 360° 注入水母推进速度（初帧直接 return，不被同帧张伞刹车吃掉）
 	if just_jump and can_use_energy:
 		if _spend_energy(jelly_cost):
 			var thrust_world: Vector3 = (screen_right * _zero_g_aim_dir.x + screen_up * _zero_g_aim_dir.y).normalized()
@@ -686,22 +715,23 @@ func _process_zero_g(delta: float, aim_world: Vector3, screen_right: Vector3, sc
 			current_state = MoveState.JELLY
 			if _jelly_ring != null:
 				_jelly_ring.visible = true
-			state_feedback.emit("0g 水母推进！随铃铛指向 360° 喷游", Color(0.54, 0.92, 0.96))
+			state_feedback.emit("0g 水母推进！按住 A 张伞刹车 · 松开远滑", Color(0.54, 0.92, 0.96))
 			return
 
-	# 水母推进脉冲期间保留完整 360° 喷游初速，仅施加柔和空间阻尼
-	if _jelly_pulse_timer > 0.0:
-		current_state = MoveState.JELLY
-		velocity = velocity.move_toward(Vector3.ZERO, ZERO_G_JELLY_DAMP * delta)
+	# 持续按住 A / Space（非推进初帧）：张开伞灯兜风快刹车（0 耗蓝防止失重刹不住）
+	if holding_jump:
+		_jelly_pulse_timer = 0.0
+		current_state = MoveState.GLIDE
+		velocity = velocity.move_toward(Vector3.ZERO, ZERO_G_AIR_BRAKE_DECEL * delta)
 		return
 
-	current_state = MoveState.ZERO_G_DRIFT
-	if aim_world.length_squared() > 0.01:
+	# 松开 A / Space：收拢伞灯，极低阻力远滑（低速时仍允许轻推方向键微漂）
+	current_state = MoveState.JELLY if _jelly_pulse_timer > 0.0 else MoveState.ZERO_G_DRIFT
+	if aim_world.length_squared() > 0.01 and velocity.length() <= zero_g_drift_speed:
 		var target_vel: Vector3 = aim_world.normalized() * zero_g_drift_speed
 		velocity = velocity.move_toward(target_vel, zero_g_accel * delta)
 	else:
-		# 松键后平滑减速停稳，方便玩家在 0g 空中触发静止回蓝（D-35）
-		velocity = velocity.move_toward(Vector3.ZERO, zero_g_decel * delta)
+		velocity = velocity.move_toward(Vector3.ZERO, ZERO_G_AIR_COAST_DECEL * delta)
 
 
 func _process_gravity_normal(
@@ -916,7 +946,7 @@ func stop_chime(by_mute: bool) -> void:
 		state_feedback.emit("哑钟掐停！", Color(0.96, 0.78, 0.34))
 
 
-## D-35 / D-36：静止按百分比自动回能（在 0g 空中无输入且静止悬停也可自动回复！）
+## D-35 / D-36 / D-78：未力竭时静止按百分比回能；一旦进入力竭态，无论是否移动/漂浮均立刻自动按百分比回满至 100%
 func _handle_energy_regen(delta: float, move_x: float, raw_aim: Vector2) -> void:
 	var has_move_input: bool = absf(move_x) > 0.05 or (is_in_zero_g and raw_aim.length_squared() > 0.0025)
 	var grounded_ok: bool = is_in_zero_g or is_on_floor()
@@ -928,7 +958,8 @@ func _handle_energy_regen(delta: float, move_x: float, raw_aim: Vector2) -> void
 		and _dash_timer <= 0.0
 	)
 
-	if _energy_regen_delay <= 0.0 and is_stationary and normal_energy < max_normal_energy:
+	var can_regen: bool = energy_exhausted or (_energy_regen_delay <= 0.0 and is_stationary)
+	if can_regen and (normal_energy < max_normal_energy or energy_exhausted):
 		is_regenerating = true
 		var rate: float = maxf(1.0, max_normal_energy) / maxf(0.15, base_regen_duration * regen_duration_multiplier)
 		normal_energy = minf(max_normal_energy, normal_energy + rate * delta)
@@ -950,7 +981,7 @@ func _enter_exhausted_state() -> void:
 	energy_exhausted = true
 	_parry_window_timer = 0.0
 	_dash_timer = 0.0
-	state_feedback.emit("能量力竭！静止回满 100% 后才可再用技能", Color(0.95, 0.42, 0.36))
+	state_feedback.emit("能量力竭！自动回满 100% 后恢复技能", Color(0.95, 0.42, 0.36))
 
 
 func _spend_energy(cost: float) -> bool:
@@ -1019,7 +1050,7 @@ func get_state_label_text() -> String:
 	var label_text: String = ""
 	match current_state:
 		MoveState.GLIDE:
-			label_text = "开伞漂浮（耗能）"
+			label_text = "0g 张伞刹车（松开 A 滑行）" if is_in_zero_g else "开伞漂浮（耗能）"
 		MoveState.JELLY:
 			label_text = "水母上冲"
 		MoveState.BELL_TUCK:
@@ -1043,7 +1074,7 @@ func get_state_label_text() -> String:
 			else:
 				label_text = "待机"
 	if energy_exhausted:
-		label_text += " · 力竭锁定"
+		label_text += " · 力竭自动回满中"
 	elif is_regenerating:
 		label_text += " · 静止回能中"
 	return label_text
@@ -1106,12 +1137,15 @@ func _update_visuals(delta: float) -> void:
 			_scarf_wing_l.scale = Vector3.ONE
 			_scarf_wing_r.scale = Vector3.ONE
 
-	# 缩钟压低护身 + 0.0g 下瓷铃铛平滑朝向摇杆（UP=0, RIGHT=-PI/2, LEFT=+PI/2, DOWN=PI）；有重力平滑立正
+	# 缩钟压低护身 + 开伞张灯 + 0.0g 下瓷铃铛平滑朝向摇杆（UP=0, RIGHT=-PI/2, LEFT=+PI/2, DOWN=PI）；有重力平滑立正
+	if _bell_head != null:
+		var target_bell_scale: Vector3 = Vector3(1.42, 0.76, 1.42) if current_state == MoveState.GLIDE else Vector3.ONE
+		_bell_head.scale = _bell_head.scale.lerp(target_bell_scale, minf(1.0, delta * 18.0))
 	if _normal_rig != null:
 		var target_scale_y: float = 0.72 if is_tuck_only else (0.78 if dash_parry_glow else 1.0)
 		_normal_rig.scale.y = move_toward(_normal_rig.scale.y, target_scale_y, delta * 9.0)
 		var target_rig_rot: float = 0.0
-		if is_in_zero_g and (current_state == MoveState.NORMAL or current_state == MoveState.ZERO_G_DRIFT or current_state == MoveState.JELLY):
+		if is_in_zero_g and (current_state == MoveState.NORMAL or current_state == MoveState.ZERO_G_DRIFT or current_state == MoveState.JELLY or current_state == MoveState.GLIDE):
 			target_rig_rot = atan2(-_zero_g_aim_dir.x, _zero_g_aim_dir.y)
 		_normal_rig.rotation.z = lerp_angle(_normal_rig.rotation.z, target_rig_rot, minf(1.0, delta * 18.0))
 	var hide_limbs_in_tuck: bool = is_tuck_only and in_parry_tuck
