@@ -25,7 +25,10 @@ signal slots_changed(slots_copy: Array, reject_active: bool, reject_time_left: f
 signal core_eject_requested(core_kind: int, origin: Vector3, launch_vel: Vector3)
 signal cannon_orb_requested(origin: Vector3, vel: Vector3)
 signal slag_wave_requested(origin: Vector3, dir_x: float)
-signal triple_same_triggered(core_kind: int, clamp_damage: int)
+signal dual_slag_wave_requested(origin: Vector3)
+signal triple_same_triggered(core_kind: int, clamp_damage: int, defer_for_phase: bool)
+signal swallow_intercept_triple_triggered(core_kind: int)
+signal clamp_window_started(duration: float)
 signal rising_chain_triggered()
 signal mismatch_resolved(origin: Vector3)
 signal slot_3_rejected(core_kind: int, origin: Vector3)
@@ -58,6 +61,7 @@ const SWALLOW_ORB_DAMAGE: int = 4
 const MISMATCH_DAMAGE: int = 2
 const RISING_CHAIN_DAMAGE: int = 12
 const TRIPLE_BLAST_DAMAGE: int = 14
+const TRIPLE_INTERCEPT_BONUS_DMG: int = 2
 const CLAMP_DAMAGE_P1: int = 6
 const CLAMP_DAMAGE_P2: int = 10
 const PRESSURE_RUPTURE_DAMAGE: int = 6
@@ -138,6 +142,7 @@ var cores_shaken_count: int = 0
 var slots_rejected_count: int = 0
 var rising_chains_count: int = 0
 var triple_sames_count: int = 0
+var swallow_intercepts_count: int = 0
 var mismatches_count: int = 0
 var pressure_ruptures_count: int = 0
 var lt_wild_injects_count: int = 0
@@ -159,12 +164,15 @@ var _eject_shots_left: int = 0
 var _eject_shot_cd: float = 0.0
 var _dual_barrel_toggle: int = 0
 var _cannon_use_slag_wave: bool = false
+var _cannon_shots_left: int = 0
+var _cannon_shot_cd: float = 0.0
 var _next_wild_cd: int = 2
 var _anim_time: float = 0.0
 var _drum_spin_angle: float = 0.0
 var _drum_spin_speed: float = 0.65
 var _pending_clamp_after_phase: bool = false
 var _pending_clamp_dmg: int = 0
+var _marble_timer: float = 3.2
 
 # 几何视觉部件
 var _visual_root: Node3D
@@ -176,10 +184,15 @@ var _dark_iron_mat: StandardMaterial3D
 var _firebox_mat: StandardMaterial3D
 var _funnel_glow_mat: StandardMaterial3D
 var _cannon_pivot: Node3D
+var _cannon_glow_mat: StandardMaterial3D
+var _pressure_gauge_needle: Node3D
 var _laser_beam: MeshInstance3D
 var _laser_mat: StandardMaterial3D
 var _slot_window_mats: Array[StandardMaterial3D] = []
 var _slot_core_holders: Array[Node3D] = []
+var _slot_hint_label: Label3D
+var _slot_hint_ring: MeshInstance3D
+var _slot_hint_mat: StandardMaterial3D
 var _slot_reject_bar: MeshInstance3D
 var _slot_reject_label: Label3D
 var _armor_halo: MeshInstance3D
@@ -460,6 +473,78 @@ func _build_visuals() -> void:
 		rib.set_surface_override_material(0, _dark_iron_mat)
 		_drum_pivot.add_child(rib)
 
+	# 鼓身工业铆钉凸块（增强旋转可读性与铸铁质感）
+	for ring_x in [-1.02, 0.0, 1.02]:
+		for k in range(6):
+			var ang: float = float(k) * TAU / 6.0
+			var bolt := MeshInstance3D.new()
+			var bm := BoxMesh.new()
+			bm.size = Vector3(0.14, 0.14, 0.14)
+			bolt.mesh = bm
+			bolt.position = Vector3(ring_x, cos(ang) * 1.13, sin(ang) * 1.13)
+			bolt.set_surface_override_material(0, _dark_iron_mat)
+			_drum_pivot.add_child(bolt)
+
+	# 顶部双排汽铜烟囱（强化熔炉剪影）
+	for cx in [-1.25, 1.48]:
+		var chim := MeshInstance3D.new()
+		var cm := CylinderMesh.new()
+		cm.top_radius = 0.18
+		cm.bottom_radius = 0.24
+		cm.height = 0.92
+		chim.mesh = cm
+		chim.position = Vector3(cx, 3.04, -0.45)
+		chim.set_surface_override_material(0, _dark_iron_mat)
+		_body_pivot.add_child(chim)
+		var collar := MeshInstance3D.new()
+		var clm := TorusMesh.new()
+		clm.inner_radius = 0.16
+		clm.outer_radius = 0.26
+		collar.mesh = clm
+		collar.rotation = Vector3(PI * 0.5, 0.0, 0.0)
+		collar.position = Vector3(cx, 3.44, -0.45)
+		collar.set_surface_override_material(0, _brass_mat)
+		_body_pivot.add_child(collar)
+
+	# 炉顶黄铜压力表（表针随装槽数量与 P2 阶段偏转，身体即 UI）
+	var gauge_back := MeshInstance3D.new()
+	var gbm := CylinderMesh.new()
+	gbm.top_radius = 0.36
+	gbm.bottom_radius = 0.36
+	gbm.height = 0.14
+	gauge_back.mesh = gbm
+	gauge_back.rotation = Vector3(PI * 0.5, 0.0, 0.0)
+	gauge_back.position = Vector3(-0.96, 2.74, 1.18)
+	gauge_back.set_surface_override_material(0, _brass_mat)
+	_body_pivot.add_child(gauge_back)
+
+	var gauge_face := MeshInstance3D.new()
+	var gfm := CylinderMesh.new()
+	gfm.top_radius = 0.29
+	gfm.bottom_radius = 0.29
+	gfm.height = 0.16
+	gauge_face.mesh = gfm
+	gauge_face.rotation = Vector3(PI * 0.5, 0.0, 0.0)
+	gauge_face.position = Vector3(-0.96, 2.74, 1.19)
+	gauge_face.set_surface_override_material(0, _porcelain_mat)
+	_body_pivot.add_child(gauge_face)
+
+	_pressure_gauge_needle = Node3D.new()
+	_pressure_gauge_needle.position = Vector3(-0.96, 2.74, 1.29)
+	_body_pivot.add_child(_pressure_gauge_needle)
+	var needle := MeshInstance3D.new()
+	var nm := BoxMesh.new()
+	nm.size = Vector3(0.05, 0.24, 0.04)
+	needle.mesh = nm
+	needle.position = Vector3(0.0, 0.10, 0.0)
+	var nmat := StandardMaterial3D.new()
+	nmat.albedo_color = Color(0.95, 0.22, 0.12)
+	nmat.emission_enabled = true
+	nmat.emission = Color(1.0, 0.28, 0.14)
+	nmat.emission_energy_multiplier = 1.4
+	needle.set_surface_override_material(0, nmat)
+	_pressure_gauge_needle.add_child(needle)
+
 	# 左侧白瓷/黄铜进料漏斗（引导玩家吞芯或抽芯投炉）
 	var funnel_neck := MeshInstance3D.new()
 	var fnm := CylinderMesh.new()
@@ -485,26 +570,26 @@ func _build_visuals() -> void:
 	funnel_rim.set_surface_override_material(0, _funnel_glow_mat)
 	_body_pivot.add_child(funnel_rim)
 
-	# 右侧排渣泄压阀端盖
+	# 右侧辅助进料漏斗环（玩家绕到右侧也可直觉投炉）
 	var end_cap := MeshInstance3D.new()
 	var ecm := CylinderMesh.new()
-	ecm.top_radius = 0.72
-	ecm.bottom_radius = 1.05
-	ecm.height = 0.62
-	ecm.radial_segments = 16
+	ecm.top_radius = 0.58
+	ecm.bottom_radius = 0.98
+	ecm.height = 0.78
+	ecm.radial_segments = 18
 	end_cap.mesh = ecm
-	end_cap.rotation = Vector3(0.0, 0.0, -PI * 0.5)
-	end_cap.position = Vector3(2.02, 1.78, 0.0)
-	end_cap.set_surface_override_material(0, _dark_iron_mat)
+	end_cap.rotation = Vector3(0.0, 0.0, PI * 0.5)
+	end_cap.position = Vector3(2.08, 1.78, 0.0)
+	end_cap.set_surface_override_material(0, _porcelain_mat)
 	_body_pivot.add_child(end_cap)
 
 	var valve_wheel := MeshInstance3D.new()
 	var vwm := TorusMesh.new()
-	vwm.inner_radius = 0.34
-	vwm.outer_radius = 0.44
+	vwm.inner_radius = 0.68
+	vwm.outer_radius = 0.86
 	valve_wheel.mesh = vwm
 	valve_wheel.rotation = Vector3(0.0, PI * 0.5, 0.0)
-	valve_wheel.position = Vector3(2.38, 1.78, 0.0)
+	valve_wheel.position = Vector3(2.44, 1.78, 0.0)
 	valve_wheel.set_surface_override_material(0, _funnel_glow_mat)
 	_body_pivot.add_child(valve_wheel)
 
@@ -534,6 +619,13 @@ func _build_visuals() -> void:
 	barrel.set_surface_override_material(0, _porcelain_mat)
 	_cannon_pivot.add_child(barrel)
 
+	_cannon_glow_mat = StandardMaterial3D.new()
+	_cannon_glow_mat.albedo_color = Color(0.84, 0.62, 0.24)
+	_cannon_glow_mat.metallic = 0.78
+	_cannon_glow_mat.roughness = 0.28
+	_cannon_glow_mat.emission_enabled = false
+	_cannon_glow_mat.emission = Color(1.0, 0.56, 0.14)
+
 	var muzzle := MeshInstance3D.new()
 	var mzm := TorusMesh.new()
 	mzm.inner_radius = 0.22
@@ -541,7 +633,7 @@ func _build_visuals() -> void:
 	muzzle.mesh = mzm
 	muzzle.rotation = Vector3(0.0, PI * 0.5, 0.0)
 	muzzle.position = Vector3(-1.42, 0.16, 0.0)
-	muzzle.set_surface_override_material(0, _brass_mat)
+	muzzle.set_surface_override_material(0, _cannon_glow_mat)
 	_cannon_pivot.add_child(muzzle)
 
 	# 正面 3 口纵向发光玻璃槽窗（始终面向观众 Z+，清晰显示当前已装填的几何燃料芯）
@@ -552,6 +644,27 @@ func _build_visuals() -> void:
 	window_frame.position = Vector3(0.0, 1.78, 1.12)
 	window_frame.set_surface_override_material(0, _dark_iron_mat)
 	_body_pivot.add_child(window_frame)
+
+	for bar_y in [1.19, 2.37]:
+		var trim := MeshInstance3D.new()
+		var trm := BoxMesh.new()
+		trm.size = Vector3(3.26, 0.10, 0.28)
+		trim.mesh = trm
+		trim.position = Vector3(0.0, bar_y, 1.15)
+		trim.set_surface_override_material(0, _brass_mat)
+		_body_pivot.add_child(trim)
+
+	# 槽下短导流铜管（视觉表达三槽汇聚进底部燃烧膛）
+	for sx_pipe in [-0.96, 0.0, 0.96]:
+		var pipe := MeshInstance3D.new()
+		var pipem := CylinderMesh.new()
+		pipem.top_radius = 0.10
+		pipem.bottom_radius = 0.10
+		pipem.height = 0.50
+		pipe.mesh = pipem
+		pipe.position = Vector3(sx_pipe, 0.94, 1.05)
+		pipe.set_surface_override_material(0, _brass_mat)
+		_body_pivot.add_child(pipe)
 
 	_slot_window_mats.clear()
 	_slot_core_holders.clear()
@@ -579,6 +692,38 @@ func _build_visuals() -> void:
 		holder.position = Vector3(sx, 1.78, 1.38)
 		_body_pivot.add_child(holder)
 		_slot_core_holders.append(holder)
+
+	# 第 3 槽“就差 1 颗！”共振提示圈 + 极简汉字标签（身体即 UI，仅已装 2 枚时亮起）
+	_slot_hint_mat = StandardMaterial3D.new()
+	_slot_hint_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	_slot_hint_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	_slot_hint_mat.albedo_color = Color(1.0, 0.86, 0.26, 0.92)
+	_slot_hint_ring = MeshInstance3D.new()
+	var srm := TorusMesh.new()
+	srm.inner_radius = 0.40
+	srm.outer_radius = 0.49
+	srm.rings = 24
+	srm.ring_segments = 8
+	_slot_hint_ring.mesh = srm
+	_slot_hint_ring.rotation = Vector3(PI * 0.5, 0.0, 0.0)
+	_slot_hint_ring.position = Vector3(0.96, 1.78, 1.38)
+	_slot_hint_ring.set_surface_override_material(0, _slot_hint_mat)
+	_slot_hint_ring.visible = false
+	_body_pivot.add_child(_slot_hint_ring)
+
+	_slot_hint_label = Label3D.new()
+	_slot_hint_label.position = Vector3(0.96, 2.58, 1.48)
+	_slot_hint_label.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+	_slot_hint_label.no_depth_test = true
+	_slot_hint_label.font = _sys_font
+	_slot_hint_label.font_size = 22
+	_slot_hint_label.pixel_size = 0.0105
+	_slot_hint_label.outline_size = 6
+	_slot_hint_label.outline_modulate = Color(0.05, 0.04, 0.03, 0.95)
+	_slot_hint_label.modulate = Color(1.0, 0.88, 0.34)
+	_slot_hint_label.text = ""
+	_slot_hint_label.visible = false
+	_body_pivot.add_child(_slot_hint_label)
 
 	# 第 3 槽退货倒计时条（平时隐藏）
 	_slot_reject_bar = MeshInstance3D.new()
@@ -694,10 +839,13 @@ func reset_boss(start_pos: Vector3) -> void:
 	_eject_shot_cd = 0.0
 	_dual_barrel_toggle = 0
 	_cannon_use_slag_wave = false
+	_cannon_shots_left = 0
+	_cannon_shot_cd = 0.0
 	_next_wild_cd = 2
 	_drum_spin_speed = 0.65
 	_pending_clamp_after_phase = false
 	_pending_clamp_dmg = 0
+	_marble_timer = 3.2
 
 	slots.clear()
 	slot_reject_active = false
@@ -710,6 +858,7 @@ func reset_boss(start_pos: Vector3) -> void:
 	slots_rejected_count = 0
 	rising_chains_count = 0
 	triple_sames_count = 0
+	swallow_intercepts_count = 0
 	mismatches_count = 0
 	pressure_ruptures_count = 0
 	lt_wild_injects_count = 0
@@ -727,8 +876,14 @@ func reset_boss(start_pos: Vector3) -> void:
 		_laser_beam.visible = false
 	if _armor_halo != null:
 		_armor_halo.visible = false
+	if _slot_hint_ring != null:
+		_slot_hint_ring.visible = false
+	if _slot_hint_label != null:
+		_slot_hint_label.visible = false
 	if _status_label != null:
 		_status_label.text = ""
+	if _cannon_glow_mat != null:
+		_cannon_glow_mat.emission_enabled = false
 
 	_apply_phase_visuals()
 	_refresh_slot_visuals()
@@ -789,7 +944,7 @@ func _physics_process(delta: float) -> void:
 	if stun_timer > 0.0:
 		stun_timer = maxf(0.0, stun_timer - delta)
 
-	if not is_on_floor():
+	if not is_on_floor() and arena_gravity > 0.05:
 		velocity.y -= arena_gravity * delta
 	else:
 		velocity.y = 0.0
@@ -799,11 +954,19 @@ func _physics_process(delta: float) -> void:
 	move_and_slide()
 	global_position.x = clampf(global_position.x, RAIL_MIN_X, RAIL_MAX_X)
 	global_position.z = 0.0
-	if global_position.y < 0.0:
+	if global_position.y < 0.0 or arena_gravity <= 0.05:
 		global_position.y = 0.0
 		velocity.y = 0.0
 
 	_update_visuals(delta)
+
+
+func _player_side() -> float:
+	if _player_ref != null and is_instance_valid(_player_ref):
+		var dx: float = _player_ref.global_position.x - global_position.x
+		if absf(dx) > 0.35:
+			return 1.0 if dx > 0.0 else -1.0
+	return -1.0
 
 
 func _update_state_machine(delta: float) -> void:
@@ -813,6 +976,10 @@ func _update_state_machine(delta: float) -> void:
 		BossState.DEFEATED:
 			velocity.x = move_toward(velocity.x, 0.0, 22.0 * delta)
 			_drum_spin_speed = move_toward(_drum_spin_speed, 0.0, 1.5 * delta)
+			_marble_timer -= delta
+			if _marble_timer <= 0.0:
+				_marble_timer = 4.6
+				_emit_victory_glass_bead()
 		BossState.PHASE_TRANSITION:
 			velocity.x = move_toward(velocity.x, 0.0, 26.0 * delta)
 			_state_timer -= delta
@@ -830,6 +997,7 @@ func _update_state_machine(delta: float) -> void:
 			is_parryable = false
 			attack_weight = &"light"
 			if clamp_vulnerable_timer <= 0.0:
+				stun_timer = 0.0
 				_enter_state(BossState.IDLE_ROLL, IDLE_DUR_P2 if phase == 2 else IDLE_DUR_P1)
 		BossState.STUNNED:
 			velocity.x = move_toward(velocity.x, 0.0, 18.0 * delta)
@@ -871,12 +1039,22 @@ func _update_state_machine(delta: float) -> void:
 					_enter_state(BossState.IDLE_ROLL, IDLE_DUR_P2 if phase == 2 else IDLE_DUR_P1)
 		BossState.CANNON_WINDUP:
 			velocity.x = move_toward(velocity.x, 0.0, 20.0 * delta)
-			is_telegraphing = true
-			_state_timer -= delta
-			if _state_timer <= 0.0:
-				is_telegraphing = false
-				_fire_top_cannon()
-				_enter_state(BossState.IDLE_ROLL, IDLE_DUR_P2 if phase == 2 else IDLE_DUR_P1)
+			# 顶部炮口不是近战攻击：严禁置 is_telegraphing=true，避免 LB 隔空误触发近战弹反！
+			is_telegraphing = false
+			if _cannon_shots_left > 0:
+				_cannon_shot_cd -= delta
+				if _cannon_shot_cd <= 0.0:
+					_fire_thermal_orb_shot()
+					_cannon_shots_left -= 1
+					_cannon_shot_cd = 0.28
+				if _cannon_shots_left <= 0:
+					_enter_state(BossState.IDLE_ROLL, IDLE_DUR_P2 if phase == 2 else IDLE_DUR_P1)
+			else:
+				_state_timer -= delta
+				if _state_timer <= 0.0:
+					_fire_top_cannon()
+					if _cannon_shots_left <= 0:
+						_enter_state(BossState.IDLE_ROLL, IDLE_DUR_P2 if phase == 2 else IDLE_DUR_P1)
 		BossState.PRESSURE_LASER:
 			velocity.x = move_toward(velocity.x, 0.0, 28.0 * delta)
 			is_telegraphing = true
@@ -913,16 +1091,18 @@ func _enter_state(new_state: BossState, dur: float) -> void:
 	else:
 		is_parryable = false
 		attack_weight = &"light"
-		is_telegraphing = (new_state == BossState.CANNON_WINDUP)
+		is_telegraphing = false
 	if new_state == BossState.PRESSURE_LASER:
 		_update_facing_to_player()
-		boss_feedback.emit("红激光高压送料冲锋！用 B+LB 震裂泄压阀喷出 3 颗互补新芯！", Color(1.0, 0.42, 0.26))
+		boss_feedback.emit("红激光重冲！B+LB 震裂泄压阀喷出 3 颗互补新芯！", Color(1.0, 0.42, 0.26))
 		if audio_chime != null:
 			audio_chime.play_beetle_bell_ring()
 	elif new_state == BossState.EJECT_WINDUP:
 		if audio_chime != null:
 			audio_chime.play_beetle_steam_chug()
 	elif new_state == BossState.CANNON_WINDUP:
+		_cannon_shots_left = 0
+		_cannon_shot_cd = 0.0
 		_update_facing_to_player()
 
 
@@ -991,7 +1171,8 @@ func _fire_next_temptation_core() -> void:
 		if absf(dir_x) < 0.1:
 			dir_x = -1.0
 	var spread_spd: float = randf_range(5.2, 10.6) if phase == 1 else randf_range(6.4, 12.2)
-	var launch := Vector3(dir_x * spread_spd, randf_range(7.2, 10.4), 0.0)
+	var arc_y: float = randf_range(7.2, 10.4) if (phase == 1 or (shot_idx % 2 == 0)) else randf_range(10.8, 13.0)
+	var launch := Vector3(dir_x * spread_spd, arc_y, 0.0)
 	cores_ejected_count += 1
 	core_eject_requested.emit(kind, origin, launch)
 	if audio_chime != null:
@@ -999,28 +1180,39 @@ func _fire_next_temptation_core() -> void:
 
 
 func _fire_top_cannon() -> void:
-	var origin: Vector3 = global_position + Vector3(-1.35 if _facing < 0.0 else 1.35, 3.15, 0.0)
 	_cannon_use_slag_wave = not _cannon_use_slag_wave
 	if _cannon_use_slag_wave:
-		slag_wave_requested.emit(Vector3(global_position.x + _facing * 2.2, 0.35, 0.0), _facing)
-		boss_feedback.emit("顶部白瓷炮放出低矮地渣浪（起跳或 LB 弹反！）", Color(1.0, 0.62, 0.24))
+		if phase == 2:
+			dual_slag_wave_requested.emit(Vector3(global_position.x, 0.35, 0.0))
+			boss_feedback.emit("双向地渣浪！不可弹反，按 A 跳躲！", Color(1.0, 0.56, 0.20))
+		else:
+			slag_wave_requested.emit(Vector3(global_position.x + _facing * 2.2, 0.35, 0.0), _facing)
+			boss_feedback.emit("地渣浪！不可弹反，按 A 跳躲！", Color(1.0, 0.56, 0.20))
 		if audio_chime != null:
 			audio_chime.play_beetle_steam_chug()
 	else:
-		var target := Vector3(global_position.x + _facing * 8.0, 1.05, 0.0)
-		if _player_ref != null and is_instance_valid(_player_ref):
-			target = _player_ref.global_position + Vector3(0.0, 0.1, 0.0)
-		var dir: Vector3 = (target - origin)
-		dir.z = 0.0
-		if dir.length_squared() < 0.04:
-			dir = Vector3(_facing, -0.15, 0.0)
-		var spd: float = 9.2 if phase == 2 else 7.6
-		cannon_orb_requested.emit(origin, dir.normalized() * spd)
-		if audio_chime != null:
-			audio_chime.play_cannon_fire()
+		_fire_thermal_orb_shot()
+		if phase == 2:
+			_cannon_shots_left = 1
+			_cannon_shot_cd = 0.28
 
 
-## 零 RNG 等发牌：平砍炉身主动震出 1 枚新鲜几何芯（优先补齐当前槽位需要的形状！）
+func _fire_thermal_orb_shot() -> void:
+	var origin: Vector3 = global_position + Vector3(-1.35 if _facing < 0.0 else 1.35, 3.15, 0.0)
+	var target := Vector3(global_position.x + _facing * 8.0, 1.05, 0.0)
+	if _player_ref != null and is_instance_valid(_player_ref):
+		target = _player_ref.global_position + Vector3(0.0, 0.1, 0.0)
+	var dir: Vector3 = (target - origin)
+	dir.z = 0.0
+	if dir.length_squared() < 0.04:
+		dir = Vector3(_facing, -0.15, 0.0)
+	var spd: float = 9.2 if phase == 2 else 7.6
+	cannon_orb_requested.emit(origin, dir.normalized() * spd)
+	if audio_chime != null:
+		audio_chime.play_cannon_fire()
+
+
+## 零 RNG 等发牌：平砍炉身主动震出 1 枚新鲜几何芯（朝向玩家一侧，优先补齐当前槽位需要！）
 func shake_loose_core(preferred_kind: int = -1) -> int:
 	if is_defeated:
 		return -1
@@ -1033,8 +1225,9 @@ func shake_loose_core(preferred_kind: int = -1) -> int:
 		else:
 			kind = cores_shaken_count % 3
 	cores_shaken_count += 1
-	var origin: Vector3 = global_position + Vector3(-2.35, 2.25, 0.0)
-	var launch := Vector3(randf_range(-8.4, -4.6), randf_range(7.4, 9.6), 0.0)
+	var side: float = _player_side()
+	var origin: Vector3 = global_position + Vector3(2.35 * side, 2.25, 0.0)
+	var launch := Vector3(side * randf_range(4.6, 8.4), randf_range(7.4, 9.6), 0.0)
 	core_eject_requested.emit(kind, origin, launch)
 	if audio_chime != null:
 		audio_chime.play_bumper_pentatonic(get_core_chime_step(kind))
@@ -1042,7 +1235,7 @@ func shake_loose_core(preferred_kind: int = -1) -> int:
 
 
 ## 投喂燃料芯进正面 3 口玻璃槽窗（若第 3 槽正在退货悬停，新芯直接替换第 3 槽！）
-func feed_core(kind: int, bonus_impact_dmg: int = 0) -> StringName:
+func feed_core(kind: int, bonus_impact_dmg: int = 0, is_swallow_intercept: bool = false) -> StringName:
 	if is_defeated or kind < 0 or kind > CORE_WILD_WHITE:
 		return &""
 	last_fed_core_kind = kind
@@ -1071,7 +1264,7 @@ func feed_core(kind: int, bonus_impact_dmg: int = 0) -> StringName:
 
 	var result: StringName = evaluate_slots(slots)
 	if result == &"triple_same":
-		_trigger_triple_same(kind)
+		_trigger_triple_same(kind, is_swallow_intercept)
 		return &"triple_same"
 	elif result == &"rising_chain":
 		_trigger_rising_chain()
@@ -1085,7 +1278,7 @@ func feed_core(kind: int, bonus_impact_dmg: int = 0) -> StringName:
 		return &"mismatch_pending"
 
 
-## 退掉悬停中的第 3 槽杂芯（保留前 2 槽不丢！）
+## 退掉悬停中的第 3 槽杂芯（保留前 2 槽不丢，朝玩家侧抛出！）
 func reject_slot_3() -> int:
 	if not slot_reject_active or slots.size() < 3:
 		return -1
@@ -1095,7 +1288,8 @@ func reject_slot_3() -> int:
 	slots_rejected_count += 1
 	_refresh_slot_visuals()
 	slots_changed.emit(slots.duplicate(), false, 0.0)
-	slot_3_rejected.emit(rejected, global_position + Vector3(-2.3, 2.0, 0.0))
+	var side: float = _player_side()
+	slot_3_rejected.emit(rejected, global_position + Vector3(2.3 * side, 2.0, 0.0))
 	if audio_chime != null:
 		audio_chime.play_iron_clang()
 	boss_feedback.emit("退回第 3 槽【%s】！前 2 槽安全保留！" % get_core_name(rejected), Color(0.46, 0.96, 1.0))
@@ -1110,12 +1304,12 @@ func _resolve_mismatch() -> void:
 	last_combo_kind = &"mismatch"
 	last_combo_damage = MISMATCH_DAMAGE
 	_apply_damage(MISMATCH_DAMAGE, false)
-	mismatch_resolved.emit(global_position + Vector3(-1.8, 2.5, 0.0))
+	mismatch_resolved.emit(global_position + Vector3(1.8 * _player_side(), 2.5, 0.0))
 	_refresh_slot_visuals()
 	slots_changed.emit(slots.duplicate(), false, 0.0)
 	if audio_chime != null:
-		audio_chime.play_hit()
-	boss_feedback.emit("杂芯闷烧 -2 HP（喷黑烟与热渣）", Color(0.82, 0.72, 0.62))
+		audio_chime.play_guard_break_clack()
+	boss_feedback.emit("混烧错配闷烟 -2 HP（喷出地渣浪，请 A 跳躲！）", Color(0.82, 0.72, 0.62))
 
 
 func _trigger_rising_chain() -> void:
@@ -1136,40 +1330,50 @@ func _trigger_rising_chain() -> void:
 	boss_feedback.emit("1-2-3 升阶链！▲+⬢+✦ 稳定轰炸 -12 HP！", Color(1.0, 0.88, 0.28))
 
 
-func _trigger_triple_same(trigger_kind: int) -> void:
+func _trigger_triple_same(trigger_kind: int, is_swallow_intercept: bool = false) -> void:
 	slot_reject_active = false
 	slot_reject_timer = 0.0
 	slots.clear()
 	triple_sames_count += 1
 	var clamp_dmg: int = CLAMP_DAMAGE_P2 if phase == 2 else CLAMP_DAMAGE_P1
-	last_combo_kind = &"triple_same"
-	last_combo_damage = TRIPLE_BLAST_DAMAGE + clamp_dmg
+	var intercept_bonus: int = TRIPLE_INTERCEPT_BONUS_DMG if is_swallow_intercept else 0
+	if is_swallow_intercept:
+		swallow_intercepts_count += 1
+	last_combo_kind = &"triple_same_intercept" if is_swallow_intercept else &"triple_same"
+	last_combo_damage = TRIPLE_BLAST_DAMAGE + intercept_bonus + clamp_dmg
 	var prev_phase: int = phase
-	_apply_damage(TRIPLE_BLAST_DAMAGE, false)
+	_apply_damage(TRIPLE_BLAST_DAMAGE + intercept_bonus, false)
 	_refresh_slot_visuals()
 	slots_changed.emit(slots.duplicate(), false, 0.0)
-	camera_shake_requested.emit(0.62, 0.36)
-	hitstop_requested.emit(0.075)
+	camera_shake_requested.emit(0.76 if is_swallow_intercept else 0.62, 0.42 if is_swallow_intercept else 0.36)
+	hitstop_requested.emit(0.095 if is_swallow_intercept else 0.075)
 	if audio_chime != null:
+		if is_swallow_intercept:
+			audio_chime.play_porcelain_shatter()
+			audio_chime.play_jackpot_chime()
 		audio_chime.play_heavy_clash_boom()
-	triple_same_triggered.emit(trigger_kind, clamp_dmg)
+	var hit_phase_gate: bool = (prev_phase == 1 and phase == 2)
+	triple_same_triggered.emit(trigger_kind, clamp_dmg, hit_phase_gate)
+	if is_swallow_intercept:
+		swallow_intercept_triple_triggered.emit(trigger_kind)
 	if is_defeated:
 		return
-	if prev_phase == 1 and phase == 2:
-		# 半血硬锁转阶段（严守 110 = 55 + 55）：P2 满 55 HP 起步，不扣跨阶段延迟夹伤，仍给足 1.8s 软甲合夹窗！
+	if hit_phase_gate:
+		# 半血硬锁转阶段（严守 110 = 55 + 55）：P2 满 55 HP 起步，不扣跨阶段延迟夹伤；软甲窗与双壁在转阶段结束瞬间同步闭合！
 		_pending_clamp_after_phase = true
 		_pending_clamp_dmg = 0
-		clamp_vulnerable_timer = CLAMP_SOFT_ARMOR_DURATION
-		boss_feedback.emit("三同相过压！炉爆硬锁 55 HP 进入 P2 + 双壁合夹软甲窗！", Color(1.0, 0.86, 0.24))
+		clamp_vulnerable_timer = 0.0
+		boss_feedback.emit("三同相过压！硬锁 55 HP 进 P2，随后双壁合夹开软甲窗！", Color(1.0, 0.86, 0.24))
 	else:
-		apply_clamp_crush(clamp_dmg, CLAMP_SOFT_ARMOR_DURATION)
+		apply_clamp_crush(clamp_dmg, CLAMP_SOFT_ARMOR_DURATION, is_swallow_intercept)
 
 
-## 左右锯齿白瓷安全防爆壁合夹结算（6~10 HP + 1.8s 软甲 3 HP/刀）
-func apply_clamp_crush(clamp_dmg: int, duration: float = CLAMP_SOFT_ARMOR_DURATION) -> void:
+## 左右锯齿白瓷安全防爆壁合夹结算（6~10 HP + 1.8s 软甲 3 HP/刀，期间关接触伤害安心连斩）
+func apply_clamp_crush(clamp_dmg: int, duration: float = CLAMP_SOFT_ARMOR_DURATION, is_swallow_intercept: bool = false) -> void:
 	if is_defeated:
 		return
 	clamp_vulnerable_timer = maxf(clamp_vulnerable_timer, duration)
+	stun_timer = maxf(stun_timer, duration)
 	is_parryable = false
 	attack_weight = &"light"
 	is_telegraphing = false
@@ -1177,8 +1381,11 @@ func apply_clamp_crush(clamp_dmg: int, duration: float = CLAMP_SOFT_ARMOR_DURATI
 	_apply_damage(clamp_dmg, false)
 	if not is_defeated and state != BossState.PHASE_TRANSITION:
 		_enter_state(BossState.CLAMPED, duration)
+	clamp_window_started.emit(duration)
 	camera_shake_requested.emit(0.55, 0.28)
-	if clamp_dmg > 0:
+	if is_swallow_intercept and clamp_dmg > 0:
+		boss_feedback.emit("吞芯截胡爆夹！共 -%d HP（含 +2 截胡暴击）· 软甲 3 伤/刀！" % (TRIPLE_BLAST_DAMAGE + TRIPLE_INTERCEPT_BONUS_DMG + clamp_dmg), Color(0.52, 1.0, 0.96))
+	elif clamp_dmg > 0:
 		boss_feedback.emit("双壁合夹！炉爆+夹伤共 -%d HP · 1.8s 软甲连斩 3 HP/刀！" % (TRIPLE_BLAST_DAMAGE + clamp_dmg), Color(0.42, 0.98, 0.94))
 	else:
 		boss_feedback.emit("双壁合夹！1.8s 软甲连斩 3 HP/刀！", Color(0.42, 0.98, 0.94))
@@ -1265,12 +1472,12 @@ func on_heavy_parried(_from_pos: Vector3, _aim_dir: Vector3) -> void:
 	_apply_damage(PRESSURE_RUPTURE_DAMAGE, false)
 	if not is_defeated and state != BossState.PHASE_TRANSITION:
 		_enter_state(BossState.STUNNED, PRESSURE_STUN_DURATION)
-	pressure_ruptured.emit(global_position + Vector3(-1.4, 2.5, 0.0), comp)
+	pressure_ruptured.emit(global_position + Vector3(1.4 * _player_side(), 2.5, 0.0), comp)
 	camera_shake_requested.emit(0.48, 0.26)
 	hitstop_requested.emit(0.065)
 	if audio_chime != null:
 		audio_chime.play_porcelain_shatter()
-	boss_feedback.emit("B+LB 震裂泄压阀！-6 HP · 喷出 3 颗互补新芯！", Color(1.0, 0.88, 0.28))
+	boss_feedback.emit("重钟震裂泄压阀！-6 HP · 喷出 3 颗互补新芯！", Color(1.0, 0.88, 0.28))
 
 
 func _build_complementary_core_triplet() -> Array[int]:
@@ -1283,6 +1490,14 @@ func _build_complementary_core_triplet() -> Array[int]:
 	if slots.size() == 1 and slots[0] <= 2:
 		var s: int = slots[0]
 		return [s, s, (s + 1) % 3]
+	if slots.size() >= 1 and (slots[0] == CORE_WILD_WHITE or (slots.size() >= 2 and slots[1] == CORE_WILD_WHITE)):
+		var non_wild: int = -1
+		for s_val in slots:
+			if s_val <= 2:
+				non_wild = s_val
+				break
+		if non_wild >= 0:
+			return [non_wild, non_wild, (non_wild + 1) % 3]
 	return [CORE_ORANGE_TRI, CORE_CYAN_HEX, CORE_GOLD_STAR]
 
 
@@ -1320,9 +1535,13 @@ func _enter_defeated() -> void:
 	slot_reject_active = false
 	slot_reject_timer = 0.0
 	clamp_vulnerable_timer = 0.0
+	stun_timer = 0.0
 	velocity = Vector3.ZERO
+	_marble_timer = 2.0
 	_enter_state(BossState.DEFEATED, 99.0)
 	_refresh_slot_visuals()
+	if _cannon_glow_mat != null:
+		_cannon_glow_mat.emission_enabled = false
 	if _firebox_mat != null:
 		_firebox_mat.albedo_color = Color(0.42, 0.90, 0.68)
 		_firebox_mat.emission = Color(0.36, 0.86, 0.62)
@@ -1334,6 +1553,35 @@ func _enter_defeated() -> void:
 		audio_chime.play_beetle_pass_sigh()
 	defeated_signal.emit()
 	boss_feedback.emit("曜枢分选炉停机归位！暖灯亮起 · 按 R 秒重打", Color(0.48, 0.96, 0.70))
+
+
+## 战后暖灯小彩蛋：每隔几秒吐出一颗无害的亮彩玻璃珠（零碰撞，纯粹余温）
+func _emit_victory_glass_bead() -> void:
+	var parent_node: Node = get_parent()
+	if parent_node == null:
+		return
+	var bead := MeshInstance3D.new()
+	var sm := SphereMesh.new()
+	sm.radius = 0.16
+	sm.height = 0.32
+	bead.mesh = sm
+	var col: Color = get_core_color(randi() % 3)
+	var mat := StandardMaterial3D.new()
+	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	mat.albedo_color = Color(col.r, col.g, col.b, 0.9)
+	mat.emission_enabled = true
+	mat.emission = col
+	mat.emission_energy_multiplier = 1.6
+	bead.set_surface_override_material(0, mat)
+	parent_node.add_child(bead)
+	var start_pos: Vector3 = global_position + Vector3(-2.45, 1.80, 0.45)
+	bead.global_position = start_pos
+	var tw := bead.create_tween()
+	tw.set_parallel(true)
+	tw.tween_property(bead, "global_position:x", start_pos.x - randf_range(2.2, 4.0), 1.4).set_trans(Tween.TRANS_LINEAR)
+	tw.tween_property(bead, "global_position:y", 0.18, 1.4).set_trans(Tween.TRANS_BOUNCE).set_ease(Tween.EASE_OUT)
+	tw.tween_property(mat, "albedo_color:a", 0.0, 0.8).set_delay(1.8)
+	tw.chain().tween_callback(bead.queue_free)
 
 
 func _apply_phase_visuals() -> void:
@@ -1365,6 +1613,42 @@ func _refresh_slot_visuals() -> void:
 			glass_mat.emission = Color(0.32, 0.22, 0.10)
 			glass_mat.emission_energy_multiplier = 0.42
 			holder.position.y = 1.78
+	_refresh_slot_hint()
+
+
+## 槽内已装 2 枚且未进退货窗时，仅在炉体第 3 槽本身给出“就差 1 颗！”的共振提示（身体即 UI，不污染全场）
+func _refresh_slot_hint() -> void:
+	if _slot_hint_ring == null or _slot_hint_label == null:
+		return
+	if is_defeated or slot_reject_active or slots.size() != 2:
+		_slot_hint_ring.visible = false
+		_slot_hint_label.visible = false
+		return
+	var a: int = slots[0]
+	var b: int = slots[1]
+	_slot_hint_ring.visible = true
+	_slot_hint_label.visible = true
+	if a == CORE_WILD_WHITE and b == CORE_WILD_WHITE:
+		_slot_hint_mat.albedo_color = Color(0.96, 0.98, 1.0, 0.96)
+		_slot_hint_label.modulate = Color(1.0, 0.98, 0.78)
+		_slot_hint_label.text = "任意芯夹爆!"
+	elif a == CORE_WILD_WHITE or b == CORE_WILD_WHITE:
+		var base_k: int = a if b == CORE_WILD_WHITE else b
+		var col_w: Color = get_core_color(base_k)
+		_slot_hint_mat.albedo_color = Color(col_w.r, col_w.g, col_w.b, 0.95)
+		_slot_hint_label.modulate = Color(1.0, 0.96, 0.65)
+		_slot_hint_label.text = "再塞 %s 夹爆" % get_core_symbol(base_k)
+	elif a == b:
+		var col_s: Color = get_core_color(a)
+		_slot_hint_mat.albedo_color = Color(col_s.r, col_s.g, col_s.b, 0.96)
+		_slot_hint_label.modulate = Color(1.0, 0.92, 0.36)
+		_slot_hint_label.text = "差 %s 合夹!" % get_core_symbol(a)
+	else:
+		var missing: int = 3 - a - b
+		var col_m: Color = get_core_color(missing)
+		_slot_hint_mat.albedo_color = Color(col_m.r, col_m.g, col_m.b, 0.90)
+		_slot_hint_label.modulate = col_m.lightened(0.25)
+		_slot_hint_label.text = "差 %s 升阶" % get_core_symbol(missing)
 
 
 func _update_visuals(delta: float) -> void:
@@ -1389,6 +1673,21 @@ func _update_visuals(delta: float) -> void:
 	if _cannon_pivot != null:
 		var target_tilt: float = -0.35 if is_defeated else (0.18 if state == BossState.CANNON_WINDUP else 0.0)
 		_cannon_pivot.rotation.z = move_toward(_cannon_pivot.rotation.z, target_tilt, 2.5 * delta)
+	if _cannon_glow_mat != null:
+		var charging_cannon: bool = (state == BossState.CANNON_WINDUP and not is_defeated)
+		_cannon_glow_mat.emission_enabled = charging_cannon
+		if charging_cannon:
+			_cannon_glow_mat.emission_energy_multiplier = 2.0 + 1.4 * absf(sin(_anim_time * 18.0))
+	if _pressure_gauge_needle != null:
+		var base_ang: float = 1.15 - float(slots.size()) * 0.65 - (0.35 if phase == 2 else 0.0)
+		if is_defeated:
+			base_ang = 1.35
+		elif state == BossState.PRESSURE_LASER or state == BossState.PRESSURE_RUSH:
+			base_ang = -1.25
+		_pressure_gauge_needle.rotation.z = lerpf(_pressure_gauge_needle.rotation.z, base_ang, minf(1.0, delta * 8.0))
+	if _slot_hint_ring != null and _slot_hint_ring.visible:
+		var hsc: float = 1.0 + 0.12 * sin(_anim_time * 10.0)
+		_slot_hint_ring.scale = Vector3(hsc, hsc, 1.0)
 
 	if _laser_beam != null:
 		var show_laser: bool = (state == BossState.PRESSURE_LASER or state == BossState.PRESSURE_RUSH)

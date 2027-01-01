@@ -79,8 +79,11 @@ func _run_checks() -> void:
 
 	for lbl in scene.find_children("*", "Label", true, false):
 		var t: String = (lbl as Label).text
-		for forbidden in ["老虎机", "扑克", "麻将", "顺子", "豹子", "777", "JACKPOT", "jackpot", "Slot Machine", "Poker"]:
-			_assert(not t.contains(forbidden), "Forbidden word '%s' found in HUD text: %s" % [forbidden, t])
+		for forbidden in ["老虎机", "扑克", "麻将", "顺子", "豹子", "777", "JACKPOT", "jackpot", "Slot Machine", "Poker", "D-60", "D-83", "C-01"]:
+			_assert(not t.contains(forbidden), "Forbidden/internal token '%s' found in HUD text: %s" % [forbidden, t])
+	_assert(bool(scene.get("opening_demo_played")) and boss.get_slots_copy().is_empty() and boss.hp == 110, "Opening 1.4s demo must run harmlessly without mutating slots/HP")
+	var banner := scene.get_node_or_null("HUD/PriorityBanner/Panel/BannerLabel") as Label
+	_assert(banner != null and banner.text.contains("优先"), "Priority banner must sit at top and state primary counter action")
 
 	# 2. X/J 主动砍炉震出新芯 + 抽飞地面芯 ~35° 投炉（3 HP）
 	boss.set_physics_process(false)
@@ -148,11 +151,71 @@ func _run_checks() -> void:
 	var triple_res: StringName = boss.feed_core(BossFurnace.CORE_CYAN_HEX)
 	_assert(triple_res == &"triple_same" and boss.hp == hp_pre_triple - 20, "P1 Triple-Same must deal 14+6=20 HP (got %d->%d)" % [hp_pre_triple, boss.hp])
 	_assert(bool(scene.get("jaws_clamping")) and absf(boss.clamp_vulnerable_timer - 1.8) <= 0.05, "Triple-Same must clamp porcelain jaws for 1.8s soft-armor window")
+	_assert(boss.stun_timer >= 1.7, "Clamped furnace must set stun_timer so player takes 0 contact damage while slashing")
 	var hp_pre_soft: int = boss.hp
 	boss.take_damage(1, Vector3.RIGHT, false, true, &"whip")
 	_assert(boss.hp == hp_pre_soft - 3, "Clamped soft-armor whip must deal 3 HP/slash (got %d->%d)" % [hp_pre_soft, boss.hp])
 	await _step_frames(10)
 	_assert(float(scene.get("jaw_l_x")) > -14.0 and float(scene.get("jaw_r_x")) < 14.0, "Porcelain crushing jaws must physically slam inward toward furnace")
+
+	# 5b. D-87 地渣浪不可弹反 & CANNON_WINDUP 不误触发近战弹反 & 吞芯截胡 +2 暴击
+	scene.call("reset_fight")
+	boss.set_physics_process(false)
+	await _step_frames(2)
+	boss.call("_enter_state", BossFurnace.BossState.CANNON_WINDUP, 0.5)
+	_assert(not boss.is_telegraphing and not boss.is_parryable, "CANNON_WINDUP must NOT be melee-parryable")
+	scene.call("_on_slag_wave_requested", Vector3(-4.0, 0.35, 0.0), -1.0)
+	await _step_frames(1)
+	var found_wave: EnemyProjectile = null
+	for p in get_nodes_in_group(&"enemy_projectiles"):
+		if p.name.begins_with("SlagGroundWave"):
+			found_wave = p as EnemyProjectile
+			break
+	_assert(found_wave != null and not found_wave.can_parry and not found_wave.can_swallow, "D-87: SlagGroundWave must have can_parry=false and can_swallow=false")
+	player._parry_window_timer = 0.25
+	player._invuln_timer = 0.0
+	player._pinball_rally_active = false
+	var wave_res: String = String(player.receive_projectile(found_wave))
+	_assert(wave_res == "hit" and not player.has_swallowed_projectile, "D-87: Active LB parry window must NOT parry or swallow SlagGroundWave (got '%s')" % wave_res)
+	player._parry_window_timer = 0.0
+	player._invuln_timer = 0.0
+	player.hp = EevoPlayer.MAX_HP
+
+	# 吞芯截胡三同相：P1 = 14 + 2(暴击) + 6(夹) = 22 HP
+	scene.call("reset_fight")
+	boss.set_physics_process(false)
+	await _step_frames(2)
+	boss.feed_core(BossFurnace.CORE_ORANGE_TRI)
+	boss.feed_core(BossFurnace.CORE_ORANGE_TRI)
+	var hp_pre_intercept: int = boss.hp
+	boss.feed_core(BossFurnace.CORE_ORANGE_TRI, 0, true)
+	_assert(boss.hp == hp_pre_intercept - 22 and boss.swallow_intercepts_count == 1, "Swallow-intercept triple-same must deal P1 22 HP (14+2+6, got %d->%d)" % [hp_pre_intercept, boss.hp])
+
+	# 玩家在 Boss 右侧时，平砍震芯与退芯须朝右侧弹出
+	scene.call("reset_fight")
+	boss.set_physics_process(false)
+	await _step_frames(2)
+	player.global_position = Vector3(10.0, 0.85, 0.0)
+	boss.global_position = Vector3(2.0, 0.0, 0.0)
+	var cores_pre_right: int = (scene.call("get_active_cores") as Array).size()
+	boss.shake_loose_core(BossFurnace.CORE_CYAN_HEX)
+	await _step_frames(1)
+	var active_after: Array = scene.call("get_active_cores") as Array
+	var newest_core: Node3D = active_after.back() as Node3D
+	_assert(active_after.size() >= cores_pre_right and newest_core.global_position.x > boss.global_position.x and (newest_core.get("velocity") as Vector3).x > 0.0, "Shaken core must eject toward player side when player is on the right")
+
+	# D-85 / D-92 环境兼容：0.0g 失重直线投芯 & 真空模式开关
+	scene.call("reset_fight")
+	boss.set_physics_process(false)
+	await _step_frames(2)
+	scene.call("set_chamber_gravity", 0.0)
+	scene.call("set_vacuum_mode", true)
+	_assert(is_equal_approx(player.gravity_strength, 0.0) and is_equal_approx(boss.arena_gravity, 0.0) and player.in_vacuum, "set_chamber_gravity(0.0)/set_vacuum_mode(true) must sync player and boss")
+	var zg_core: Node = scene.call("spawn_fuel_core", BossFurnace.CORE_CYAN_HEX, Vector3(-4.0, 2.0, 0.0), Vector3.ZERO)
+	zg_core.call("deflect_toward", boss.get_hit_center(), 35.0)
+	_assert((zg_core.get("velocity") as Vector3).length() >= 14.0, "0.0g deflected core must shoot straight without sqrt(0) stall")
+	scene.call("set_chamber_gravity", 17.0)
+	scene.call("set_vacuum_mode", false)
 
 	# 6. B+LB 震裂高压冲锋筒泄压阀 → 喷出 3 颗互补新芯 + 6 HP + 眩晕
 	scene.call("reset_fight")
@@ -232,8 +295,10 @@ func _run_checks() -> void:
 	boss.feed_core(BossFurnace.CORE_ORANGE_TRI)
 	boss.feed_core(BossFurnace.CORE_ORANGE_TRI)
 	_assert(boss.hp == 55 and boss.phase == 2, "P1 hard phase gate must lock at 55 HP and enter P2 (hp=%d phase=%d)" % [boss.hp, boss.phase])
+	_assert(not bool(scene.get("jaws_clamping")), "Phase-gate triple_same must wait for PHASE_TRANSITION end before clamping jaws")
 	boss.set("_state_timer", 0.01)
 	await _step_frames(5)
+	_assert(bool(scene.get("jaws_clamping")) and boss.clamp_vulnerable_timer > 1.2, "Jaws must slam shut and open soft-armor window right after PHASE_TRANSITION")
 	# P2 三同相: 14 + 10 = 24 HP
 	boss.feed_core(BossFurnace.CORE_CYAN_HEX)
 	boss.feed_core(BossFurnace.CORE_CYAN_HEX)

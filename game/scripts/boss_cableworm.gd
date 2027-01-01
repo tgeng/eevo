@@ -80,12 +80,19 @@ const LUNGE_WINDUP_P1: float = 0.75
 const LUNGE_WINDUP_P2: float = 0.68
 const LUNGE_SPEED_P1: float = 26.0
 const LUNGE_SPEED_P2: float = 30.0
-const LUNGE_DURATION: float = 0.56
 const REDIRECT_FREEZE_DURATION: float = 0.95
+const REDIRECT_MIN_AIM_TIME: float = 0.14
 const REDIRECT_MAX_ANGLE_DEG: float = 120.0
 const REDIRECT_MAX_ANGLE_RAD: float = deg_to_rad(REDIRECT_MAX_ANGLE_DEG)
 const REDIRECT_FLIGHT_SPEED: float = 35.0
 const REDIRECT_FLIGHT_MAX_TIME: float = 1.15
+const LUNGE_DURATION: float = 0.72
+const PILLAR_SKID_STUN: float = 0.88
+const CORE_INTERCEPT_RADIUS: float = 7.5
+const CORE_INTERCEPT_STUN: float = 0.55
+const SWALLOW_LIT_FUSE_STUN: float = 0.42
+const PLAYER_AVOID_RADIUS: float = 2.6
+const TAIL_SPIT_CHARGE_TIME: float = 0.28
 const WALL_FALLBACK_DAMAGE: int = 6
 const WALL_FALLBACK_STUN: float = 1.15
 
@@ -93,6 +100,7 @@ const WHIP_SHELL_DMG: int = 1
 const WHIP_FUSE_DMG: int = 2
 const SWALLOW_FUSE_DMG: int = 4
 const SWALLOW_CRACKED_FUSE_DMG: int = 5
+const JET_UNCRACKED_FUSE_DMG: int = 3
 const JET_CRACKED_FUSE_DMG: int = 6
 
 const MOVE_CYCLE: Array[StringName] = [
@@ -143,7 +151,7 @@ var is_defeated: bool = false
 var permanently_defeated: bool = false
 var is_parryable: bool = false
 var is_telegraphing: bool = false
-var attack_weight: StringName = &"heavy"
+var attack_weight: StringName = &"light"
 var stun_timer: float = 0.0
 
 # 核心可观测状态（供 HUD 与冒烟测试校验）
@@ -153,12 +161,14 @@ var redirect_time_left: float = 0.0
 var redirect_base_dir: Vector2 = Vector2.RIGHT
 var redirect_aim_dir: Vector2 = Vector2.RIGHT
 var last_redirect_clamped_deg: float = 0.0
+var redirect_locked_fuse_idx: int = -1
 var self_bite_count: int = 0
 var last_self_bite_damage: int = 0
 var last_self_bite_segments_removed: int = 0
 var wall_fallback_count: int = 0
 var last_wall_fallback_damage: int = 0
 var cores_eaten_count: int = 0
+var core_intercept_count: int = 0
 var pillar_skid_count: int = 0
 var lit_fuse_count: int = 0
 var tail_spits_fired: int = 0
@@ -176,6 +186,7 @@ var _coil_dir: float = 1.0
 var _lunge_dir: Vector2 = Vector2.LEFT
 var _redirect_vel: Vector2 = Vector2.RIGHT
 var _redirect_flight_timer: float = 0.0
+var _redirect_elapsed: float = 0.0
 var _redirect_last_ticks_usec: int = 0
 var _redirect_require_lb_release: bool = false
 var _redirect_require_b_release: bool = false
@@ -183,19 +194,25 @@ var _redirect_chime_was_down: bool = false
 var _redirect_dash_was_down: bool = false
 var _skid_cooldown: float = 0.0
 var _seg_whip_cd: float = 0.0
+var _seg_whip_was_fuse: bool = false
+var _seg_whip_age: float = 99.0
 var _tail_dmg_cd: float = 0.0
 var _tail_spit_timer: float = 0.0
 var _tail_spits_left: int = 0
+var _tail_charging: bool = false
 var _phase_trans_timer: float = 0.0
 var _p2_triggered: bool = false
 var _anim_time: float = 0.0
+var _intro_calm_timer: float = 1.5
 var _defeat_blend: float = 0.0
 var _defeat_center: Vector2 = Vector2(0.0, 4.5)
 var _hit_flash_timer: float = 0.0
+var _hunted_core_ref: Node3D = null
+var _pillar_expose_timer: float = 0.0
 
 # 轨迹历史与体节数据
 var _trail: Array[Vector3] = []
-var _segments: Array[Dictionary] = [] # {idx, is_fuse, is_lit, cracked, crack_timer, node, proxy, body_mat, core_mat, pos}
+var _segments: Array[Dictionary] = [] # {idx, is_fuse, is_lit, cracked, node, proxy, body_mat, core_mat, halo_ring, halo_mat, pos}
 var _seg_container: Node3D = null
 
 # 视觉组件与材质
@@ -208,13 +225,22 @@ var _head_parry_ring: MeshInstance3D = null
 var _head_parry_mat: StandardMaterial3D = null
 var _laser_sight: MeshInstance3D = null
 var _laser_sight_mat: StandardMaterial3D = null
+var _hunt_line: MeshInstance3D = null
+var _hunt_line_mat: StandardMaterial3D = null
 var _redirect_arc_root: Node3D = null
 var _redirect_arc_fan: Array[MeshInstance3D] = []
 var _redirect_arrow_pivot: Node3D = null
 var _redirect_arrow_mat: StandardMaterial3D = null
+var _redirect_lock_ring: MeshInstance3D = null
+var _redirect_lock_mat: StandardMaterial3D = null
+var _redirect_hint_label: Label3D = null
+var _fuse_intro_label: Label3D = null
+var _tail_warn_ring: MeshInstance3D = null
+var _tail_warn_mat: StandardMaterial3D = null
 var _stun_stars: Node3D = null
 var _conduit_mat: StandardMaterial3D = null
 var _conduit_rib_mat: StandardMaterial3D = null
+var _conduit_plate_mat: StandardMaterial3D = null
 var _porcelain_mat: StandardMaterial3D = null
 var _plug_mat: StandardMaterial3D = null
 var _plug_prong_mat: StandardMaterial3D = null
@@ -254,8 +280,11 @@ func _physics_process(delta: float) -> void:
 	_anim_time += delta
 	_skid_cooldown = maxf(0.0, _skid_cooldown - delta)
 	_seg_whip_cd = maxf(0.0, _seg_whip_cd - delta)
+	_seg_whip_age += delta
 	_tail_dmg_cd = maxf(0.0, _tail_dmg_cd - delta)
 	_hit_flash_timer = maxf(0.0, _hit_flash_timer - delta)
+	_intro_calm_timer = maxf(0.0, _intro_calm_timer - delta)
+	_pillar_expose_timer = maxf(0.0, _pillar_expose_timer - delta)
 
 	if redirect_freeze_active:
 		_tick_redirect_freeze(0.0)
@@ -341,30 +370,46 @@ func force_retry_reset() -> void:
 	permanently_defeated = false
 	is_parryable = false
 	is_telegraphing = false
-	attack_weight = &"heavy"
+	attack_weight = &"light"
 	stun_timer = 0.0
 	_move_idx = 0
 	_skid_cooldown = 0.0
 	_seg_whip_cd = 0.0
+	_seg_whip_was_fuse = false
+	_seg_whip_age = 99.0
 	_tail_dmg_cd = 0.0
+	_tail_charging = false
 	_hit_flash_timer = 0.0
+	_intro_calm_timer = 1.5
+	_pillar_expose_timer = 0.0
+	_hunted_core_ref = null
 	_defeat_blend = 0.0
 	_redirect_flight_timer = 0.0
+	_redirect_elapsed = 0.0
+	redirect_locked_fuse_idx = -1
 	self_bite_count = 0
 	last_self_bite_damage = 0
 	last_self_bite_segments_removed = 0
 	wall_fallback_count = 0
 	last_wall_fallback_damage = 0
 	cores_eaten_count = 0
+	core_intercept_count = 0
 	pillar_skid_count = 0
 	tail_spits_fired = 0
 	lunge_count = 0
 	velocity = Vector3.ZERO
+	if _conduit_rib_mat != null:
+		_conduit_rib_mat.albedo_color = Color(0.26, 0.31, 0.38)
+		_conduit_rib_mat.emission_enabled = false
 	_init_coiled_trail_and_segments(START_SEGMENTS)
 	if _redirect_arc_root != null:
 		_redirect_arc_root.visible = false
+	if _redirect_lock_ring != null:
+		_redirect_lock_ring.visible = false
 	if _laser_sight != null:
 		_laser_sight.visible = false
+	if _hunt_line != null:
+		_hunt_line.visible = false
 	if _head_parry_ring != null:
 		_head_parry_ring.visible = false
 	_enter_state(WormState.HUNT_CORE, 4.0)
@@ -389,7 +434,34 @@ func allows_safe_bounce() -> bool:
 
 
 func get_heavy_impact_response() -> Dictionary:
-	return {"preserve_vx": false, "bounce_vy": 6.0, "grant_overcharge": true}
+	# 只有弹反、自咬或 B+RB 撞爆已裂扣才奖爆槽；硬撞铜头给 2 伤但不白嫖无限爆槽！
+	return {"preserve_vx": false, "bounce_vy": 6.0, "grant_overcharge": false}
+
+
+func get_hunted_core() -> Node3D:
+	if _hunted_core_ref != null and is_instance_valid(_hunted_core_ref) and not _hunted_core_ref.is_queued_for_deletion():
+		return _hunted_core_ref
+	return null
+
+
+## 当玩家当着缆蜈的面抢碎它正在追的 ◆ 电容芯时触发：扑空发愣 0.55s，露出破绽！
+func notify_core_destroyed(core_node: Node3D) -> bool:
+	if is_defeated or core_node == null:
+		return false
+	var was_hunted: bool = (state == WormState.HUNT_CORE and _hunted_core_ref == core_node)
+	var dist: float = Vector2(global_position.x - core_node.global_position.x, global_position.y - core_node.global_position.y).length()
+	if was_hunted:
+		_hunted_core_ref = null
+	if was_hunted and dist <= CORE_INTERCEPT_RADIUS and state == WormState.HUNT_CORE:
+		core_intercept_count += 1
+		_pillar_expose_timer = 1.6
+		apply_stun(CORE_INTERCEPT_STUN)
+		spark_burst_requested.emit(global_position, 10, Color(0.32, 0.96, 1.0))
+		if audio_chime != null:
+			audio_chime.play_guard_break_clack()
+		boss_feedback.emit("抢断目标电容芯！缆蜈扑空发愣，快劈亮扣！", Color(0.42, 0.98, 1.0))
+		return true
+	return false
 
 
 func get_tail_world_pos() -> Vector3:
@@ -499,14 +571,25 @@ func handle_segment_hit(seg_idx: int, _amount: int, _hit_dir: Vector3, _cause_st
 
 	if hit_source == &"whip":
 		if _seg_whip_cd > 0.0:
+			# 同一挥鞭若先刮到黑壳、紧接着又扫到亮扣，允许补差价升级成劈裂琥珀扣！
+			if is_fuse and not _seg_whip_was_fuse and _seg_whip_age <= 0.08:
+				_seg_whip_was_fuse = true
+				seg["cracked"] = true
+				_segments[seg_idx] = seg
+				_apply_hp_loss(WHIP_FUSE_DMG - WHIP_SHELL_DMG, &"whip_fuse")
+				spark_burst_requested.emit(pos, 10, Color(1.0, 0.72, 0.22))
+				boss_feedback.emit("劈裂琥珀熔断扣！可再用 B+RB 撞爆或 LB 弹丸狙爆！", Color(1.0, 0.80, 0.28))
+				return true
 			return true
 		_seg_whip_cd = 0.24
+		_seg_whip_age = 0.0
+		_seg_whip_was_fuse = is_fuse
 		if is_fuse:
 			seg["cracked"] = true
 			_segments[seg_idx] = seg
 			_apply_hp_loss(WHIP_FUSE_DMG, &"whip_fuse")
 			spark_burst_requested.emit(pos, 10, Color(1.0, 0.72, 0.22))
-			boss_feedback.emit("劈裂琥珀熔断扣！-%d HP（可用 B+RB / D-60 重炸！）" % WHIP_FUSE_DMG, Color(1.0, 0.80, 0.28))
+			boss_feedback.emit("劈裂琥珀熔断扣！-%d HP（可用 B+RB / LB 弹丸重炸！）" % WHIP_FUSE_DMG, Color(1.0, 0.80, 0.28))
 		else:
 			_apply_hp_loss(WHIP_SHELL_DMG, &"whip_shell")
 			spark_burst_requested.emit(pos, 5, Color(0.84, 0.90, 0.96))
@@ -535,12 +618,15 @@ func hit_fuse_by_swallow_shot(seg_idx: int) -> int:
 	if not bool(seg["is_fuse"]):
 		return 0
 	var was_cracked: bool = bool(seg["cracked"])
+	var was_lit: bool = bool(seg["is_lit"])
 	var dmg: int = SWALLOW_CRACKED_FUSE_DMG if was_cracked else SWALLOW_FUSE_DMG
 	seg["cracked"] = true
 	_segments[seg_idx] = seg
 	_apply_hp_loss(dmg, &"swallow_fuse")
+	if was_lit and not is_defeated and state != WormState.PHASE_TRANSITION:
+		apply_stun(SWALLOW_LIT_FUSE_STUN)
 	spark_burst_requested.emit(seg["pos"] as Vector3, 14, Color(0.45, 0.98, 0.92))
-	boss_feedback.emit("D-60 狙爆琥珀扣！-%d HP！" % dmg, Color(0.46, 0.98, 0.92))
+	boss_feedback.emit("吞弹狙爆琥珀扣！-%d HP%s" % [dmg, " · 短暂过载发愣！" if was_lit else "！"], Color(0.46, 0.98, 0.92))
 	return dmg
 
 
@@ -609,11 +695,14 @@ func begin_lunge_for_test(dir: Vector2) -> void:
 func _begin_redirect_freeze(base_dir: Vector2, _initial_hint: Vector2) -> void:
 	is_parryable = false
 	is_telegraphing = false
+	attack_weight = &"light"
 	redirect_freeze_active = true
 	redirect_time_left = REDIRECT_FREEZE_DURATION
+	_redirect_elapsed = 0.0
 	redirect_base_dir = base_dir.normalized() if base_dir.length_squared() > 0.001 else Vector2.RIGHT
 	redirect_aim_dir = _compute_default_redirect_dir(redirect_base_dir)
 	last_redirect_clamped_deg = rad_to_deg(absf(redirect_base_dir.angle_to(redirect_aim_dir)))
+	redirect_locked_fuse_idx = _predict_redirect_fuse_hit(redirect_aim_dir)
 	_redirect_last_ticks_usec = Time.get_ticks_usec()
 	_redirect_require_lb_release = Input.is_action_pressed(&"bell_tuck")
 	_redirect_require_b_release = Input.is_action_pressed(&"iron_ball")
@@ -624,7 +713,28 @@ func _begin_redirect_freeze(base_dir: Vector2, _initial_hint: Vector2) -> void:
 	if audio_chime != null:
 		audio_chime.play_heavy_clash_boom()
 	_update_redirect_arc_visual()
-	boss_feedback.emit("B+LB 偏头真时停！±120° 推方向甩向自身琥珀扣 [▓]！", Color(1.0, 0.90, 0.28))
+	boss_feedback.emit("重钟偏头真时停！推方向瞄准腰间琥珀扣，松键甩头爆扣！", Color(1.0, 0.90, 0.28))
+
+
+func _predict_redirect_fuse_hit(aim_dir: Vector2) -> int:
+	var head_2d := Vector2(global_position.x, global_position.y)
+	var dir: Vector2 = aim_dir.normalized() if aim_dir.length_squared() > 0.0001 else Vector2.RIGHT
+	var best_idx: int = -1
+	var best_dist: float = INF
+	for i in range(2, _segments.size() - 1):
+		var seg: Dictionary = _segments[i]
+		if not bool(seg["is_fuse"]):
+			continue
+		var p3: Vector3 = seg["pos"] as Vector3
+		var to_fuse := Vector2(p3.x, p3.y) - head_2d
+		var proj: float = to_fuse.dot(dir)
+		if proj <= 0.6:
+			continue
+		var perp_dist: float = absf(to_fuse.x * dir.y - to_fuse.y * dir.x)
+		if perp_dist <= SELF_BITE_RADIUS + 0.55 and proj < best_dist:
+			best_dist = proj
+			best_idx = i
+	return best_idx
 
 
 func _compute_default_redirect_dir(base_dir: Vector2) -> Vector2:
@@ -657,6 +767,7 @@ func set_redirect_manual_aim(manual_dir: Vector2) -> void:
 		return
 	redirect_aim_dir = clamp_redirect_direction(manual_dir, redirect_base_dir)
 	last_redirect_clamped_deg = rad_to_deg(absf(redirect_base_dir.angle_to(redirect_aim_dir)))
+	redirect_locked_fuse_idx = _predict_redirect_fuse_hit(redirect_aim_dir)
 	_update_redirect_arc_visual()
 
 
@@ -681,7 +792,9 @@ func _tick_redirect_freeze(raw_dt: float) -> void:
 		_redirect_require_lb_release = true
 	if holding_b:
 		_redirect_require_b_release = true
-	var released_fire: bool = (_redirect_require_lb_release and not holding_lb) or (_redirect_require_b_release and not holding_b)
+	var released_fire: bool = (_redirect_elapsed >= REDIRECT_MIN_AIM_TIME) and (
+		(_redirect_require_lb_release and not holding_lb) or (_redirect_require_b_release and not holding_b)
+	)
 
 	var holding_chime: bool = Input.is_action_pressed(&"chime")
 	var just_chime: bool = holding_chime and not _redirect_chime_was_down
@@ -692,6 +805,7 @@ func _tick_redirect_freeze(raw_dt: float) -> void:
 	_redirect_dash_was_down = holding_dash
 
 	if raw_dt > 0.0:
+		_redirect_elapsed += raw_dt
 		redirect_time_left = maxf(0.0, redirect_time_left - raw_dt)
 	_update_redirect_arc_visual()
 
@@ -704,17 +818,22 @@ func confirm_redirect_launch(manual_dir: Vector2 = Vector2.ZERO) -> void:
 	if manual_dir.length_squared() > 0.0001:
 		redirect_aim_dir = clamp_redirect_direction(manual_dir, redirect_base_dir)
 		last_redirect_clamped_deg = rad_to_deg(absf(redirect_base_dir.angle_to(redirect_aim_dir)))
+		redirect_locked_fuse_idx = _predict_redirect_fuse_hit(redirect_aim_dir)
 	redirect_freeze_active = false
 	redirect_time_left = 0.0
+	_redirect_elapsed = 0.0
 	Engine.time_scale = 1.0
 	if _redirect_arc_root != null:
 		_redirect_arc_root.visible = false
+	if _redirect_lock_ring != null:
+		_redirect_lock_ring.visible = false
 	_redirect_vel = redirect_aim_dir.normalized() * REDIRECT_FLIGHT_SPEED
 	_heading = redirect_aim_dir.normalized()
 	_redirect_flight_timer = REDIRECT_FLIGHT_MAX_TIME
 	state = WormState.REDIRECT_FLIGHT
 	is_parryable = false
 	is_telegraphing = false
+	attack_weight = &"light"
 	if audio_chime != null:
 		audio_chime.play_iron_clang()
 	camera_shake_requested.emit(0.28, 0.16)
@@ -726,9 +845,12 @@ func _enter_state(new_state: WormState, duration: float) -> void:
 	_state_timer = duration
 	is_parryable = false
 	is_telegraphing = false
-	attack_weight = &"heavy"
+	_tail_charging = false
+	attack_weight = &"heavy" if (new_state == WormState.LUNGE_WINDUP or new_state == WormState.LUNGE_DASH) else &"light"
 	if _laser_sight != null:
 		_laser_sight.visible = false
+	if _hunt_line != null and new_state != WormState.HUNT_CORE:
+		_hunt_line.visible = false
 	if _head_parry_ring != null:
 		_head_parry_ring.visible = false
 
@@ -764,22 +886,29 @@ func _tick_hunt_core(delta: float) -> void:
 	_state_timer -= delta
 	var target: Vector2 = Vector2(cos(_anim_time * 0.8) * 9.0, 10.5 + sin(_anim_time * 1.1) * 5.0)
 	var target_core: Node3D = _find_nearest_core()
+	_hunted_core_ref = target_core
 	if target_core != null:
 		target = Vector2(target_core.global_position.x, target_core.global_position.y)
 	elif _player_ref != null:
-		target = Vector2(_player_ref.global_position.x, clampf(_player_ref.global_position.y + 1.5, 2.6, 20.0))
+		target = Vector2(_player_ref.global_position.x, clampf(_player_ref.global_position.y + 3.2, 4.2, 20.0))
 
-	var spd: float = SPEED_HUNT_P2 if phase == 2 else SPEED_HUNT_P1
-	_move_head_toward(target, spd, delta)
+	# 无芯可追时立刻缩短游猎阶段，直接切下一招，杜绝空场发呆！
+	if target_core == null:
+		_state_timer = minf(_state_timer, 0.55)
+	var base_spd: float = SPEED_HUNT_P2 if phase == 2 else SPEED_HUNT_P1
+	var spd: float = base_spd * (0.62 if _intro_calm_timer > 0.0 else 1.0)
+	_move_head_toward(_apply_gentle_player_avoidance(target), spd, delta)
 
 	# 检测抢吃 ◆ 电容芯
 	if target_core != null and is_instance_valid(target_core):
 		var d: float = Vector2(global_position.x - target_core.global_position.x, global_position.y - target_core.global_position.y).length()
 		if d <= CORE_EAT_RADIUS:
+			_hunted_core_ref = null
 			core_eaten.emit(target_core)
 			_state_timer = minf(_state_timer, 0.35)
 
 	if _state_timer <= 0.0:
+		_hunted_core_ref = null
 		_enter_next_move()
 
 
@@ -793,7 +922,7 @@ func _tick_coil_arc(delta: float) -> void:
 		clampf(_coil_center.y + sin(_coil_angle * 1.15) * ry, ARENA_MIN_Y + 1.5, ARENA_MAX_Y - 1.5)
 	)
 	var spd: float = SPEED_COIL_P2 if phase == 2 else SPEED_COIL_P1
-	_move_head_toward(target, spd, delta)
+	_move_head_toward(_apply_gentle_player_avoidance(target), spd, delta)
 	if _state_timer <= 0.0:
 		_enter_next_move()
 
@@ -851,31 +980,36 @@ func _tick_lunge_dash(delta: float) -> void:
 func _trigger_pillar_skid(anchor_pos: Vector2) -> void:
 	pillar_skid_count += 1
 	_skid_cooldown = 1.6
-	stun_timer = 0.58
+	_pillar_expose_timer = 1.8
+	stun_timer = PILLAR_SKID_STUN
 	state = WormState.SKIDDING
 	is_parryable = false
 	is_telegraphing = false
+	attack_weight = &"light"
 	spark_burst_requested.emit(Vector3(anchor_pos.x, anchor_pos.y, 0.0), 14, Color(1.0, 0.86, 0.30))
 	if audio_chime != null:
 		audio_chime.play_iron_clang()
 	camera_shake_requested.emit(0.22, 0.14)
-	boss_feedback.emit("焊钳擦过铜锚柱打滑！快砍琥珀扣！", Color(1.0, 0.86, 0.34))
+	boss_feedback.emit("焊钳擦过铜锚柱打滑！快劈亮起来的琥珀扣！", Color(1.0, 0.86, 0.34))
 
 
 func _tick_tail_spit(delta: float) -> void:
 	_state_timer -= delta
-	# 边缓游盘身边甩尾吐电丸
+	# 边缓游盘身边甩尾吐电丸（发射前先闪烁蓄电预警，杜绝冷枪）
 	_coil_angle += delta * 1.45
 	var target := Vector2(cos(_coil_angle) * 8.2, 11.2 + sin(_coil_angle * 1.3) * 4.6)
-	_move_head_toward(target, 7.2, delta)
+	_move_head_toward(_apply_gentle_player_avoidance(target), 7.2, delta)
 
 	_tail_spit_timer -= delta
+	_tail_charging = _tail_spits_left > 0 and _tail_spit_timer <= TAIL_SPIT_CHARGE_TIME and _tail_spit_timer > 0.0
 	if _tail_spits_left > 0 and _tail_spit_timer <= 0.0:
 		_tail_spits_left -= 1
-		_tail_spit_timer = 0.62
+		_tail_charging = false
+		_tail_spit_timer = 0.72
 		_fire_tail_electric_pellet()
 
 	if _state_timer <= 0.0:
+		_tail_charging = false
 		_enter_next_move()
 
 
@@ -892,6 +1026,7 @@ func _fire_tail_electric_pellet() -> void:
 
 	var proj := EnemyProjectile.new()
 	proj.name = "TailElectricPellet"
+	proj.can_parry = true
 	proj.can_swallow = true
 	proj.owner_enemy = self
 
@@ -954,13 +1089,15 @@ func _tick_redirect_flight(delta: float) -> void:
 
 func _resolve_self_bite_burst(hit_fuse_idx: int) -> void:
 	self_bite_count += 1
+	var hit_cracked: bool = hit_fuse_idx >= 0 and hit_fuse_idx < _segments.size() and bool(_segments[hit_fuse_idx]["cracked"])
 	# 连环炸断 3–5 节（受当前体节数限制，保底留 MIN_SEGMENTS=4 保持头/身/扣/尾结构完整！）
 	var max_removable: int = maxi(0, seg_count - MIN_SEGMENTS)
 	var target_remove: int = 5 if seg_count >= 11 else (4 if seg_count >= 9 else 3)
 	var removed: int = mini(target_remove, max_removable)
-	# 即使已经最短 4 节，逻辑仍记 3 段爆破视觉与 12 HP 保底！
+	# 即使已经最短 4 节，逻辑仍记 3 段爆破视觉与 12 HP 保底！咬到已裂扣额外 +2 HP（封顶 16）！
 	var visual_burst_count: int = clampi(removed if removed >= 3 else 3, 3, 5)
-	var damage: int = clampi(12 + (visual_burst_count - 3) * 2, 12, 16)
+	var crack_bonus: int = 2 if hit_cracked else 0
+	var damage: int = clampi(12 + (visual_burst_count - 3) * 2 + crack_bonus, 12, 16)
 
 	var blast_positions: Array[Vector3] = []
 	var half: int = visual_burst_count / 2
@@ -982,8 +1119,10 @@ func _resolve_self_bite_burst(hit_fuse_idx: int) -> void:
 	if _player_ref != null:
 		_player_ref.gain_overcharge(1)
 
+	# 先发断节信号（仅在结算前已是 P2 时掉落临时电桩，防止击破 P1 的那一下抢掉 P2 电桩偷袭！）
+	if phase >= 2:
+		segments_blasted.emit(blast_positions, visual_burst_count)
 	_apply_hp_loss(damage, &"self_bite")
-	segments_blasted.emit(blast_positions, visual_burst_count)
 	if audio_chime != null:
 		audio_chime.play_jackpot_chime()
 	hitstop_requested.emit(0.06)
@@ -1031,7 +1170,21 @@ func _enter_phase_2() -> void:
 	phase = 2
 	is_parryable = false
 	is_telegraphing = false
+	attack_weight = &"light"
 	stun_timer = 0.0
+	_tail_charging = false
+	_hunted_core_ref = null
+	if _laser_sight != null:
+		_laser_sight.visible = false
+	if _hunt_line != null:
+		_hunt_line.visible = false
+	if _head_parry_ring != null:
+		_head_parry_ring.visible = false
+	if _conduit_rib_mat != null:
+		_conduit_rib_mat.albedo_color = Color(0.56, 0.36, 0.22)
+		_conduit_rib_mat.emission_enabled = true
+		_conduit_rib_mat.emission = Color(0.75, 0.34, 0.12)
+		_conduit_rib_mat.emission_energy_multiplier = 0.45
 	_phase_trans_timer = 1.05
 	state = WormState.PHASE_TRANSITION
 	_refresh_lit_fuses()
@@ -1055,10 +1208,18 @@ func _enter_defeat() -> void:
 		Engine.time_scale = 1.0
 	if _redirect_arc_root != null:
 		_redirect_arc_root.visible = false
+	if _redirect_lock_ring != null:
+		_redirect_lock_ring.visible = false
 	if _laser_sight != null:
 		_laser_sight.visible = false
+	if _hunt_line != null:
+		_hunt_line.visible = false
 	if _head_parry_ring != null:
 		_head_parry_ring.visible = false
+	if _tail_warn_ring != null:
+		_tail_warn_ring.visible = false
+	if _fuse_intro_label != null:
+		_fuse_intro_label.visible = false
 	state = WormState.DEFEATED
 	_defeat_blend = 0.0
 	_defeat_center = Vector2(clampf(global_position.x, -7.0, 7.0), 4.6)
@@ -1115,21 +1276,46 @@ func _check_player_jet_slam_on_fuses() -> void:
 	var p_pos := Vector2(_player_ref.global_position.x, _player_ref.global_position.y)
 	for i in range(1, _segments.size() - 1):
 		var seg: Dictionary = _segments[i]
-		if not bool(seg["is_fuse"]) or not bool(seg["cracked"]):
+		if not bool(seg["is_fuse"]):
 			continue
 		var sp3: Vector3 = seg["pos"] as Vector3
 		if p_pos.distance_to(Vector2(sp3.x, sp3.y)) <= 1.55:
 			_seg_whip_cd = 0.35
-			seg["cracked"] = false
-			_segments[i] = seg
-			_apply_hp_loss(JET_CRACKED_FUSE_DMG, &"jet_cracked_fuse")
-			apply_stun(0.75)
-			spark_burst_requested.emit(sp3, 18, Color(1.0, 0.72, 0.16))
-			if audio_chime != null:
-				audio_chime.play_iron_clang()
-			camera_shake_requested.emit(0.32, 0.20)
-			boss_feedback.emit("B+RB 铁球喷气轰爆裂扣！-%d HP！" % JET_CRACKED_FUSE_DMG, Color(1.0, 0.76, 0.22))
+			if bool(seg["cracked"]):
+				seg["cracked"] = false
+				_segments[i] = seg
+				_player_ref.gain_overcharge(1)
+				_apply_hp_loss(JET_CRACKED_FUSE_DMG, &"jet_cracked_fuse")
+				apply_stun(0.75)
+				spark_burst_requested.emit(sp3, 18, Color(1.0, 0.72, 0.16))
+				if audio_chime != null:
+					audio_chime.play_iron_clang()
+				camera_shake_requested.emit(0.32, 0.20)
+				boss_feedback.emit("B+RB 铁球喷气轰爆裂扣！-%d HP · +1 爆槽！" % JET_CRACKED_FUSE_DMG, Color(1.0, 0.76, 0.22))
+			else:
+				seg["cracked"] = true
+				_segments[i] = seg
+				_apply_hp_loss(JET_UNCRACKED_FUSE_DMG, &"jet_uncracked_fuse")
+				spark_burst_requested.emit(sp3, 12, Color(1.0, 0.78, 0.26))
+				if audio_chime != null:
+					audio_chime.play_iron_clang()
+				camera_shake_requested.emit(0.22, 0.14)
+				boss_feedback.emit("B+RB 撞裂琥珀扣！-%d HP（再撞爆它得 6 伤！）" % JET_UNCRACKED_FUSE_DMG, Color(1.0, 0.82, 0.30))
 			return
+
+
+## 游动期温和避让玩家，避免无预告“蛇头乱穿撞掉血”（真正攻击仍靠红激光重扑与尾插）
+func _apply_gentle_player_avoidance(target: Vector2) -> Vector2:
+	if _player_ref == null:
+		return target
+	var cur := Vector2(global_position.x, global_position.y)
+	var p2 := Vector2(_player_ref.global_position.x, _player_ref.global_position.y)
+	var away: Vector2 = cur - p2
+	var dist: float = away.length()
+	if dist < PLAYER_AVOID_RADIUS and dist > 0.05:
+		var push_w: float = clampf((PLAYER_AVOID_RADIUS - dist) / PLAYER_AVOID_RADIUS, 0.0, 1.0)
+		return target + away.normalized() * (4.6 * push_w)
+	return target
 
 
 ## ── 轨迹与几何段体管理 ──
@@ -1232,6 +1418,8 @@ func _rebuild_segments_keep_trail(new_count: int) -> void:
 		seg_node.name = "Seg_%d" % i
 		var body_mat: StandardMaterial3D = null
 		var core_mat: StandardMaterial3D = null
+		var halo_ring: MeshInstance3D = null
+		var halo_mat: StandardMaterial3D = null
 		var proxy: CableSegmentProxy = null
 
 		if is_head:
@@ -1240,7 +1428,10 @@ func _rebuild_segments_keep_trail(new_count: int) -> void:
 		elif is_tail:
 			_populate_plug_tail_mesh(seg_node)
 		elif is_fuse:
-			core_mat = _populate_fuse_joint_mesh(seg_node)
+			var fuse_visuals: Dictionary = _populate_fuse_joint_mesh(seg_node)
+			core_mat = fuse_visuals["core_mat"] as StandardMaterial3D
+			halo_ring = fuse_visuals["halo_ring"] as MeshInstance3D
+			halo_mat = fuse_visuals["halo_mat"] as StandardMaterial3D
 			proxy = _create_segment_proxy(i, true)
 		else:
 			body_mat = _populate_conduit_mesh(seg_node)
@@ -1257,6 +1448,8 @@ func _rebuild_segments_keep_trail(new_count: int) -> void:
 			"proxy": proxy,
 			"body_mat": body_mat,
 			"core_mat": core_mat,
+			"halo_ring": halo_ring,
+			"halo_mat": halo_mat,
 			"pos": _sample_trail_at_distance(float(i) * SEG_SPACING),
 		})
 
@@ -1317,7 +1510,10 @@ func _update_segment_positions_from_trail() -> void:
 	var head_p: Vector3 = Vector3(global_position.x, global_position.y, 0.0)
 	for i in range(_segments.size()):
 		var p: Vector3 = head_p if i == 0 else _sample_trail_at_distance(float(i) * SEG_SPACING)
-		p.z = 0.0
+		# 三层景深防“虫体乱穿难判断”：头/尾插 z=+0.10（危险前景），熔断扣 z=-0.04（弱点中景），哑黑安全壳 z=-0.22（可踩背景）
+		var is_tail: bool = i == _segments.size() - 1
+		var z_layer: float = 0.10 if (i == 0 or is_tail) else (-0.04 if bool(_segments[i]["is_fuse"]) else -0.22)
+		p.z = z_layer
 		var seg: Dictionary = _segments[i]
 		seg["pos"] = p
 		_segments[i] = seg
@@ -1331,25 +1527,35 @@ func _update_segment_positions_from_trail() -> void:
 					node.rotation = Vector3(0.0, 0.0, atan2(dir.y, dir.x))
 		var proxy: CableSegmentProxy = seg.get("proxy") as CableSegmentProxy
 		if proxy != null and is_instance_valid(proxy):
-			proxy.global_position = p
+			proxy.global_position = Vector3(p.x, p.y, 0.0)
 
 
 func _is_parry_clear() -> void:
 	is_parryable = false
 	is_telegraphing = false
+	attack_weight = &"light"
 
 
 ## ── 材质与工业造型构建 ──
 func _init_shared_materials() -> void:
+	# 拉开与冷蓝深色检修壁板的亮度对比，避免虫体融进背景
 	_conduit_mat = StandardMaterial3D.new()
-	_conduit_mat.albedo_color = Color(0.09, 0.10, 0.13)
-	_conduit_mat.roughness = 0.86
-	_conduit_mat.metallic = 0.22
+	_conduit_mat.albedo_color = Color(0.14, 0.16, 0.21)
+	_conduit_mat.roughness = 0.80
+	_conduit_mat.metallic = 0.28
 
 	_conduit_rib_mat = StandardMaterial3D.new()
-	_conduit_rib_mat.albedo_color = Color(0.16, 0.18, 0.22)
-	_conduit_rib_mat.roughness = 0.72
-	_conduit_rib_mat.metallic = 0.35
+	_conduit_rib_mat.albedo_color = Color(0.26, 0.31, 0.38)
+	_conduit_rib_mat.roughness = 0.65
+	_conduit_rib_mat.metallic = 0.42
+
+	# 顶部冷钢青安全踏板条：一眼看懂“哑黑壳可安全踩背弹跳！”
+	_conduit_plate_mat = StandardMaterial3D.new()
+	_conduit_plate_mat.albedo_color = Color(0.34, 0.78, 0.88)
+	_conduit_plate_mat.emission_enabled = true
+	_conduit_plate_mat.emission = Color(0.24, 0.68, 0.80)
+	_conduit_plate_mat.emission_energy_multiplier = 0.55
+	_conduit_plate_mat.roughness = 0.42
 
 	_porcelain_mat = StandardMaterial3D.new()
 	_porcelain_mat.albedo_color = Color(0.95, 0.93, 0.88)
@@ -1523,6 +1729,61 @@ func _build_laser_and_redirect_vfx() -> void:
 	tip.set_surface_override_material(0, _redirect_arrow_mat)
 	_redirect_arrow_pivot.add_child(tip)
 
+	# 猎芯青色导向虚线（让玩家一眼看出缆蜈正在抢哪颗 ◆ 电容芯！）
+	_hunt_line_mat = StandardMaterial3D.new()
+	_hunt_line_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	_hunt_line_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	_hunt_line_mat.albedo_color = Color(0.28, 0.94, 1.0, 0.36)
+	_hunt_line = MeshInstance3D.new()
+	_hunt_line.top_level = true
+	var hlm := BoxMesh.new()
+	hlm.size = Vector3(1.0, 0.10, 0.06)
+	_hunt_line.mesh = hlm
+	_hunt_line.set_surface_override_material(0, _hunt_line_mat)
+	_hunt_line.visible = false
+	add_child(_hunt_line)
+
+	# 自咬目标锁环（B+LB 真时停时直接套在即将咬中的琥珀扣上）
+	_redirect_lock_mat = StandardMaterial3D.new()
+	_redirect_lock_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	_redirect_lock_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	_redirect_lock_mat.albedo_color = Color(1.0, 0.96, 0.32, 0.95)
+	_redirect_lock_ring = MeshInstance3D.new()
+	_redirect_lock_ring.top_level = true
+	var lr_m := TorusMesh.new()
+	lr_m.inner_radius = 1.18
+	lr_m.outer_radius = 1.44
+	_redirect_lock_ring.mesh = lr_m
+	_redirect_lock_ring.rotation = Vector3(PI * 0.5, 0.0, 0.0)
+	_redirect_lock_ring.set_surface_override_material(0, _redirect_lock_mat)
+	_redirect_lock_ring.visible = false
+	add_child(_redirect_lock_ring)
+
+	_redirect_hint_label = Label3D.new()
+	_redirect_hint_label.top_level = true
+	_redirect_hint_label.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+	_redirect_hint_label.no_depth_test = true
+	_redirect_hint_label.font_size = 28
+	_redirect_hint_label.pixel_size = 0.011
+	_redirect_hint_label.outline_size = 8
+	_redirect_hint_label.outline_modulate = Color(0.04, 0.05, 0.08, 0.95)
+	_redirect_hint_label.visible = false
+	_redirect_arc_root.add_child(_redirect_hint_label)
+
+	# 开场 1.9s 世界标签提示弱点扣（之后自动隐去不挡视线）
+	_fuse_intro_label = Label3D.new()
+	_fuse_intro_label.top_level = true
+	_fuse_intro_label.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+	_fuse_intro_label.no_depth_test = true
+	_fuse_intro_label.font_size = 26
+	_fuse_intro_label.pixel_size = 0.010
+	_fuse_intro_label.outline_size = 6
+	_fuse_intro_label.outline_modulate = Color(0.04, 0.06, 0.10, 0.95)
+	_fuse_intro_label.modulate = Color(1.0, 0.86, 0.28)
+	_fuse_intro_label.text = "弱点：劈这里！"
+	_fuse_intro_label.visible = false
+	add_child(_fuse_intro_label)
+
 
 func _populate_conduit_mesh(parent_node: Node3D) -> StandardMaterial3D:
 	var body := MeshInstance3D.new()
@@ -1539,10 +1800,19 @@ func _populate_conduit_mesh(parent_node: Node3D) -> StandardMaterial3D:
 		r.position = Vector3(ox, 0.0, 0.0)
 		r.set_surface_override_material(0, _conduit_rib_mat)
 		parent_node.add_child(r)
+	# 双侧冷青安全踏板标识条（无论蛇身朝左还是朝右翻都能一眼认出安全可踩背）
+	var plate_m := BoxMesh.new()
+	plate_m.size = Vector3(1.18, 0.10, 1.28)
+	for oy in [-0.62, 0.62]:
+		var plate := MeshInstance3D.new()
+		plate.mesh = plate_m
+		plate.position = Vector3(0.0, oy, 0.0)
+		plate.set_surface_override_material(0, _conduit_plate_mat)
+		parent_node.add_child(plate)
 	return _conduit_mat
 
 
-func _populate_fuse_joint_mesh(parent_node: Node3D) -> StandardMaterial3D:
+func _populate_fuse_joint_mesh(parent_node: Node3D) -> Dictionary:
 	var core_mat := StandardMaterial3D.new()
 	core_mat.albedo_color = Color(1.0, 0.68, 0.16)
 	core_mat.emission_enabled = true
@@ -1565,7 +1835,22 @@ func _populate_fuse_joint_mesh(parent_node: Node3D) -> StandardMaterial3D:
 		cap.position = Vector3(ox, 0.0, 0.0)
 		cap.set_surface_override_material(0, _porcelain_mat)
 		parent_node.add_child(cap)
-	return core_mat
+
+	var halo_mat := StandardMaterial3D.new()
+	halo_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	halo_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	halo_mat.albedo_color = Color(1.0, 0.78, 0.18, 0.72)
+	var halo_ring := MeshInstance3D.new()
+	var hm := TorusMesh.new()
+	hm.inner_radius = 1.02
+	hm.outer_radius = 1.20
+	halo_ring.mesh = hm
+	halo_ring.rotation = Vector3(PI * 0.5, 0.0, 0.0)
+	halo_ring.set_surface_override_material(0, halo_mat)
+	halo_ring.visible = false
+	parent_node.add_child(halo_ring)
+
+	return {"core_mat": core_mat, "halo_ring": halo_ring, "halo_mat": halo_mat}
 
 
 func _populate_plug_tail_mesh(parent_node: Node3D) -> void:
@@ -1593,28 +1878,66 @@ func _populate_plug_tail_mesh(parent_node: Node3D) -> void:
 		prong.set_surface_override_material(0, _plug_prong_mat)
 		parent_node.add_child(prong)
 
+	# 高压带电尾插警示圈（清晰区分“尾插带电伤人”与“中间黑背安全可踩”）
+	_tail_warn_mat = StandardMaterial3D.new()
+	_tail_warn_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	_tail_warn_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	_tail_warn_mat.albedo_color = Color(1.0, 0.34, 0.22, 0.62)
+	_tail_warn_ring = MeshInstance3D.new()
+	var wm := TorusMesh.new()
+	wm.inner_radius = 0.92
+	wm.outer_radius = 1.08
+	_tail_warn_ring.mesh = wm
+	_tail_warn_ring.position = Vector3(-0.65, 0.0, 0.08)
+	_tail_warn_ring.rotation = Vector3(PI * 0.5, 0.0, 0.0)
+	_tail_warn_ring.set_surface_override_material(0, _tail_warn_mat)
+	parent_node.add_child(_tail_warn_ring)
+
 
 func _update_redirect_arc_visual() -> void:
 	if _redirect_arc_root == null:
 		return
 	_redirect_arc_root.visible = redirect_freeze_active
 	if not redirect_freeze_active:
+		if _redirect_lock_ring != null:
+			_redirect_lock_ring.visible = false
+		if _redirect_hint_label != null:
+			_redirect_hint_label.visible = false
 		return
 	_redirect_arc_root.global_position = Vector3(global_position.x, global_position.y, 0.25)
 	_redirect_arc_root.rotation = Vector3(0.0, 0.0, redirect_base_dir.angle())
+	var ratio: float = clampf(redirect_time_left / REDIRECT_FREEZE_DURATION, 0.0, 1.0)
 	if _redirect_arrow_pivot != null:
 		var rel_ang: float = redirect_base_dir.angle_to(redirect_aim_dir)
 		_redirect_arrow_pivot.rotation = Vector3(0.0, 0.0, rel_ang)
-		var ratio: float = clampf(redirect_time_left / REDIRECT_FREEZE_DURATION, 0.0, 1.0)
 		_redirect_arrow_pivot.scale = Vector3(lerpf(0.35, 1.0, ratio), 1.0, 1.0)
 		if _redirect_arrow_mat != null:
 			_redirect_arrow_mat.albedo_color = Color(1.0, 0.34, 0.14, 0.98).lerp(Color(1.0, 0.94, 0.32, 0.96), ratio)
+	var has_lock: bool = redirect_locked_fuse_idx >= 0 and redirect_locked_fuse_idx < _segments.size()
+	if _redirect_lock_ring != null:
+		_redirect_lock_ring.visible = has_lock
+		if has_lock:
+			var lp: Vector3 = _segments[redirect_locked_fuse_idx]["pos"] as Vector3
+			_redirect_lock_ring.global_position = Vector3(lp.x, lp.y, 0.35)
+			var ls: float = 1.0 + 0.12 * sin(float(Time.get_ticks_msec()) * 0.025)
+			_redirect_lock_ring.scale = Vector3(ls, ls, 1.0)
+	if _redirect_hint_label != null:
+		_redirect_hint_label.visible = true
+		var hint_y: float = global_position.y - 2.35 if global_position.y > 19.6 else clampf(global_position.y + 2.35, 2.4, 21.6)
+		_redirect_hint_label.global_position = Vector3(clampf(global_position.x, -10.5, 10.5), hint_y, 0.5)
+		if has_lock:
+			_redirect_hint_label.text = "✓ 锁定琥珀扣！松键甩头爆 12-16 伤"
+			_redirect_hint_label.modulate = Color(1.0, 0.94, 0.30)
+		else:
+			_redirect_hint_label.text = "未瞄扣 · 撞墙保底 6 伤"
+			_redirect_hint_label.modulate = Color(1.0, 0.62, 0.28)
 
 
 func _update_visuals(delta: float) -> void:
 	if _head_root != null:
-		_head_root.rotation = Vector3(0.0, 0.0, _heading.angle())
-	var jaw_open: float = 0.42 if (state == WormState.LUNGE_WINDUP or state == WormState.LUNGE_DASH) else 0.12 + 0.05 * sin(_anim_time * 5.0)
+		var wobble: float = sin(_anim_time * 34.0) * 0.14 if (stun_timer > 0.0 and not is_defeated) else 0.0
+		_head_root.rotation = Vector3(0.0, 0.0, _heading.angle() + wobble)
+	var jaw_open: float = 0.05 if is_defeated else (0.42 if (state == WormState.LUNGE_WINDUP or state == WormState.LUNGE_DASH) else (0.28 + 0.18 * sin(_anim_time * 38.0) if stun_timer > 0.0 else 0.12 + 0.05 * sin(_anim_time * 5.0)))
 	if _jaw_upper != null and _jaw_lower != null:
 		_jaw_upper.rotation.z = lerpf(_jaw_upper.rotation.z, jaw_open, minf(1.0, delta * 18.0))
 		_jaw_lower.rotation.z = lerpf(_jaw_lower.rotation.z, -jaw_open, minf(1.0, delta * 18.0))
@@ -1660,24 +1983,86 @@ func _update_visuals(delta: float) -> void:
 		if _stun_stars.visible:
 			_stun_stars.rotation.y += delta * 5.0
 
-	# 更新琥珀熔断扣亮度（点亮=炽琥珀脉冲；裂扣=红金闪烁；胜利=温润淡黄）
+	# 猎芯青色导向虚线
+	if _hunt_line != null:
+		var hc: Node3D = get_hunted_core()
+		var show_hunt: bool = (state == WormState.HUNT_CORE and hc != null and not is_defeated)
+		_hunt_line.visible = show_hunt
+		if show_hunt:
+			var from_p := Vector2(global_position.x, global_position.y)
+			var to_p := Vector2(hc.global_position.x, hc.global_position.y)
+			var diff: Vector2 = to_p - from_p
+			var dist: float = diff.length()
+			if dist > 0.2:
+				_hunt_line.global_position = Vector3((from_p.x + to_p.x) * 0.5, (from_p.y + to_p.y) * 0.5, -0.10)
+				_hunt_line.rotation = Vector3(0.0, 0.0, diff.angle())
+				_hunt_line.scale = Vector3(dist, 0.8 + 0.35 * sin(_anim_time * 12.0), 1.0)
+
+	# 尾插带电预警环（蓄电吐弹前急闪亮青红）
+	if _tail_warn_ring != null and _tail_warn_mat != null:
+		_tail_warn_ring.visible = not is_defeated
+		if _tail_charging:
+			var cs: float = 1.15 + 0.28 * sin(_anim_time * 42.0)
+			_tail_warn_ring.scale = Vector3(cs, cs, 1.0)
+			_tail_warn_mat.albedo_color = Color(0.45, 0.98, 1.0, 0.94)
+		elif stun_timer > 0.0:
+			_tail_warn_ring.scale = Vector3.ONE
+			_tail_warn_mat.albedo_color = Color(0.65, 0.72, 0.78, 0.22)
+		else:
+			var ws: float = 0.96 + 0.10 * sin(_anim_time * 10.0)
+			_tail_warn_ring.scale = Vector3(ws, ws, 1.0)
+			_tail_warn_mat.albedo_color = Color(1.0, 0.34, 0.22, 0.58)
+
+	# 更新琥珀熔断扣亮度与外光环（点亮=炽琥珀脉冲；裂扣=红金闪烁；胜利=温润淡绿）
+	var intro_fuse_pos: Vector3 = Vector3.ZERO
+	var found_intro_fuse: bool = false
 	for seg in _segments:
 		var cmat: StandardMaterial3D = seg.get("core_mat") as StandardMaterial3D
 		if cmat == null:
 			continue
+		var halo_ring: MeshInstance3D = seg.get("halo_ring") as MeshInstance3D
+		var halo_mat: StandardMaterial3D = seg.get("halo_mat") as StandardMaterial3D
+		var is_lit: bool = bool(seg["is_lit"])
+		var is_cracked: bool = bool(seg["cracked"])
+		var flare: float = 1.4 if _pillar_expose_timer > 0.0 else 1.0
 		if is_defeated:
 			cmat.albedo_color = Color(0.55, 0.88, 0.62)
 			cmat.emission = Color(0.45, 0.85, 0.55)
 			cmat.emission_energy_multiplier = 0.8
-		elif bool(seg["cracked"]):
+			if halo_ring != null:
+				halo_ring.visible = false
+		elif is_cracked:
 			cmat.albedo_color = Color(1.0, 0.34, 0.14)
 			cmat.emission = Color(1.0, 0.28, 0.10)
-			cmat.emission_energy_multiplier = 4.2 + 0.8 * sin(_anim_time * 24.0)
-		elif bool(seg["is_lit"]):
+			cmat.emission_energy_multiplier = (4.2 + 0.8 * sin(_anim_time * 24.0)) * flare
+			if halo_ring != null and halo_mat != null:
+				halo_ring.visible = true
+				halo_mat.albedo_color = Color(1.0, 0.30, 0.12, 0.88)
+				var hs: float = 1.06 + 0.14 * sin(_anim_time * 26.0)
+				halo_ring.scale = Vector3(hs, hs, 1.0)
+		elif is_lit:
 			cmat.albedo_color = Color(1.0, 0.72, 0.14)
 			cmat.emission = Color(1.0, 0.66, 0.10)
-			cmat.emission_energy_multiplier = 3.2 + 0.6 * sin(_anim_time * 12.0)
+			cmat.emission_energy_multiplier = (3.2 + 0.6 * sin(_anim_time * 12.0)) * flare
+			if halo_ring != null and halo_mat != null:
+				halo_ring.visible = true
+				halo_mat.albedo_color = Color(1.0, 0.82, 0.20, 0.72)
+				var hs2: float = 1.0 + 0.14 * sin(_anim_time * 12.0)
+				halo_ring.scale = Vector3(hs2, hs2, 1.0)
+			if not found_intro_fuse:
+				found_intro_fuse = true
+				intro_fuse_pos = seg["pos"] as Vector3
 		else:
 			cmat.albedo_color = Color(0.76, 0.50, 0.18)
 			cmat.emission = Color(0.72, 0.44, 0.12)
-			cmat.emission_energy_multiplier = 1.0
+			cmat.emission_energy_multiplier = 1.0 * flare
+			if halo_ring != null:
+				halo_ring.visible = _pillar_expose_timer > 0.0
+				if _pillar_expose_timer > 0.0 and halo_mat != null:
+					halo_mat.albedo_color = Color(1.0, 0.86, 0.24, 0.55)
+
+	if _fuse_intro_label != null:
+		var show_intro: bool = found_intro_fuse and not is_defeated and _intro_calm_timer > 0.0 and not redirect_freeze_active
+		_fuse_intro_label.visible = show_intro
+		if show_intro:
+			_fuse_intro_label.global_position = Vector3(intro_fuse_pos.x, intro_fuse_pos.y + 1.85, 0.45)

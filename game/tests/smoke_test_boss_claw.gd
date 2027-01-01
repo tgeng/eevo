@@ -480,9 +480,98 @@ func _run_checks() -> void:
 	boss.take_damage(99, Vector3.RIGHT, false, true, &"ultimate_shockwave")
 	_assert(boss.is_defeated and boss.permanently_defeated and boss.is_kneeling, "Victory must set permanently_defeated & gentle kneel")
 
-	# R 秒重打彻底复位 + Engine.time_scale == 1.0
+	# 10. 自主打磨升级校验（D-85 / D-87 / D-92 / TopCenter 置顶提示 / 开场演示 / 诱偏防读心 / X 抽箱 / 真空骨导）
+	scene.call("reset_fight")
+	boss.set_physics_process(false)
+	await _step_frames(2)
+	var primary_lbl := scene.get_node_or_null("HUD/TopCenterBanner/Panel/VBox/PrimaryHintLabel") as Label
+	var env_badge := scene.get_node_or_null("HUD/TopCenterBanner/Panel/VBox/EnvBadgeLabel") as Label
+	_assert(primary_lbl != null and primary_lbl.text.contains("B+LB"), "TopCenterBanner primary hint must highlight B+LB counter")
+	_assert(env_badge != null and not env_badge.visible, "EnvBadgeLabel must stay hidden in default 1.0g pressurized mode")
+	_assert(float(scene.get("_opening_demo_timer")) > 1.0 and int(scene.get("claw_state")) == 0, "Opening visual demo must run without blocking PATROL")
+
+	# D-87：Boss JUMP_SLAM 必须生成原生 BossGroundWave（can_parry=false, can_swallow=false）
+	boss.global_position = Vector3(0.0, 0.0, 0.0)
+	boss.call("_on_jump_slam_impact")
+	await _step_frames(2)
+	var found_waves: int = 0
+	for pnode in get_nodes_in_group(&"enemy_projectiles"):
+		if pnode is BossGroundWave:
+			found_waves += 1
+			var gw := pnode as BossGroundWave
+			_assert(not gw.can_parry and not gw.can_swallow, "D-87 JUMP_SLAM wave must be unparryable & unswallowable BossGroundWave")
+	_assert(found_waves == 2, "JUMP_SLAM must spawn 2 directional BossGroundWaves (got %d)" % found_waves)
+
+	# 攻击承诺：CHARGE_LASER / CHARGE_RUSH / BELL_WINDUP 期间绝不被 Y 落爪抽风取消
+	scene.call("reset_fight")
+	boss.set_physics_process(false)
+	await _step_frames(2)
+	boss.global_position = Vector3(2.0, 0.0, 0.0)
+	for committed_state in [BossClaw.BossState.CHARGE_LASER, BossClaw.BossState.CHARGE_RUSH, BossClaw.BossState.BELL_WINDUP]:
+		boss.call("_enter_state", committed_state, 1.0)
+		_assert(not boss.try_dodge_claw(2.0, 3.15), "Boss must NOT dodge-cancel committed attack state %d" % int(committed_state))
+
+	# 斜瞄红激光诱偏：激光钉在 Boss 旁 2.6m 处时不该被 Boss 读心闪走，方便 B+LB 反抓！
+	scene.call("reset_fight")
+	boss.set_physics_process(false)
+	await _step_frames(2)
+	player.global_position = Vector3(-0.6, 0.85, 0.0)
+	boss.global_position = Vector3(2.0, 0.0, 0.0) # 距玩家落点 2.6m (> 1.65m 窄闪窗, < 4.5+2.1m 荡偏抓距)
+	scene.set("claw_x", -5.0)
+	scene.call("_begin_laser_lock", &"impact")
+	scene.set("claw_aim_angle", float(scene.call("_compute_angle_to_point", player.global_position.x, 0.0)))
+	scene.set("claw_laser_pinned", true)
+	scene.call("_start_drop_windup", true)
+	_assert(boss.state != BossClaw.BossState.DODGE_CLAW, "Angled laser bait 2.6m beside Boss must NOT trigger psychic DODGE_CLAW")
+
+	# X/J 抽击可抽飞带轮废料箱撞爆 Boss（>= CRATE_HIT_BOSS_SPEED）
+	scene.call("reset_fight")
+	boss.set_physics_process(false)
+	await _step_frames(2)
+	player.global_position = Vector3(0.0, 0.85, 0.0)
+	player.facing = 1.0
+	boss.global_position = Vector3(8.5, 0.0, 0.0)
+	Input.action_press(&"attack")
+	await _step_frames(3)
+	Input.action_release(&"attack")
+	var crates_arr: Array = scene.get("_crates")
+	_assert(float((crates_arr[1] as Dictionary)["vx"]) >= 4.5, "X/J whip must knock nearby scrap crate >= CRATE_HIT_BOSS_SPEED")
+
+	# D-85 / D-92：set_chamber_gravity(0.0) 与 set_vacuum_mode(true) 生态兼容 + 真空悬空摇铃禁传 / 踩地骨导可摇
+	scene.call("reset_fight")
+	boss.set_physics_process(true)
+	await _step_frames(2)
+	scene.call("set_chamber_gravity", 0.0)
+	scene.call("set_vacuum_mode", true)
+	_assert(is_equal_approx(player.gravity_strength, 0.0) and player.in_vacuum, "0.0g + vacuum must propagate to player")
+	_assert(is_equal_approx(boss.gravity_ratio, 0.0) and is_equal_approx(boss.arena_gravity, 0.0), "0.0g must propagate to Boss")
+	_assert(env_badge != null and env_badge.visible and env_badge.text.contains("失重") and env_badge.text.contains("真空"), "EnvBadge must show 0.0g & vacuum tags")
+	# Boss 在 0.0g 跃起砸地不会漂死天花板，能自动落回甲板
+	boss.global_position = Vector3(0.0, 0.0, 0.0)
+	boss.start_jump_slam()
+	var peak_zero_g_y: float = 0.0
+	for _i in range(95):
+		await physics_frame
+		peak_zero_g_y = maxf(peak_zero_g_y, boss.global_position.y)
+		if boss.state != BossClaw.BossState.JUMP_RISE and boss.state != BossClaw.BossState.JUMP_SLAM_DROP:
+			break
+	_assert(peak_zero_g_y <= 5.25 and boss.global_position.y <= 0.25, "0.0g Boss jump must stay clamped and return to deck (peak=%.2f end=%.2f)" % [peak_zero_g_y, boss.global_position.y])
+	# 真空悬空摇铃被拦截；踩稳甲板骨导摇铃成功
+	boss.set_physics_process(false)
+	scene.set("claw_state", 0)
+	scene.set("claw_x", -6.0)
+	player.global_position = Vector3(2.0, 3.6, 0.0)
+	player.velocity = Vector3.ZERO
+	await _step_frames(2)
+	_assert(not bool(scene.call("request_bell_drop", &"player_y")), "Midair Y bell chime in vacuum must NOT travel to gantry claw")
+	player.global_position = Vector3(2.0, 0.72, 0.0)
+	await _step_frames(2)
+	_assert(bool(scene.call("request_bell_drop", &"player_y")), "Grounded Y bell chime in vacuum must conduct through steel deck")
+
+	# R 秒重打彻底复位 + Engine.time_scale == 1.0 + 生态恢复默认 1.0g 增压
 	scene.call("reset_fight")
 	await _step_frames(3)
+	_assert(is_equal_approx(player.gravity_strength, 34.0) and not player.in_vacuum and not env_badge.visible, "R retry must restore 1.0g pressurized default & hide env badge")
 	_assert(boss.hp == 96 and boss.phase == 1 and not boss.is_defeated and not boss.permanently_defeated, "R retry must reset Boss to 96 HP P1")
 	_assert(int(scene.get("claw_state")) == 0 and int(scene.call("get_active_crate_count")) == 2, "R retry must reset claw & both crates")
 	_assert(is_equal_approx(Engine.time_scale, 1.0), "Engine.time_scale must stay 1.0")

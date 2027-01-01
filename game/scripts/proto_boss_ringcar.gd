@@ -56,9 +56,13 @@ const PLAYER_START_POS := Vector3(-4.2, -10.3, 0.0)
 @onready var bridge_status_label: Label = $HUD/BossBarWrap/Panel/VBox/MetaRow/BridgeStatusLabel
 @onready var dock_status_label: Label = $HUD/BossBarWrap/Panel/VBox/MetaRow/DockStatusLabel
 @onready var boss_state_label: Label = $HUD/BossBarWrap/Panel/VBox/MetaRow/BossStateLabel
+@onready var priority_banner_label: Label = $HUD/PriorityBanner/Panel/Label
+@onready var priority_banner_panel: PanelContainer = $HUD/PriorityBanner/Panel
 @onready var retry_button: Button = $HUD/TopRight/RetryButton
 
-# 对外可读状态（供 HUD 与冒烟测试断言）
+# 对外可读状态（供 HUD、RoomEnv 与冒烟测试断言）
+var chamber_gravity_g: float = 1.0
+var chamber_in_vacuum: bool = false
 var inner_ring_angle_deg: float = 0.0
 var inner_ring_rotating: bool = false
 var inner_ring_rotate_cd: float = 0.0
@@ -67,8 +71,10 @@ var player_in_core_well: bool = false
 var arena_all_zero_g: bool = false
 var dock_extinguish_count: int = 0
 var ring_wave_spawn_count: int = 0
+var demo_pulse_spawn_count: int = 0
 var lt_lock_trigger_count: int = 0
 var core_spark_active: bool = false
+var p2_bridge_shield_active: bool = false
 
 var _rot_start_deg: float = 0.0
 var _rot_target_deg: float = 0.0
@@ -76,6 +82,8 @@ var _rot_elapsed: float = 0.0
 var _rot_ratchet_step: int = 0
 var _last_player_overcharge: float = 0.0
 var _suppress_lt_detect: bool = false
+var _boss_prev_pos := Vector2.ZERO
+var _topple_puff_timer: float = 0.0
 
 # 中心井轻量扫电计时
 var _core_spark_timer: float = 3.2
@@ -87,6 +95,8 @@ var _core_spark_angle: float = 0.0
 var _inner_ring_root: Node3D
 var _gold_arrow_root: Node3D
 var _gold_arrow_mat: StandardMaterial3D
+var _bridge_shield_mats: Array[StandardMaterial3D] = []
+var _bridge_base_mats: Array[Dictionary] = []
 var _core_glass_mat: StandardMaterial3D
 var _core_spark_bar: MeshInstance3D
 var _core_spark_mat: StandardMaterial3D
@@ -96,6 +106,7 @@ var _dock_progress_rings: Array[MeshInstance3D] = []
 var _active_dock_idx: int = -1
 var _brittle_plates: Array[Dictionary] = []
 var _ring_waves: Array[Dictionary] = []
+var _demo_pulses: Array[Dictionary] = []
 var _sparks: Array[Dictionary] = []
 var _hp_pips: Array[ColorRect] = []
 var _sys_font: SystemFont
@@ -149,6 +160,7 @@ func _ready() -> void:
 		boss.set_player_ref(player)
 		boss.hp_changed.connect(_on_boss_hp_changed)
 		boss.phase_changed.connect(_on_boss_phase_changed)
+		boss.demo_pulse_requested.connect(_on_demo_pulse_requested)
 		boss.dock_charge_started.connect(_on_dock_charge_started)
 		boss.dock_charge_progress.connect(_on_dock_charge_progress)
 		boss.dock_charge_completed.connect(_on_dock_charge_completed)
@@ -159,13 +171,14 @@ func _ready() -> void:
 		boss.hitstop_requested.connect(_on_hitstop)
 		boss.defeated_signal.connect(_on_boss_defeated)
 		boss.wake_up()
+		_boss_prev_pos = Vector2(boss.global_position.x, boss.global_position.y)
 
 	if retry_button != null:
 		retry_button.pressed.connect(reset_fight)
 
 	_refresh_player_hud()
 	_refresh_boss_hud()
-	_show_toast("08 · 双环飞车：穿 0.0g 核心井抄近道 · [Y] 拨转内环 90° · 迎面 [B+LB] 截停！", Color(1.0, 0.88, 0.34))
+	_show_toast("08 · 双环飞车：红激光加速迎头 [B+LB] 截停 · 停坞 [LB] 吞镖灭坞 · [Y] 转内环钢桥！", Color(1.0, 0.88, 0.34))
 
 
 func _exit_tree() -> void:
@@ -196,23 +209,46 @@ func _physics_process(delta: float) -> void:
 	_tick_brittle_regen(delta)
 	_check_swallow_shots_vs_docks()
 	_check_p2_bridge_brake_intercept()
+	_tick_demo_pulses(delta)
 	_tick_ring_waves(delta)
+	_tick_topple_puffs(delta)
 	_tick_sparks(delta)
 	_update_dock_visuals()
 	_update_camera_shake(delta)
 	_refresh_boss_hud()
+	if boss != null and is_instance_valid(boss):
+		_boss_prev_pos = Vector2(boss.global_position.x, boss.global_position.y)
 
 
-## ── 1. 重力切换（P1 外环 1.0g ↔ 核心井 0.0g；P2 全舱 0.0g！） ──
+## ── 1. RoomEnv 环境挂钩 & 重力切换（D-85 / D-92：严禁私自覆写 player.in_vacuum！） ──
+func set_chamber_gravity(gravity_g: float) -> void:
+	chamber_gravity_g = clampf(gravity_g, 0.0, 2.5)
+	_tick_player_gravity_zone()
+	_refresh_player_hud()
+
+
+func set_vacuum_mode(vac: bool) -> void:
+	chamber_in_vacuum = vac
+	if player != null and is_instance_valid(player):
+		player.set_in_vacuum(vac)
+	_refresh_player_hud()
+
+
+func _effective_outer_gravity() -> float:
+	if arena_all_zero_g or chamber_gravity_g < 0.15:
+		return 0.0
+	return NORMAL_GRAVITY * chamber_gravity_g
+
+
 func _tick_player_gravity_zone() -> void:
 	if player == null or not is_instance_valid(player):
 		return
-	if arena_all_zero_g:
+	var outer_g: float = _effective_outer_gravity()
+	if outer_g <= 0.001:
 		player_in_core_well = Vector2(player.global_position.x, player.global_position.y).length() <= CORE_WELL_RADIUS
 		if absf(player.gravity_strength) > 0.001:
 			player.gravity_strength = 0.0
 			player.gravity_dir = Vector3.ZERO
-			player.in_vacuum = false
 		return
 
 	var dist: float = Vector2(player.global_position.x, player.global_position.y).length()
@@ -222,12 +258,17 @@ func _tick_player_gravity_zone() -> void:
 		if inside_now:
 			player.gravity_strength = 0.0
 			player.gravity_dir = Vector3.ZERO
-			player.in_vacuum = false
-			_show_toast("进入 0.0g 玻璃核心井！A 水母推进 / 按住 A 急刹抄近道！", Color(0.42, 0.96, 1.0))
+			if chamber_in_vacuum:
+				_show_toast("进入 0.0g 真空核心井！纯惯性滑行 · [RB] 喷气转向！", Color(0.76, 0.88, 1.0))
+			else:
+				_show_toast("进入 0.0g 玻璃核心井！A 水母推进 / 按住 A 急刹抄近道！", Color(0.42, 0.96, 1.0))
 		else:
-			player.gravity_strength = NORMAL_GRAVITY
+			player.gravity_strength = outer_g
 			player.gravity_dir = Vector3(0.0, -1.0, 0.0)
-			_show_toast("离开核心井 · 恢复 1.0g 外环重力", Color(0.88, 0.82, 0.56))
+			_show_toast("离开核心井 · 恢复 %.1fg 外环重力" % chamber_gravity_g, Color(0.88, 0.82, 0.56))
+	elif not player_in_core_well and not is_equal_approx(player.gravity_strength, outer_g):
+		player.gravity_strength = outer_g
+		player.gravity_dir = Vector3(0.0, -1.0, 0.0)
 
 
 ## ── 2. 内环 4×55° 钢桥纯触发 90° 旋转（Y 3s CD / 截停 / 换向栓 / Boss 偶发拨桥） ──
@@ -332,19 +373,22 @@ func is_angle_on_inner_bridge(angle_deg: float) -> bool:
 	return false
 
 
-## ── 3. P2 钢桥「导磁制动护盾」拦截跨芯飞冲 Boss ──
+## ── 3. P2 钢桥「导磁制动护盾」拦截跨芯飞冲 Boss（含段中点防隧穿校验） ──
 func _check_p2_bridge_brake_intercept() -> void:
 	if boss == null or boss.is_defeated or boss.phase != 2:
 		return
 	if boss.state != BossRingCar.CarState.CROSS_CORE_CHARGE:
 		return
 	var b_pos := Vector2(boss.global_position.x, boss.global_position.y)
-	var dist: float = b_pos.length()
-	if dist >= INNER_RING_RADIUS - 0.68 and dist <= INNER_RING_RADIUS + 0.68:
-		var ang_deg: float = fposmod(rad_to_deg(atan2(b_pos.y, b_pos.x)), 360.0)
-		if is_angle_on_inner_bridge(ang_deg):
-			_spawn_spark_burst(boss.global_position, 16, Color(0.42, 0.96, 1.0))
-			boss.trigger_bridge_brake_block()
+	var sample_pts: Array[Vector2] = [b_pos, _boss_prev_pos.lerp(b_pos, 0.5)]
+	for sp in sample_pts:
+		var dist: float = sp.length()
+		if dist >= INNER_RING_RADIUS - 0.68 and dist <= INNER_RING_RADIUS + 0.68:
+			var ang_deg: float = fposmod(rad_to_deg(atan2(sp.y, sp.x)), 360.0)
+			if is_angle_on_inner_bridge(ang_deg):
+				_spawn_spark_burst(boss.global_position, 18, Color(0.42, 0.96, 1.0))
+				boss.trigger_bridge_brake_block()
+				return
 
 
 ## ── 4. LT 锁轮磁爆检测（侦测 1 格 100.0 爆槽消耗，不改 eevo_player.gd！） ──
@@ -368,12 +412,52 @@ func trigger_magnetic_wheel_lock() -> void:
 		boss.apply_magnetic_wheel_lock()
 
 
-## ── 5. ◉ 充电坞与 D-60 吞镖熄灭中断 ──
+## ── 5. ◉ 充电坞与吞镖熄灭中断（D-87：电浪本身不可弹反！） ──
+func _on_demo_pulse_requested(world_pos: Vector3) -> void:
+	demo_pulse_spawn_count += 1
+	var wave_node := MeshInstance3D.new()
+	var torus := TorusMesh.new()
+	torus.inner_radius = 0.95
+	torus.outer_radius = 1.00
+	torus.rings = 40
+	torus.ring_segments = 8
+	wave_node.mesh = torus
+	wave_node.rotation.x = PI * 0.5
+	var mat := StandardMaterial3D.new()
+	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	mat.albedo_color = Color(0.38, 0.94, 1.0, 0.72)
+	mat.emission_enabled = true
+	mat.emission = Color(0.32, 0.90, 1.0)
+	mat.emission_energy_multiplier = 2.0
+	wave_node.set_surface_override_material(0, mat)
+	ring_parts_root.add_child(wave_node)
+	wave_node.global_position = Vector3(world_pos.x, world_pos.y, 0.25)
+	_demo_pulses.append({"node": wave_node, "mat": mat, "radius": 0.8})
+
+
+func _tick_demo_pulses(delta: float) -> void:
+	var idx: int = _demo_pulses.size() - 1
+	while idx >= 0:
+		var p: Dictionary = _demo_pulses[idx]
+		var node := p["node"] as MeshInstance3D
+		var r: float = float(p["radius"]) + 7.2 * delta
+		p["radius"] = r
+		node.scale = Vector3(r, r, 1.0)
+		var mat := p["mat"] as StandardMaterial3D
+		mat.albedo_color.a = clampf(0.75 * (1.0 - r / 6.8), 0.0, 0.75)
+		if r >= 6.8:
+			node.queue_free()
+			_demo_pulses.remove_at(idx)
+		else:
+			_demo_pulses[idx] = p
+		idx -= 1
+
+
 func _on_dock_charge_started(dock_idx: int) -> void:
 	_active_dock_idx = dock_idx
 	if dock_idx >= 0 and dock_idx < _dock_nodes.size():
 		_dock_nodes[dock_idx].add_to_group(&"swallow_targets")
-	_show_toast("◉ 充电坞蓄能中！吞火花铜镖（LB）反吐熄灭它！", Color(1.0, 0.72, 0.22))
+	_show_toast("◉ 充电坞蓄能中！[LB] 吞火花镖反吐熄灭它（顺导线反噬 4 HP）！", Color(1.0, 0.72, 0.22))
 
 
 func _on_dock_charge_progress(dock_idx: int, ratio: float) -> void:
@@ -389,7 +473,7 @@ func _on_dock_charge_completed(dock_idx: int, world_pos: Vector3) -> void:
 	_spawn_ring_wave(world_pos)
 	if audio_chime != null:
 		audio_chime.play_cannon_fire()
-	_show_toast("◉ 坞蓄能完毕！低矮环道电浪扩散（跳跃/LB 可躲！）", Color(1.0, 0.50, 0.16))
+	_show_toast("◉ 坞释放不可弹反电浪！快跳/失重躲开（下次先吞镖灭坞）！", Color(1.0, 0.42, 0.16))
 
 
 func _on_dock_charge_cancelled(dock_idx: int) -> void:
@@ -406,7 +490,7 @@ func _clear_dock_active(dock_idx: int) -> void:
 		_active_dock_idx = -1
 
 
-## 检测玩家反吐的 D-60 铜镖是否击中正在充能的 ◉ 坞
+## 检测玩家反吐的吞镖光弹是否击中正在充能的 ◉ 坞
 func _check_swallow_shots_vs_docks() -> void:
 	if _active_dock_idx < 0 or _active_dock_idx >= _dock_nodes.size():
 		return
@@ -429,59 +513,75 @@ func extinguish_charging_dock() -> bool:
 		return false
 	var d_pos := _dock_nodes[_active_dock_idx].global_position
 	dock_extinguish_count += 1
-	_spawn_spark_burst(d_pos, 14, Color(0.42, 0.96, 1.0))
+	_spawn_spark_burst(d_pos, 16, Color(0.42, 0.96, 1.0))
+	if boss != null and is_instance_valid(boss):
+		_spawn_spark_burst(boss.global_position, 10, Color(1.0, 0.88, 0.34))
 	if audio_chime != null:
 		audio_chime.play_parry_ding()
 	if boss != null:
-		boss.cancel_active_dock_charge()
-	_show_toast("✓ D-60 熄灭充电坞！中断环道电浪！", Color(0.42, 0.98, 0.72))
+		boss.cancel_active_dock_charge(true)
+	_show_toast("✓ 熄灭充电坞！中断电浪并顺导线反噬 Boss -4 HP！", Color(0.42, 0.98, 0.72))
 	return true
 
 
+## D-87：环道电浪明确设为不可弹反（暗朱红+熔橙双环辨识，仅能跳躲/位移/提前灭坞！）
 func _spawn_ring_wave(origin: Vector3) -> void:
 	ring_wave_spawn_count += 1
-	var wave_node := MeshInstance3D.new()
+	var wave_root := Node3D.new()
+	var outer_t := MeshInstance3D.new()
 	var torus := TorusMesh.new()
-	torus.inner_radius = 0.85
-	torus.outer_radius = 1.08
-	torus.rings = 32
+	torus.inner_radius = 0.95
+	torus.outer_radius = 1.01
+	torus.rings = 40
 	torus.ring_segments = 10
-	wave_node.mesh = torus
-	wave_node.rotation.x = PI * 0.5
+	outer_t.mesh = torus
+	outer_t.rotation.x = PI * 0.5
 	var mat := StandardMaterial3D.new()
 	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	mat.albedo_color = Color(1.0, 0.62, 0.16, 0.88)
+	mat.albedo_color = Color(0.95, 0.24, 0.14, 0.92)
 	mat.emission_enabled = true
-	mat.emission = Color(1.0, 0.46, 0.12)
-	mat.emission_energy_multiplier = 2.6
-	wave_node.set_surface_override_material(0, mat)
-	ring_parts_root.add_child(wave_node)
-	wave_node.global_position = Vector3(origin.x, origin.y, 0.25)
-	_ring_waves.append({"node": wave_node, "mat": mat, "origin": origin, "radius": 0.8, "hit_player": false})
+	mat.emission = Color(1.0, 0.28, 0.10)
+	mat.emission_energy_multiplier = 2.8
+	outer_t.set_surface_override_material(0, mat)
+	wave_root.add_child(outer_t)
+
+	var inner_t := MeshInstance3D.new()
+	var i_torus := TorusMesh.new()
+	i_torus.inner_radius = 0.91
+	i_torus.outer_radius = 0.95
+	i_torus.rings = 40
+	i_torus.ring_segments = 8
+	inner_t.mesh = i_torus
+	inner_t.rotation.x = PI * 0.5
+	var i_mat := StandardMaterial3D.new()
+	i_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	i_mat.albedo_color = Color(0.32, 0.06, 0.04, 0.88)
+	inner_t.set_surface_override_material(0, i_mat)
+	wave_root.add_child(inner_t)
+
+	ring_parts_root.add_child(wave_root)
+	wave_root.global_position = Vector3(origin.x, origin.y, 0.25)
+	_ring_waves.append({"node": wave_root, "mat": mat, "inner_mat": i_mat, "origin": origin, "radius": 0.8, "hit_player": false, "can_parry": false})
 
 
 func _tick_ring_waves(delta: float) -> void:
 	var idx: int = _ring_waves.size() - 1
 	while idx >= 0:
 		var w: Dictionary = _ring_waves[idx]
-		var node := w["node"] as MeshInstance3D
+		var node := w["node"] as Node3D
 		var r: float = float(w["radius"]) + 8.6 * delta
 		w["radius"] = r
 		node.scale = Vector3(r, r, 1.0)
-		var mat := w["mat"] as StandardMaterial3D
-		mat.albedo_color.a = clampf(1.0 - r / 12.5, 0.0, 0.9)
+		var alpha_val: float = clampf(1.0 - r / 10.5, 0.0, 0.92)
+		(w["mat"] as StandardMaterial3D).albedo_color.a = alpha_val
+		(w["inner_mat"] as StandardMaterial3D).albedo_color.a = alpha_val * 0.85
 		if not bool(w["hit_player"]) and player != null and is_instance_valid(player):
 			var p_dist: float = Vector2(player.global_position.x - (w["origin"] as Vector3).x, player.global_position.y - (w["origin"] as Vector3).y).length()
-			if absf(p_dist - r) <= 0.48:
+			if absf(p_dist - r) <= 0.42:
 				w["hit_player"] = true
-				if player.get_active_parry_tier() != &"":
-					if audio_chime != null:
-						audio_chime.play_parry_ding()
-					player.gain_overcharge(1)
-					_show_toast("叮！弹反环道电浪 +1 爆槽！", Color(1.0, 0.88, 0.30))
-				else:
-					player.take_damage(1, Vector3(0.0, 0.5, 0.0), &"ring_wave")
-		if r >= 12.5:
+				# D-87：环道电浪不可弹反、不送免费爆槽！
+				player.take_damage(1, Vector3(0.0, 0.5, 0.0), &"ring_wave")
+		if r >= 10.5:
 			node.queue_free()
 			_ring_waves.remove_at(idx)
 		else:
@@ -491,7 +591,7 @@ func _tick_ring_waves(delta: float) -> void:
 
 ## ── 6. 中心 0.0g 玻璃井轻量预警扫电（防玩家无限挂机中轴井） ──
 func _tick_core_spark(delta: float) -> void:
-	if boss == null or boss.is_defeated:
+	if boss == null or boss.is_defeated or boss.state == BossRingCar.CarState.OPENING_DEMO:
 		core_spark_active = false
 		if _core_spark_bar != null:
 			_core_spark_bar.visible = false
@@ -514,7 +614,7 @@ func _tick_core_spark(delta: float) -> void:
 			if p.length() < CORE_WELL_RADIUS - 0.15:
 				var line_dir := Vector2(cos(_core_spark_angle), sin(_core_spark_angle))
 				var perp: float = absf(p.x * (-line_dir.y) + p.y * line_dir.x)
-				if perp <= 0.34 and player.get_active_parry_tier() == &"":
+				if perp <= 0.34:
 					player.take_damage(1, Vector3(-line_dir.y, line_dir.x, 0.0), &"core_spark")
 		if _core_spark_active_left <= 0.0:
 			core_spark_active = false
@@ -563,10 +663,12 @@ func _on_boss_hp_changed(_hp: int, _max_hp: int, _phase: int) -> void:
 func _on_boss_phase_changed(new_phase: int) -> void:
 	if new_phase == 2:
 		arena_all_zero_g = true
+		p2_bridge_shield_active = true
+		_set_inner_bridge_shield_visuals(true)
+		_on_demo_pulse_requested(Vector3.ZERO)
 		if player != null:
 			player.gravity_strength = 0.0
 			player.gravity_dir = Vector3.ZERO
-			player.in_vacuum = false
 		if world_env != null and world_env.environment != null:
 			world_env.environment.background_color = _p2_bg_color
 		if _core_glass_mat != null:
@@ -583,7 +685,11 @@ func _on_boss_defeated() -> void:
 func reset_fight() -> void:
 	Engine.time_scale = 1.0
 	_hitstop_active = false
+	chamber_gravity_g = 1.0
+	chamber_in_vacuum = false
 	arena_all_zero_g = false
+	p2_bridge_shield_active = false
+	_set_inner_bridge_shield_visuals(false)
 	player_in_core_well = false
 	inner_ring_angle_deg = 0.0
 	inner_ring_rotating = false
@@ -591,8 +697,10 @@ func reset_fight() -> void:
 	inner_ring_step_count = 0
 	dock_extinguish_count = 0
 	ring_wave_spawn_count = 0
+	demo_pulse_spawn_count = 0
 	lt_lock_trigger_count = 0
 	core_spark_active = false
+	_topple_puff_timer = 0.0
 	_core_spark_timer = 3.2
 	_core_spark_windup_left = 0.0
 	_core_spark_active_left = 0.0
@@ -621,6 +729,10 @@ func reset_fight() -> void:
 		if is_instance_valid(w["node"]):
 			(w["node"] as Node).queue_free()
 	_ring_waves.clear()
+	for p in _demo_pulses:
+		if is_instance_valid(p["node"]):
+			(p["node"] as Node).queue_free()
+	_demo_pulses.clear()
 
 	if player != null:
 		_suppress_lt_detect = true
@@ -628,13 +740,14 @@ func reset_fight() -> void:
 		player.reset_for_playground(PLAYER_START_POS)
 		player.gravity_strength = NORMAL_GRAVITY
 		player.gravity_dir = Vector3(0.0, -1.0, 0.0)
-		player.in_vacuum = false
+		player.set_in_vacuum(false)
 		_last_player_overcharge = player.overcharge_energy
 		_suppress_lt_detect = false
 
 	if boss != null:
 		boss.reset_boss()
 		boss.wake_up()
+		_boss_prev_pos = Vector2(boss.global_position.x, boss.global_position.y)
 
 	_refresh_player_hud()
 	_refresh_boss_hud()
@@ -688,6 +801,25 @@ func _build_backdrop_and_rails() -> void:
 		spoke.rotation.z = float(i) * PI * 0.25
 		spoke.set_surface_override_material(0, spoke_mat)
 		arena_root.add_child(spoke)
+
+	# 4 枚外环 45° 换向撞栓地标（直观解释每完成 3 坞换向转桥）
+	var pin_mat := StandardMaterial3D.new()
+	pin_mat.albedo_color = Color(0.95, 0.72, 0.24)
+	pin_mat.emission_enabled = true
+	pin_mat.emission = Color(1.0, 0.64, 0.16)
+	pin_mat.emission_energy_multiplier = 1.2
+	for i in range(4):
+		var pa: float = deg_to_rad(45.0 + float(i) * 90.0)
+		var pin := MeshInstance3D.new()
+		var pm := CylinderMesh.new()
+		pm.top_radius = 0.18
+		pm.bottom_radius = 0.26
+		pm.height = 0.62
+		pin.mesh = pm
+		pin.rotation.x = PI * 0.5
+		pin.position = Vector3(cos(pa) * 10.6, sin(pa) * 10.6, -0.35)
+		pin.set_surface_override_material(0, pin_mat)
+		arena_root.add_child(pin)
 
 
 func _build_outer_ring() -> void:
@@ -841,6 +973,12 @@ func _build_inner_ring_bridges() -> void:
 	cyan_mat.emission_enabled = true
 	cyan_mat.emission = Color(0.24, 0.82, 0.92)
 	cyan_mat.emission_energy_multiplier = 0.28
+
+	_bridge_shield_mats = [amber_mat, cyan_mat]
+	_bridge_base_mats = [
+		{"albedo": amber_mat.albedo_color, "emission": amber_mat.emission, "energy": amber_mat.emission_energy_multiplier},
+		{"albedo": cyan_mat.albedo_color, "emission": cyan_mat.emission, "energy": cyan_mat.emission_energy_multiplier},
+	]
 
 	var sub_deg: float = INNER_BRIDGE_ARC_DEG / float(INNER_BRIDGE_SUBSEGS)
 	var sub_w: float = 2.0 * INNER_RING_RADIUS * tan(deg_to_rad(sub_deg * 0.5)) * 1.06
@@ -1025,6 +1163,30 @@ func _update_dock_visuals() -> void:
 			mat.emission_energy_multiplier = 0.75
 
 
+func _set_inner_bridge_shield_visuals(active: bool) -> void:
+	for i in range(_bridge_shield_mats.size()):
+		var mat := _bridge_shield_mats[i]
+		if active:
+			mat.albedo_color = Color(0.32, 0.92, 1.0)
+			mat.emission = Color(0.24, 0.95, 1.0)
+			mat.emission_energy_multiplier = 1.65
+		elif i < _bridge_base_mats.size():
+			var base: Dictionary = _bridge_base_mats[i]
+			mat.albedo_color = base["albedo"] as Color
+			mat.emission = base["emission"] as Color
+			mat.emission_energy_multiplier = float(base["energy"])
+
+
+func _tick_topple_puffs(delta: float) -> void:
+	if boss == null or boss.is_defeated or boss.state != BossRingCar.CarState.TOPPLED_STUN:
+		_topple_puff_timer = 0.0
+		return
+	_topple_puff_timer -= delta
+	if _topple_puff_timer <= 0.0:
+		_topple_puff_timer = 0.22
+		_spawn_spark_burst(boss.global_position + Vector3(0.0, 0.55, 0.2), 3, Color(1.0, 0.84, 0.28))
+
+
 func _spawn_spark_burst(origin: Vector3, count: int, color: Color) -> void:
 	for _i in range(count):
 		var sp := MeshInstance3D.new()
@@ -1128,8 +1290,9 @@ func _refresh_player_hud() -> void:
 	if overcharge_text != null:
 		overcharge_text.text = "爆槽 %.1f / %d" % [player.overcharge_energy / 100.0, player.overcharge_max]
 	if state_label != null:
-		var g_tag: String = "0.0g 全舱保压" if arena_all_zero_g else ("0.0g 核心井" if player_in_core_well else "1.0g 外环")
-		state_label.text = "状态：%s ｜ 重力：%s" % [player.get_state_label_text(), g_tag]
+		var vac_tag: String = " · 真空" if chamber_in_vacuum else ""
+		var g_tag: String = "0.0g 全舱保压" if arena_all_zero_g else ("0.0g 核心井" if player_in_core_well else ("%.1fg 外环" % chamber_gravity_g if chamber_gravity_g >= 0.15 else "0.0g 外环"))
+		state_label.text = "状态：%s ｜ 重力：%s%s" % [player.get_state_label_text(), g_tag, vac_tag]
 
 
 func _refresh_boss_hud() -> void:
@@ -1157,18 +1320,40 @@ func _refresh_boss_hud() -> void:
 		elif inner_ring_rotate_cd > 0.0:
 			bridge_status_label.text = "内环钢桥：CD %.1fs（LT 清零）" % inner_ring_rotate_cd
 			bridge_status_label.add_theme_color_override("font_color", Color(0.76, 0.72, 0.56))
+		elif p2_bridge_shield_active:
+			bridge_status_label.text = "内环磁盾：就绪 [Y 转90° 拦红激光 12伤]"
+			bridge_status_label.add_theme_color_override("font_color", Color(0.42, 0.98, 1.0))
 		else:
 			bridge_status_label.text = "内环钢桥：就绪 [Y 转90°]"
 			bridge_status_label.add_theme_color_override("font_color", Color(0.42, 0.96, 1.0))
 	if dock_status_label != null:
 		if _active_dock_idx >= 0:
-			dock_status_label.text = "充电坞：蓄能中！（D-60 可灭）"
+			dock_status_label.text = "充电坞：蓄能中！（LB 吞镖灭坞 -4HP）"
 			dock_status_label.add_theme_color_override("font_color", Color(1.0, 0.56, 0.20))
 		else:
 			dock_status_label.text = "充电坞：4 座待机"
 			dock_status_label.add_theme_color_override("font_color", Color(0.90, 0.76, 0.44))
 	if boss_state_label != null:
 		boss_state_label.text = boss.get_state_display_text()
+	if priority_banner_label != null:
+		if boss.is_defeated:
+			priority_banner_label.text = "✓ 已温柔停靠 6 点钟 · 按 [R] 再战"
+			priority_banner_label.add_theme_color_override("font_color", Color(0.46, 0.98, 0.68))
+		elif boss.state == BossRingCar.CarState.TOPPLED_STUN:
+			priority_banner_label.text = "★ 侧翻硬直中！快冲上去狂按 [X/J] 连斩（3 伤/刀）！"
+			priority_banner_label.add_theme_color_override("font_color", Color(1.0, 0.92, 0.28))
+		elif boss.state == BossRingCar.CarState.OPENING_DEMO:
+			priority_banner_label.text = "开场示范：红激光迎头 [B+LB] 截停（13伤）｜ 停坞 [LB] 吞镖灭坞"
+			priority_banner_label.add_theme_color_override("font_color", Color(0.48, 0.96, 1.0))
+		elif boss.phase == 2:
+			priority_banner_label.text = "P2 失重：提前 [Y] 转磁能钢桥拦红激光（12伤）｜ 或 [B+LB] 截停（13伤）"
+			priority_banner_label.add_theme_color_override("font_color", Color(0.42, 0.96, 1.0))
+		elif _active_dock_idx >= 0:
+			priority_banner_label.text = "优先：按 [LB] 吞火花镖反吐熄灭发光充电坞（断电浪 + 反噬 4 伤）"
+			priority_banner_label.add_theme_color_override("font_color", Color(1.0, 0.74, 0.24))
+		else:
+			priority_banner_label.text = "优先：红激光加速时迎头 [B+LB] 截停（13伤 + 侧翻连斩）｜ 穿核心井抄近道"
+			priority_banner_label.add_theme_color_override("font_color", Color(1.0, 0.88, 0.36))
 
 
 func _show_toast(message: String, color: Color) -> void:

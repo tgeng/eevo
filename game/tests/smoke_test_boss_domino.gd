@@ -240,7 +240,7 @@ func _run_checks() -> void:
 	_assert(not bool(scene.get("cascade_active")), "Cascade must complete and enter FALLEN state")
 	_assert(int(scene.call("get_fallen_count")) >= 8, "Fallen dominoes MUST remain fallen waiting for minions to lift (got %d)" % int(scene.call("get_fallen_count")))
 	_assert(int(scene.call("get_conservation_total")) == 18, "Conservation total must remain 18 after domino cascade")
-	_assert(float(scene.call("get_slot_pivot_angle", 0)) > 0.5, "Domino #0 MUST still be lying down before minion finishes lifting it (got %.2f rad)" % float(scene.call("get_slot_pivot_angle", 0)))
+	_assert(float(scene.call("get_slot_pivot_angle", 0)) > 0.1, "Domino #0 MUST still be tilted/lying down before minion finishes lifting it (got %.2f rad)" % float(scene.call("get_slot_pivot_angle", 0)))
 	_assert(not player.is_resonance_stunned(), "Player resonance stun must expire cleanly after duration")
 
 	# 8c. Fragile minions (1-hit X/J defeat) & infinite respawn

@@ -20,9 +20,11 @@ signal camera_shake_requested(strength: float, duration: float)
 signal hitstop_requested(duration: float)
 signal defeated_signal
 signal spawn_orb_requested(origin: Vector3, velocity: Vector3)
+signal spawn_ground_waves_requested(origin_x: float)
 
 enum BossState {
 	DORMANT,
+	INTRO_SHOWCASE,
 	IDLE_HOVER,
 	SOLAR_SWEEP_WINDUP,
 	SOLAR_SWEEP_ACTIVE,
@@ -30,6 +32,7 @@ enum BossState {
 	MOLTEN_ORB_FIRE,
 	RED_LASER_WINDUP,
 	RED_LASER_SWEEP,
+	GRAVITY_CRUSH_WINDUP,
 	D85_QUAKE,
 	GRAVITY_SLAM_FALL,
 	KNEEL_VULNERABLE,
@@ -57,7 +60,7 @@ const KNEEL_DURATION: float = 4.0
 const D85_QUAKE_DURATION: float = 0.8
 const FLATTEN_COOLDOWN: float = 6.0
 
-const HOVER_Y_ZERO_G: float = 5.4
+const HOVER_Y_ZERO_G: float = 4.6
 const HOVER_Y_HIGH_G: float = 3.2
 const GROUND_Y: float = 0.0
 const FLOOR_PIN_Y: float = 0.65
@@ -68,12 +71,16 @@ const ARENA_PIN_MAX_X: float = 10.4
 const HIT_CENTER_OFFSET_Y: float = 2.65
 const HIT_HALF_EXTENTS := Vector2(2.35, 2.75)
 
-const SOLAR_WINDUP_DUR: float = 0.72
-const SOLAR_ACTIVE_DUR: float = 1.05
+const INTRO_SHOWCASE_DUR: float = 1.45
+const SOLAR_WINDUP_DUR: float = 0.85
+const SOLAR_ACTIVE_DUR: float = 1.15
+const SOLAR_BEAM_LEN: float = 19.0
 const ORB_WINDUP_DUR: float = 0.42
-const RED_LASER_WINDUP_DUR: float = 0.78
-const RED_LASER_ACTIVE_DUR: float = 1.15
-const LASER_PARRY_GRACE: float = 0.55
+const RED_LASER_WINDUP_DUR: float = 0.90
+const RED_LASER_ACTIVE_DUR: float = 1.25
+const RED_LASER_BEAM_LEN: float = 22.0
+const LASER_PARRY_GRACE: float = 0.62
+const GRAVITY_CRUSH_WINDUP_DUR: float = 0.68
 
 
 ## 黄铜胸栓实体（挂入 &"enemies" 以便 X/J / B 黑铁球 / D-60 / LT 直接击碎；stun_timer 常正防误伤玩家）
@@ -255,9 +262,11 @@ var last_damage_source: StringName = &""
 var solar_sweeps_done: int = 0
 var molten_orbs_fired: int = 0
 var red_laser_sweeps_done: int = 0
-var red_laser_angle: float = 0.0
+var ground_waves_fired: int = 0
+var red_laser_angle: float = PI
 var red_laser_active: bool = false
 var red_laser_parry_window: bool = false
+var solar_beam_angle: float = PI
 var victory_cradle_active: bool = false
 
 var _player_ref: Node3D = null
@@ -269,7 +278,13 @@ var _next_move_idx: int = 0
 var _laser_deflected_this_sweep: bool = false
 var _laser_hit_player_this_sweep: bool = false
 var _solar_hit_player_this_sweep: bool = false
+var _solar_sweep_start_angle: float = PI
+var _solar_sweep_end_angle: float = PI
 var _pin_release_pending: bool = false
+var _orb_burst_left: int = 0
+var _orb_burst_timer: float = 0.0
+var _flatten_drop_offset_y: float = 0.0
+var _steam_puff_timer: float = 0.0
 var _anim_time: float = 0.0
 
 var _chest_pins: Array[ChestPinEntity] = []
@@ -293,9 +308,21 @@ var _halo_mid: MeshInstance3D
 var _halo_inner: MeshInstance3D
 var _chest_door_l: MeshInstance3D
 var _chest_door_r: MeshInstance3D
+var _robe_l: MeshInstance3D
+var _robe_r: MeshInstance3D
+var _pin_beacons: Array[MeshInstance3D] = []
+var _pin_beacon_mats: Array[StandardMaterial3D] = []
+var _slam_ring: MeshInstance3D
+var _slam_ring_mat: StandardMaterial3D
+var _slam_ring_progress: float = 1.0
+var _steam_puffs: Array[MeshInstance3D] = []
 var _fire_shroud: Node3D
 var _red_laser_beam: MeshInstance3D
+var _red_laser_sight: MeshInstance3D
+var _red_laser_sight_mat: StandardMaterial3D
 var _solar_beam: MeshInstance3D
+var _solar_sight: MeshInstance3D
+var _solar_sight_mat: StandardMaterial3D
 var _ark_cradle_ring: MeshInstance3D
 var _helmet_orbit_root: Node3D
 var _predecessor_helmets: Array[Node3D] = []
@@ -462,6 +489,81 @@ func _build_visuals() -> void:
 		sh.set_surface_override_material(0, _gold_mat)
 		_body_pivot.add_child(sh)
 
+	# 巨像洁白瓷殿长袍裙摆（exp-21 标志剪影，真结局时缓缓展平成黄金摇篮底座！）
+	var robe_m := BoxMesh.new()
+	robe_m.size = Vector3(1.18, 2.25, 0.52)
+	_robe_l = MeshInstance3D.new()
+	_robe_l.mesh = robe_m
+	_robe_l.position = Vector3(-1.35, 0.92, -0.25)
+	_robe_l.rotation = Vector3(0.0, 0.0, -0.18)
+	_robe_l.set_surface_override_material(0, _porcelain_mat)
+	_body_pivot.add_child(_robe_l)
+
+	_robe_r = MeshInstance3D.new()
+	_robe_r.mesh = robe_m
+	_robe_r.position = Vector3(1.35, 0.92, -0.25)
+	_robe_r.rotation = Vector3(0.0, 0.0, 0.18)
+	_robe_r.set_surface_override_material(0, _porcelain_mat)
+	_body_pivot.add_child(_robe_r)
+
+	# 胸口 3 枚图形提醒灯（白=稳固 → 橙闪=破防待拆 → 暗=已拆！）
+	_pin_beacons.clear()
+	_pin_beacon_mats.clear()
+	var beacon_m := SphereMesh.new()
+	beacon_m.radius = 0.18
+	beacon_m.height = 0.36
+	for bi in range(TOTAL_PINS):
+		var bmat := StandardMaterial3D.new()
+		bmat.albedo_color = Color(0.95, 0.98, 1.0)
+		bmat.emission_enabled = true
+		bmat.emission = Color(0.90, 0.96, 1.0)
+		bmat.emission_energy_multiplier = 1.6
+		var beacon := MeshInstance3D.new()
+		beacon.mesh = beacon_m
+		beacon.position = Vector3((float(bi) - 1.0) * 0.72, 3.62, 1.38)
+		beacon.set_surface_override_material(0, bmat)
+		_body_pivot.add_child(beacon)
+		_pin_beacons.append(beacon)
+		_pin_beacon_mats.append(bmat)
+
+	# 钟冠鎏金尖戟（强化“神圣殿堂”轮廓）
+	var spire_m := CylinderMesh.new()
+	spire_m.top_radius = 0.04
+	spire_m.bottom_radius = 0.16
+	spire_m.height = 1.15
+	for side in [-1.0, 0.0, 1.0]:
+		var sp := MeshInstance3D.new()
+		sp.mesh = spire_m
+		sp.position = Vector3(side * 0.56, 5.45 if side == 0.0 else 5.20, 0.02)
+		sp.rotation = Vector3(0.0, 0.0, side * -0.22)
+		sp.set_surface_override_material(0, _gold_mat)
+		_body_pivot.add_child(sp)
+
+	# 压扁冲击光环与破防金色暖雾
+	_slam_ring_mat = StandardMaterial3D.new()
+	_slam_ring_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	_slam_ring_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	_slam_ring_mat.albedo_color = Color(1.0, 0.86, 0.28, 0.0)
+	_slam_ring = _make_torus(1.4, 1.85, _slam_ring_mat, Vector3(0.0, 0.28, 0.0))
+	_slam_ring.visible = false
+	_visual_root.add_child(_slam_ring)
+
+	_steam_puffs.clear()
+	var puff_mat := StandardMaterial3D.new()
+	puff_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	puff_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	puff_mat.albedo_color = Color(1.0, 0.92, 0.62, 0.42)
+	var puff_m := SphereMesh.new()
+	puff_m.radius = 0.36
+	puff_m.height = 0.72
+	for pi in range(6):
+		var puff := MeshInstance3D.new()
+		puff.mesh = puff_m
+		puff.set_surface_override_material(0, puff_mat)
+		puff.visible = false
+		_visual_root.add_child(puff)
+		_steam_puffs.append(puff)
+
 	# 三重鎏金同心冠环
 	_halo_outer = _make_torus(3.45, 3.72, _gold_mat, Vector3(0.0, 3.35, -0.95))
 	_halo_mid = _make_torus(2.65, 2.86, _gold_mat, Vector3(0.0, 3.65, -0.70))
@@ -491,33 +593,55 @@ func _build_visuals() -> void:
 		emb.set_surface_override_material(0, _shroud_mat)
 		_fire_shroud.add_child(emb)
 
-	# Phase 1 日冕扫射光束
+	# Phase 1 日冕扫射光束（全向旋转对齐 dir，含预警细瞄准线！）
 	_solar_mat = StandardMaterial3D.new()
 	_solar_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	_solar_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	_solar_mat.albedo_color = Color(1.0, 0.72, 0.16, 0.72)
+	_solar_mat.albedo_color = Color(1.0, 0.72, 0.16, 0.78)
 	_solar_beam = MeshInstance3D.new()
 	var sbm := BoxMesh.new()
-	sbm.size = Vector3(18.0, 0.62, 0.42)
+	sbm.size = Vector3(SOLAR_BEAM_LEN, 0.68, 0.42)
 	_solar_beam.mesh = sbm
-	_solar_beam.position = Vector3(-9.0, 2.45, 0.85)
 	_solar_beam.set_surface_override_material(0, _solar_mat)
 	_solar_beam.visible = false
 	_visual_root.add_child(_solar_beam)
 
-	# Phase 3 D-83 红色激光核扫射束（B+LB 重钟弹反 → 12 HP！）
+	_solar_sight_mat = StandardMaterial3D.new()
+	_solar_sight_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	_solar_sight_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	_solar_sight_mat.albedo_color = Color(1.0, 0.88, 0.36, 0.65)
+	_solar_sight = MeshInstance3D.new()
+	var ssm := BoxMesh.new()
+	ssm.size = Vector3(SOLAR_BEAM_LEN, 0.12, 0.18)
+	_solar_sight.mesh = ssm
+	_solar_sight.set_surface_override_material(0, _solar_sight_mat)
+	_solar_sight.visible = false
+	_visual_root.add_child(_solar_sight)
+
+	# Phase 3 D-83 红色激光核扫射束（全向旋转严格对齐 ray dir，含细锁定准线！）
 	_laser_mat = StandardMaterial3D.new()
 	_laser_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	_laser_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	_laser_mat.albedo_color = Color(1.0, 0.12, 0.10, 0.88)
+	_laser_mat.albedo_color = Color(1.0, 0.12, 0.10, 0.90)
 	_red_laser_beam = MeshInstance3D.new()
 	var lbm := BoxMesh.new()
-	lbm.size = Vector3(22.0, 0.56, 0.46)
+	lbm.size = Vector3(RED_LASER_BEAM_LEN, 0.58, 0.46)
 	_red_laser_beam.mesh = lbm
-	_red_laser_beam.position = Vector3(-11.0, 2.45, 0.95)
 	_red_laser_beam.set_surface_override_material(0, _laser_mat)
 	_red_laser_beam.visible = false
 	_visual_root.add_child(_red_laser_beam)
+
+	_red_laser_sight_mat = StandardMaterial3D.new()
+	_red_laser_sight_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	_red_laser_sight_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	_red_laser_sight_mat.albedo_color = Color(1.0, 0.18, 0.14, 0.85)
+	_red_laser_sight = MeshInstance3D.new()
+	var lsm := BoxMesh.new()
+	lsm.size = Vector3(RED_LASER_BEAM_LEN, 0.14, 0.20)
+	_red_laser_sight.mesh = lsm
+	_red_laser_sight.set_surface_override_material(0, _red_laser_sight_mat)
+	_red_laser_sight.visible = false
+	_visual_root.add_child(_red_laser_sight)
 
 	# 黄金摇篮光环（真结局转化主视觉，战斗期作为下方底座柔和发光）
 	_ark_cradle_ring = _make_torus(3.9, 4.35, _cradle_mat, Vector3(0.0, 0.65, -0.6))
@@ -613,8 +737,11 @@ func set_player_ref(p: Node3D) -> void:
 
 func wake_up() -> void:
 	if state == BossState.DORMANT:
-		state = BossState.IDLE_HOVER
-		_state_timer = 1.0
+		state = BossState.INTRO_SHOWCASE
+		_state_timer = INTRO_SHOWCASE_DUR
+		_slam_ring_progress = 0.0
+		if audio_chime != null:
+			audio_chime.play_chime(2.2)
 
 
 func reset_boss(start_pos: Vector3) -> void:
@@ -658,12 +785,19 @@ func reset_boss(start_pos: Vector3) -> void:
 	solar_sweeps_done = 0
 	molten_orbs_fired = 0
 	red_laser_sweeps_done = 0
+	ground_waves_fired = 0
+	red_laser_angle = PI
+	solar_beam_angle = PI
 	red_laser_active = false
 	red_laser_parry_window = false
 	victory_cradle_active = false
 	_laser_deflected_this_sweep = false
 	_laser_hit_player_this_sweep = false
 	_solar_hit_player_this_sweep = false
+	_orb_burst_left = 0
+	_orb_burst_timer = 0.0
+	_flatten_drop_offset_y = 0.0
+	_slam_ring_progress = 1.0
 	_hurt_cooldown = 0.0
 	_hurt_flash_timer = 0.0
 	_next_move_idx = 0
@@ -671,6 +805,7 @@ func reset_boss(start_pos: Vector3) -> void:
 	_state_timer = 1.0
 	_body_pivot.scale = Vector3.ONE
 	_body_pivot.rotation = Vector3.ZERO
+	_body_pivot.position = Vector3.ZERO
 
 	for i in range(_chest_pins.size()):
 		var pin := _chest_pins[i]
@@ -845,8 +980,11 @@ func trigger_gravity_flatten() -> bool:
 	laser_sweep_state_changed.emit(false, false)
 
 	state = BossState.GRAVITY_SLAM_FALL
+	var prev_y: float = global_position.y
 	_state_timer = 0.25
 	global_position.y = GROUND_Y
+	_flatten_drop_offset_y = maxf(0.0, prev_y - GROUND_Y)
+	_slam_ring_progress = 0.0
 	kneel_timer = KNEEL_DURATION
 	stun_timer = KNEEL_DURATION
 
@@ -860,6 +998,34 @@ func trigger_gravity_flatten() -> bool:
 	hitstop_requested.emit(0.07)
 	boss_feedback.emit("★ 高重力压扁！巨像重砸 -%d HP · 金冠跪地 4.0s 输出窗！" % FLATTEN_SLAM_DAMAGE, Color(1.0, 0.88, 0.26))
 	return true
+
+
+## 供外部 D-85 拼舱系统或舞台总控查询压扁冷却剩余秒数
+func get_flatten_cooldown() -> float:
+	return flatten_cooldown
+
+
+## 供外部查询单行置顶优先指令（一眼明白此刻最该按什么！）
+func get_priority_hint_text() -> String:
+	if is_defeated:
+		return "✓ 真结局「万船咬合大母钟」· 先代 eevo 瓷盔齐亮围绕（按 R 重温）"
+	if phase == 1:
+		if shroud_active:
+			return "先按 [2]（或 Tab→2）甩进破口真空灭火！[LB] 吞熔核弹"
+		return "火罩已熄！按 [T] 蓄冷热裂纹 → [LB] 吞弹 / [X] 打进 P2"
+	if phase == 2:
+		if not chest_open:
+			return "按 [T] 冷热骤变炸开胸舱，露出 3 枚黄铜胸栓！"
+		if pins_on_floor:
+			return "滚 [B] 黑铁球压碎地面胸栓！（%d/3）" % pins_broken
+		return "击碎 3 枚胸栓（%d/3）· 按 [3] 甩进外环震落地面用 [B] 砸！" % pins_broken
+	if red_laser_active:
+		return "⚠ 红激光锁定！[B+LB] 重钟弹反（-12 HP）或 [RB/RT] 高速甩脱！"
+	if state == BossState.KNEEL_VULNERABLE:
+		return "★ 金冠跪地 %.1fs！冲近用 [X/B/LT] 疯狂输出！" % kneel_timer
+	if flatten_cooldown > 0.05:
+		return "红激光按 [B+LB] 弹反（-12）· 压扁冷却 %.1fs（之后切离再回 [3]）" % flatten_cooldown
+	return "切离再切回 [3] 外环 2.0g 压扁（-24 HP）· 红激光按 [B+LB]（-12）"
 
 
 ## 供舞台或测试直查当前未碎胸栓列表
@@ -961,6 +1127,11 @@ func take_damage(amount: int, _hit_dir: Vector3 = Vector3.ZERO, _cause_stun: boo
 
 	_hurt_cooldown = 0.09 if not ignore_cooldown else 0.0
 	_hurt_flash_timer = 0.14
+
+	# 开场演出期间玩家提前挥击立刻切入战斗，不卡手感！
+	if state == BossState.INTRO_SHOWCASE:
+		state = BossState.IDLE_HOVER
+		_state_timer = 0.65
 
 	# Phase 1：允许持久 X/J 或 D-60 磨破火罩；破口抽风已直接灭火
 	if phase == 1 and shroud_active:
@@ -1087,6 +1258,18 @@ func _physics_process(delta: float) -> void:
 				pin.global_position = global_position + pin.chest_offset
 			pin.tick_visual(delta)
 
+	# 处理连发吞弹队列（P2/P3 隔拍 0.42s 发 2 颗慢球）
+	if not is_defeated and _orb_burst_left > 0:
+		_orb_burst_timer -= delta
+		if _orb_burst_timer <= 0.0:
+			_fire_molten_orb()
+			_orb_burst_left -= 1
+			_orb_burst_timer = 0.46
+
+	_flatten_drop_offset_y = maxf(0.0, _flatten_drop_offset_y - delta * 26.0)
+	if _slam_ring_progress < 1.0:
+		_slam_ring_progress = minf(1.0, _slam_ring_progress + delta * 1.9)
+
 	if is_defeated:
 		_tick_gentle_cradle(delta)
 		_update_visual_states(delta)
@@ -1102,12 +1285,13 @@ func _physics_process(delta: float) -> void:
 
 	# 目标悬浮高度随重力带平滑过渡
 	var target_y: float = HOVER_Y_ZERO_G
-	if state == BossState.KNEEL_VULNERABLE or state == BossState.GRAVITY_SLAM_FALL:
+	if state == BossState.KNEEL_VULNERABLE or state == BossState.GRAVITY_SLAM_FALL or state == BossState.GRAVITY_CRUSH_WINDUP:
 		target_y = GROUND_Y
 	elif env_gravity_g >= 0.85:
 		target_y = HOVER_Y_HIGH_G
 	global_position.y = lerpf(global_position.y, target_y, clampf(delta * 5.2, 0.0, 1.0))
-	global_position.x = lerpf(global_position.x, _home_pos.x + sin(_anim_time * 0.72) * 1.4, clampf(delta * 1.4, 0.0, 1.0))
+	var sway_amp: float = 2.6 if phase == 2 else 1.4
+	global_position.x = lerpf(global_position.x, _home_pos.x + sin(_anim_time * 0.68) * sway_amp, clampf(delta * 1.4, 0.0, 1.0))
 	global_position.z = 0.0
 
 	if stun_timer > 0.0:
@@ -1117,6 +1301,13 @@ func _physics_process(delta: float) -> void:
 		stun_timer = maxf(stun_timer, 0.25)
 
 	match state:
+		BossState.INTRO_SHOWCASE:
+			_state_timer -= delta
+			is_telegraphing = false
+			is_parryable = false
+			if _state_timer <= 0.0:
+				state = BossState.IDLE_HOVER
+				_state_timer = 0.75
 		BossState.IDLE_HOVER:
 			_state_timer -= delta
 			if _state_timer <= 0.0:
@@ -1124,30 +1315,42 @@ func _physics_process(delta: float) -> void:
 		BossState.SOLAR_SWEEP_WINDUP:
 			_state_timer -= delta
 			is_telegraphing = true
+			var t_prog: float = 1.0 - clampf(_state_timer / SOLAR_WINDUP_DUR, 0.0, 1.0)
+			solar_beam_angle = _solar_sweep_start_angle
 			if _state_timer <= 0.0:
 				state = BossState.SOLAR_SWEEP_ACTIVE
 				_state_timer = SOLAR_ACTIVE_DUR
 				_solar_hit_player_this_sweep = false
 				solar_sweeps_done += 1
+			elif t_prog < 0.35:
+				_solar_sweep_start_angle = _aim_angle_to_player() - 0.24
+				_solar_sweep_end_angle = _aim_angle_to_player() + 0.24
 		BossState.SOLAR_SWEEP_ACTIVE:
 			_state_timer -= delta
+			var s_prog: float = 1.0 - clampf(_state_timer / SOLAR_ACTIVE_DUR, 0.0, 1.0)
+			solar_beam_angle = lerp_angle(_solar_sweep_start_angle, _solar_sweep_end_angle, s_prog)
 			_check_solar_beam_hit()
 			if _state_timer <= 0.0:
 				is_telegraphing = false
 				state = BossState.IDLE_HOVER
-				_state_timer = 1.2
+				_state_timer = 1.25
 		BossState.MOLTEN_ORB_WINDUP:
 			_state_timer -= delta
 			if _state_timer <= 0.0:
 				_fire_molten_orb()
+				if phase >= 2 or not shroud_active:
+					_orb_burst_left = 1
+					_orb_burst_timer = 0.52
 				state = BossState.IDLE_HOVER
-				_state_timer = 1.15
+				_state_timer = 1.35 if phase == 2 else 1.15
 		BossState.RED_LASER_WINDUP:
 			_state_timer -= delta
 			is_telegraphing = true
 			is_parryable = true
 			attack_weight = &"heavy"
 			red_laser_active = true
+			# D-83 缓慢追锁玩家（慢走难甩脱，RB/RT 高速机动可摆脱！）
+			red_laser_angle = _move_angle_toward(red_laser_angle, _aim_angle_to_player(), 1.05 * delta)
 			red_laser_parry_window = _state_timer <= LASER_PARRY_GRACE
 			laser_sweep_state_changed.emit(true, red_laser_parry_window)
 			if _state_timer <= 0.0:
@@ -1159,7 +1362,7 @@ func _physics_process(delta: float) -> void:
 				red_laser_sweeps_done += 1
 		BossState.RED_LASER_SWEEP:
 			_state_timer -= delta
-			red_laser_angle = lerpf(-0.36, 0.34, 1.0 - clampf(_state_timer / RED_LASER_ACTIVE_DUR, 0.0, 1.0))
+			red_laser_angle = _move_angle_toward(red_laser_angle, _aim_angle_to_player(), 0.56 * delta)
 			_check_red_laser_hit()
 			if _state_timer <= 0.0:
 				red_laser_active = false
@@ -1170,13 +1373,26 @@ func _physics_process(delta: float) -> void:
 				laser_sweep_state_changed.emit(false, false)
 				state = BossState.IDLE_HOVER
 				_state_timer = 1.25
+		BossState.GRAVITY_CRUSH_WINDUP:
+			_state_timer -= delta
+			is_telegraphing = true
+			if _state_timer <= 0.0:
+				is_telegraphing = false
+				ground_waves_fired += 1
+				_slam_ring_progress = 0.0
+				camera_shake_requested.emit(0.42, 0.28)
+				if audio_chime != null:
+					audio_chime.play_heavy_clash_boom()
+				spawn_ground_waves_requested.emit(global_position.x)
+				state = BossState.IDLE_HOVER
+				_state_timer = 1.35
 		BossState.KNEEL_VULNERABLE:
 			kneel_timer = maxf(0.0, kneel_timer - delta)
 			stun_timer = maxf(stun_timer, 0.25)
 			if kneel_timer <= 0.0:
 				state = BossState.IDLE_HOVER
 				_state_timer = 0.9
-				boss_feedback.emit("巨像重新撑起！准备迎战红激光或再次高重力压扁！", Color(1.0, 0.80, 0.36))
+				boss_feedback.emit("巨像重新撑起！切离再回 [3] 压扁（24 HP）或弹反红激光（12 HP）！", Color(1.0, 0.80, 0.36))
 		BossState.D85_QUAKE:
 			# 等待 d85_quake_timer 结束震落胸栓
 			pass
@@ -1192,58 +1408,92 @@ func _choose_next_attack() -> void:
 			state = BossState.MOLTEN_ORB_WINDUP
 			_state_timer = ORB_WINDUP_DUR
 		else:
+			var aim_a: float = _aim_angle_to_player()
+			_solar_sweep_start_angle = aim_a - 0.26
+			_solar_sweep_end_angle = aim_a + 0.26
+			solar_beam_angle = _solar_sweep_start_angle
 			state = BossState.SOLAR_SWEEP_WINDUP
 			_state_timer = SOLAR_WINDUP_DUR
 		_next_move_idx += 1
 	elif phase == 2:
 		state = BossState.MOLTEN_ORB_WINDUP
-		_state_timer = ORB_WINDUP_DUR + 0.12
+		_state_timer = ORB_WINDUP_DUR + 0.14
 		_next_move_idx += 1
 	else:
-		if _next_move_idx % 2 == 0:
+		var slot_mod: int = _next_move_idx % 3
+		if slot_mod == 0:
+			red_laser_angle = _aim_angle_to_player()
 			state = BossState.RED_LASER_WINDUP
 			_state_timer = RED_LASER_WINDUP_DUR
 			_laser_deflected_this_sweep = false
-			red_laser_angle = -0.36
+		elif slot_mod == 1 and env_gravity_g >= 0.85:
+			state = BossState.GRAVITY_CRUSH_WINDUP
+			_state_timer = GRAVITY_CRUSH_WINDUP_DUR
 		else:
 			state = BossState.MOLTEN_ORB_WINDUP
 			_state_timer = ORB_WINDUP_DUR
 		_next_move_idx += 1
 
 
+func _aim_angle_to_player() -> float:
+	var origin := global_position + Vector3(0.0, 2.45, 0.0)
+	if _player_ref == null or not is_instance_valid(_player_ref):
+		return PI
+	var dx: float = _player_ref.global_position.x - origin.x
+	var dy: float = _player_ref.global_position.y - origin.y
+	if absf(dx) < 0.15 and absf(dy) < 0.15:
+		return PI
+	return atan2(dy, dx)
+
+
+func _move_angle_toward(from_a: float, to_a: float, max_step: float) -> float:
+	var diff: float = wrapf(to_a - from_a, -PI, PI)
+	if absf(diff) <= max_step:
+		return to_a
+	return from_a + signf(diff) * max_step
+
+
+func _point_to_ray_dist(point_xy: Vector2, origin_xy: Vector2, dir_xy: Vector2, max_len: float) -> float:
+	var to_p: Vector2 = point_xy - origin_xy
+	var proj: float = to_p.dot(dir_xy)
+	if proj < 0.0 or proj > max_len:
+		return 9999.0
+	return (to_p - dir_xy * proj).length()
+
+
 func _fire_molten_orb() -> void:
 	molten_orbs_fired += 1
-	var origin: Vector3 = global_position + Vector3(-1.4, 2.35, 0.0)
 	var target: Vector3 = Vector3(-4.5, 2.0, 0.0)
 	if _player_ref != null and is_instance_valid(_player_ref):
 		target = _player_ref.global_position
+	var side_x: float = 1.4 if target.x > global_position.x else -1.4
+	var origin: Vector3 = global_position + Vector3(side_x, 2.35, 0.0)
 	var dir := Vector3(target.x - origin.x, target.y - origin.y, 0.0)
 	if dir.length_squared() < 0.04:
-		dir = Vector3.LEFT
+		dir = Vector3(side_x, 0.0, 0.0)
 	spawn_orb_requested.emit(origin, dir.normalized() * 6.8)
 
 
 func _check_solar_beam_hit() -> void:
 	if _solar_hit_player_this_sweep or _player_ref == null or not is_instance_valid(_player_ref):
 		return
-	var p := _player_ref.global_position
-	if p.x < global_position.x and p.x > global_position.x - 16.5 and absf(p.y - (global_position.y + 2.45)) <= 0.72:
+	var origin := Vector2(global_position.x, global_position.y + 2.45)
+	var dir := Vector2(cos(solar_beam_angle), sin(solar_beam_angle))
+	var p := Vector2(_player_ref.global_position.x, _player_ref.global_position.y)
+	if _point_to_ray_dist(p, origin, dir, SOLAR_BEAM_LEN) <= 0.72:
 		if _player_ref.has_method("take_damage"):
-			_player_ref.call("take_damage", 1, Vector3(-1.0, 0.35, 0.0), &"solar_sweep")
+			var push_x: float = signf(dir.x) if absf(dir.x) > 0.1 else -1.0
+			_player_ref.call("take_damage", 1, Vector3(push_x, 0.35, 0.0), &"solar_sweep")
 		_solar_hit_player_this_sweep = true
 
 
 func _check_red_laser_hit() -> void:
 	if _laser_hit_player_this_sweep or _laser_deflected_this_sweep or _player_ref == null or not is_instance_valid(_player_ref):
 		return
-	var origin := global_position + Vector3(0.0, 2.45, 0.0)
-	var dir := Vector3(-cos(red_laser_angle), sin(red_laser_angle), 0.0)
-	var to_p: Vector3 = _player_ref.global_position - origin
-	var proj_len: float = to_p.dot(dir)
-	if proj_len < 0.0 or proj_len > 20.0:
-		return
-	var perp: float = (to_p - dir * proj_len).length()
-	if perp > 0.95:
+	var origin := Vector2(global_position.x, global_position.y + 2.45)
+	var dir := Vector2(cos(red_laser_angle), sin(red_laser_angle))
+	var p := Vector2(_player_ref.global_position.x, _player_ref.global_position.y)
+	if _point_to_ray_dist(p, origin, dir, RED_LASER_BEAM_LEN) > 0.92:
 		return
 	# 若玩家正在 B+LB 重钟弹反窗 → 立刻反贯红激光 12 HP！
 	if _player_ref.has_method("get_active_parry_tier"):
@@ -1257,7 +1507,8 @@ func _check_red_laser_hit() -> void:
 				_player_ref.call("gain_overcharge", 1)
 			return
 	if _player_ref.has_method("take_damage"):
-		_player_ref.call("take_damage", 1, Vector3(-1.0, 0.45, 0.0), &"red_laser")
+		var push_x: float = signf(dir.x) if absf(dir.x) > 0.1 else -1.0
+		_player_ref.call("take_damage", 1, Vector3(push_x, 0.45, 0.0), &"red_laser")
 	_laser_hit_player_this_sweep = true
 
 
@@ -1291,30 +1542,106 @@ func _update_visual_states(delta: float) -> void:
 		_chest_door_r.position.x = lerpf(_chest_door_r.position.x, door_x, clampf(delta * 6.0, 0.0, 1.0))
 
 	if _solar_beam != null:
-		_solar_beam.visible = state == BossState.SOLAR_SWEEP_WINDUP or state == BossState.SOLAR_SWEEP_ACTIVE
-		if _solar_beam.visible:
-			var a: float = 0.28 if state == BossState.SOLAR_SWEEP_WINDUP else 0.80
-			_solar_mat.albedo_color = Color(1.0, 0.72, 0.16, a)
+		var solar_active: bool = state == BossState.SOLAR_SWEEP_ACTIVE
+		var solar_windup: bool = state == BossState.SOLAR_SWEEP_WINDUP
+		_solar_beam.visible = solar_active
+		if _solar_sight != null:
+			_solar_sight.visible = solar_windup
+		var s_pivot := Vector3(0.0, 2.45, 0.85)
+		var s_dir := Vector3(cos(solar_beam_angle), sin(solar_beam_angle), 0.0)
+		if solar_active:
+			_solar_beam.rotation = Vector3(0.0, 0.0, solar_beam_angle)
+			_solar_beam.position = s_pivot + s_dir * (SOLAR_BEAM_LEN * 0.5)
+			_solar_mat.albedo_color = Color(1.0, 0.72, 0.16, 0.84)
+		if solar_windup and _solar_sight != null:
+			_solar_sight.rotation = Vector3(0.0, 0.0, solar_beam_angle)
+			_solar_sight.position = s_pivot + s_dir * (SOLAR_BEAM_LEN * 0.5)
+			_solar_sight_mat.albedo_color = Color(1.0, 0.90, 0.42, 0.85 if fmod(_anim_time, 0.14) < 0.07 else 0.30)
 
 	if _red_laser_beam != null:
-		_red_laser_beam.visible = red_laser_active and not is_defeated
-		if _red_laser_beam.visible:
-			_red_laser_beam.rotation.z = red_laser_angle
-			var pivot := Vector3(0.0, 2.45, 0.95)
-			_red_laser_beam.position = pivot + Vector3(-cos(red_laser_angle) * 11.0, sin(red_laser_angle) * 11.0, 0.0)
+		var l_active: bool = state == BossState.RED_LASER_SWEEP and red_laser_active and not is_defeated
+		var l_windup: bool = state == BossState.RED_LASER_WINDUP and red_laser_active and not is_defeated
+		var l_pivot := Vector3(0.0, 2.45, 0.95)
+		var l_dir := Vector3(cos(red_laser_angle), sin(red_laser_angle), 0.0)
+		# 全向统一公式：rotation.z = red_laser_angle 严格对齐 (+cos θ, +sin θ)（修复旧版反角错位！）
+		_red_laser_beam.visible = l_active
+		if l_active:
+			_red_laser_beam.rotation = Vector3(0.0, 0.0, red_laser_angle)
+			_red_laser_beam.position = l_pivot + l_dir * (RED_LASER_BEAM_LEN * 0.5)
 			if red_laser_parry_window:
-				_laser_mat.albedo_color = Color(1.0, 0.92, 0.68, 0.94) if fmod(_anim_time, 0.12) < 0.06 else Color(1.0, 0.12, 0.10, 0.92)
+				_laser_mat.albedo_color = Color(1.0, 0.92, 0.68, 0.95) if fmod(_anim_time, 0.12) < 0.06 else Color(1.0, 0.12, 0.10, 0.92)
 			else:
-				_laser_mat.albedo_color = Color(1.0, 0.14, 0.12, 0.72)
+				_laser_mat.albedo_color = Color(1.0, 0.14, 0.12, 0.78)
+		if _red_laser_sight != null:
+			_red_laser_sight.visible = l_windup
+			if l_windup:
+				_red_laser_sight.rotation = Vector3(0.0, 0.0, red_laser_angle)
+				_red_laser_sight.position = l_pivot + l_dir * (RED_LASER_BEAM_LEN * 0.5)
+				_red_laser_sight_mat.albedo_color = Color(1.0, 0.94, 0.58, 0.95) if (red_laser_parry_window and fmod(_anim_time, 0.10) < 0.05) else Color(1.0, 0.16, 0.12, 0.80)
+
+	# 洁白瓷殿裙摆：战斗轻拢垂立，真结局缓缓张开成黄金摇篮翅膀！
+	if _robe_l != null and _robe_r != null:
+		var robe_ang: float = 0.95 if victory_cradle_active else (0.36 if state == BossState.KNEEL_VULNERABLE else 0.18)
+		_robe_l.rotation.z = lerpf(_robe_l.rotation.z, -robe_ang, clampf(delta * 3.5, 0.0, 1.0))
+		_robe_r.rotation.z = lerpf(_robe_r.rotation.z, robe_ang, clampf(delta * 3.5, 0.0, 1.0))
+
+	# 胸口 3 枚图形提醒灯（白=锁稳，橙闪=露栓可拆，暗绿=已拆完）
+	for bi in range(_pin_beacons.size()):
+		var bmat := _pin_beacon_mats[bi]
+		var pin_broken: bool = bi < pins_broken
+		if victory_cradle_active:
+			bmat.albedo_color = Color(1.0, 0.92, 0.52)
+			bmat.emission = Color(1.0, 0.88, 0.44)
+			bmat.emission_energy_multiplier = 2.6
+		elif pin_broken:
+			bmat.albedo_color = Color(0.28, 0.44, 0.42)
+			bmat.emission = Color(0.24, 0.72, 0.56)
+			bmat.emission_energy_multiplier = 0.35
+		elif chest_open:
+			var flash_on: bool = fmod(_anim_time * 5.0 + float(bi) * 0.4, 1.0) < 0.55
+			bmat.albedo_color = Color(1.0, 0.56, 0.14) if flash_on else Color(1.0, 0.92, 0.48)
+			bmat.emission = Color(1.0, 0.48, 0.10)
+			bmat.emission_energy_multiplier = 3.2 if flash_on else 1.4
+		else:
+			bmat.albedo_color = Color(0.92, 0.96, 1.0)
+			bmat.emission = Color(0.86, 0.94, 1.0)
+			bmat.emission_energy_multiplier = 1.4
+
+	# 压扁 / 登场 / 地震冲击光环扩散
+	if _slam_ring != null:
+		if _slam_ring_progress < 1.0:
+			_slam_ring.visible = true
+			var rs: float = lerpf(1.0, 5.2, _slam_ring_progress)
+			_slam_ring.scale = Vector3(rs, rs, 1.0)
+			_slam_ring_mat.albedo_color = Color(1.0, 0.86, 0.30, (1.0 - _slam_ring_progress) * 0.78)
+		else:
+			_slam_ring.visible = false
+
+	# 破防 / 跪地金色暖雾（瓷缝喷气细节）
+	var show_steam: bool = not is_defeated and (state == BossState.KNEEL_VULNERABLE or stun_timer > 0.4)
+	for pi in range(_steam_puffs.size()):
+		var puff := _steam_puffs[pi]
+		puff.visible = show_steam
+		if show_steam:
+			var phase_p: float = fmod(_anim_time * 1.4 + float(pi) * 0.17, 1.0)
+			var side_p: float = -1.0 if pi % 2 == 0 else 1.0
+			puff.position = Vector3(side_p * (1.2 + phase_p * 2.2), 1.4 + phase_p * 2.6, 0.9)
+			var ps: float = lerpf(0.45, 1.45, phase_p)
+			puff.scale = Vector3(ps, ps, ps)
 
 	if not is_defeated:
 		var target_scale := Vector3.ONE
 		if state == BossState.KNEEL_VULNERABLE:
 			target_scale = Vector3(1.26, 0.54, 1.15)
+		elif state == BossState.INTRO_SHOWCASE:
+			target_scale = Vector3(1.04, 0.93, 1.04)
+		elif state == BossState.GRAVITY_CRUSH_WINDUP:
+			target_scale = Vector3(0.92, 1.16, 0.92)
 		elif d85_quake_timer > 0.0:
 			_body_pivot.position.x = sin(_anim_time * 52.0) * 0.28
 		else:
 			_body_pivot.position.x = 0.0
+		_body_pivot.position.y = _flatten_drop_offset_y
 		_body_pivot.scale = _body_pivot.scale.lerp(target_scale, clampf(delta * 8.0, 0.0, 1.0))
 
 	if _porcelain_mat != null:
@@ -1386,12 +1713,16 @@ func get_state_display_text() -> String:
 	if is_defeated:
 		return "黄金摇篮归位"
 	match state:
+		BossState.INTRO_SHOWCASE:
+			return "镇核大巨像醒来"
 		BossState.SOLAR_SWEEP_WINDUP, BossState.SOLAR_SWEEP_ACTIVE:
 			return "日冕扫射"
 		BossState.MOLTEN_ORB_WINDUP:
 			return "凝聚熔核弹 (D-60)"
 		BossState.RED_LASER_WINDUP, BossState.RED_LASER_SWEEP:
 			return "红激光核扫射 (B+LB)"
+		BossState.GRAVITY_CRUSH_WINDUP:
+			return "蓄势震地波 (跳躲)"
 		BossState.D85_QUAKE:
 			return "D-85 剧震震栓"
 		BossState.KNEEL_VULNERABLE:

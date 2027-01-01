@@ -250,6 +250,12 @@ func get_state_name() -> String:
 	return "UNKNOWN"
 
 
+## 开场无害追光脉冲（仅点亮导轨灯珠提示玩家可跳入开炮）
+func pulse_intro_wave() -> void:
+	for i in range(_node_flash.size()):
+		_node_flash[i] = maxf(_node_flash[i], 0.85 - float(i) * 0.04)
+
+
 func get_node_flash_level(idx: int) -> float:
 	if idx < 0 or idx >= _node_flash.size():
 		return 0.0
@@ -497,16 +503,21 @@ func _check_boss_impact(cannon_pos: Vector3) -> bool:
 func _on_cannonball_hit_boss(hit_pos: Vector3) -> void:
 	hits_landed += 1
 	var dealt: int = 0
+	var was_pinball_vuln: bool = false
 	if boss != null and is_instance_valid(boss) and boss.has_method("apply_damage_with_phase_lock"):
-		# 严守 D-68：传入专属 &"rail_cannon" 直伤源，绝不开启 pinball_vulnerable！
+		was_pinball_vuln = (boss is BossPinballBeetle and (boss as BossPinballBeetle).is_pinball_vulnerable())
+		# 严守 D-68：传入专属 &"rail_cannon" 直伤源，绝不开启 pinball_vulnerable；
+		# 若 Boss 已处于 B+LB 狂欢态，则保留弹射态并加速追击，绝不打断玩家的高光波次！
 		dealt = int(boss.call("apply_damage_with_phase_lock", cannon_damage, &"rail_cannon"))
 		last_damage_dealt = dealt
 		if dealt > 0 and boss.has_method("spawn_wave_popup"):
-			boss.call("spawn_wave_popup", "-%d 轨道炮!" % dealt, Color(1.0, 0.94, 0.30))
-		# 命中后 Boss 短晕 1.2s 掀盖供玩家接 X/J 补刀（但不覆写 PHASE_TRANSITION 或已击败态）
+			var pop_txt: String = ("-%d 追击炮!" % dealt) if was_pinball_vuln else ("-%d 轨道炮!" % dealt)
+			boss.call("spawn_wave_popup", pop_txt, Color(1.0, 0.94, 0.30))
 		if dealt > 0 and boss.get("is_defeated") != true:
 			var is_phase_trans: bool = (boss is BossPinballBeetle and (boss as BossPinballBeetle).state == BossPinballBeetle.BossState.PHASE_TRANSITION)
-			if not is_phase_trans and boss.has_method("_enter_state") and boss is BossPinballBeetle:
+			if was_pinball_vuln and not is_phase_trans and boss is BossPinballBeetle:
+				(boss as BossPinballBeetle).set_pinball_velocity(fire_dir * 30.0, 0.35)
+			elif not is_phase_trans and boss.has_method("_enter_state") and boss is BossPinballBeetle:
 				(boss as BossPinballBeetle)._enter_state(BossPinballBeetle.BossState.STUN_FLIPPED, boss_stun_duration)
 			elif not is_phase_trans and boss.has_method("apply_stun"):
 				boss.call("apply_stun", boss_stun_duration, fire_dir)
@@ -518,7 +529,10 @@ func _on_cannonball_hit_boss(hit_pos: Vector3) -> void:
 	hitstop_requested.emit(0.09)
 	camera_shake_requested.emit(0.48, 0.28)
 	boss_hit.emit(self, dealt)
-	feedback_requested.emit("%s 轰中 Boss！-%d HP · 短晕 %.1fs 快接 X/J 补刀！" % [display_name, dealt, boss_stun_duration], Color(1.0, 0.94, 0.30))
+	if was_pinball_vuln:
+		feedback_requested.emit("%s 追击轰中！-%d HP · 弹球狂欢继续！" % [display_name, dealt], Color(1.0, 0.94, 0.30))
+	else:
+		feedback_requested.emit("%s 轰中 Boss！-%d HP · 短晕 %.1fs 快接 X/J 补刀！" % [display_name, dealt, boss_stun_duration], Color(1.0, 0.94, 0.30))
 
 	# 向上弹离便于衔接空中 X/J 补刀（速率压在 <= 11.0 m/s）
 	var bounce_dir: Vector3 = Vector3(-signf(fire_dir.x) * 0.42 if absf(fire_dir.x) > 0.1 else 0.35, 0.90, 0.0).normalized()
@@ -872,7 +886,7 @@ func _rebuild_visuals() -> void:
 	_entry_root.add_child(_cooldown_bar_fill)
 
 	_label_3d = Label3D.new()
-	_label_3d.text = "%s\n%d伤" % [display_name, cannon_damage]
+	_label_3d.text = "%s\n%d伤 · 跳入!" % [display_name, cannon_damage]
 	_label_3d.font_size = 28
 	_label_3d.pixel_size = 0.011
 	_label_3d.billboard = BaseMaterial3D.BILLBOARD_ENABLED
@@ -1074,6 +1088,16 @@ func _update_visual_animations(delta: float) -> void:
 		else:
 			_cooldown_bar_fill.scale.x = 1.0
 			_cooldown_bar_mat.albedo_color = Color(1.0, 0.90, 0.34)
+	if _label_3d != null:
+		if cooling:
+			_label_3d.text = "%s\n充能 %ds" % [display_name, int(ceilf(cooldown_timer))]
+			_label_3d.modulate = Color(0.68, 0.78, 0.86)
+		elif state == RailState.AIM_FREEZE or state == RailState.ROLLING:
+			_label_3d.text = "%s\n开炮中!" % display_name
+			_label_3d.modulate = Color(1.0, 0.96, 0.42)
+		else:
+			_label_3d.text = "%s\n%d伤 · 跳入!" % [display_name, cannon_damage]
+			_label_3d.modulate = Color(1.0, 0.92, 0.42) if cannon_damage >= 14 else Color(0.46, 0.98, 1.0)
 
 	if _barrel_pivot != null and state != RailState.FIRING:
 		var preview_dir: Vector3 = _compute_default_aim_to_boss(get_muzzle_pos())

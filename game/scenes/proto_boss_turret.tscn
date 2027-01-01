@@ -493,9 +493,9 @@ color = Color(0.96, 0.90, 0.80, 0.0)
 
 [node name="TopLeft" type="MarginContainer" parent="HUD"]
 offset_left = 14.0
-offset_top = 12.0
-offset_right = 540.0
-offset_bottom = 160.0
+offset_top = 58.0
+offset_right = 460.0
+offset_bottom = 200.0
 
 [node name="Panel" type="PanelContainer" parent="HUD/TopLeft"]
 layout_mode = 2
@@ -628,14 +628,34 @@ theme_override_font_size = 13
 text = "校准坞待机"
 horizontal_alignment = 2
 
+[node name="TopBanner" type="CenterContainer" parent="HUD"]
+anchors_preset = 10
+anchor_right = 1.0
+offset_top = 10.0
+offset_bottom = 52.0
+grow_horizontal = 2
+mouse_filter = 2
+
+[node name="Panel" type="PanelContainer" parent="HUD/TopBanner"]
+layout_mode = 2
+mouse_filter = 2
+theme_override_styles/panel = SubResource("Style_hud_panel")
+
+[node name="PrimaryHintLabel" type="Label" parent="HUD/TopBanner/Panel"]
+layout_mode = 2
+theme_override_colors/font_color = Color(0.56, 0.96, 1.0, 1)
+theme_override_font_size = 15
+text = "最优先反击：靠近小机器按 [Y] 敲铃反砸 (12~14 HP) · 不同类型连撞 20 HP！"
+horizontal_alignment = 1
+
 [node name="TopRight" type="VBoxContainer" parent="HUD"]
 anchors_preset = 1
 anchor_left = 1.0
 anchor_right = 1.0
-offset_left = -470.0
-offset_top = 12.0
+offset_left = -450.0
+offset_top = 58.0
 offset_right = -14.0
-offset_bottom = 112.0
+offset_bottom = 152.0
 grow_horizontal = 0
 theme_override_constants/separation = 6
 
@@ -647,5 +667,5 @@ text = "R 秒重打 (104/104)"
 layout_mode = 2
 theme_override_colors/font_color = Color(0.84, 0.92, 0.96, 0.94)
 theme_override_font_size = 13
-text = "Y 改道(≤6m) · LT 易位锁定 · LB 吞钢珠遥控 · B+LB 应急弹(5) · X/J 越车/破盾3"
+text = "Y 敲铃反砸 · LT 换位策反 · LB 吞蓝球遥控 · X/J 砍核3(盾2) · B+LB 应急5"
 horizontal_alignment = 2

@@ -82,6 +82,7 @@ func _run_checks() -> void:
 	_assert(is_zero_approx(player.gravity_strength), "player.gravity_strength MUST be 0.0")
 	_assert(scene.crystals.size() >= 3 and scene.crystals.size() <= 5, "Must have 3-5 resonance crystals (got %d)" % scene.crystals.size())
 	_assert(scene.valves.size() == 2, "Must have 2 manual pressurize handwheel valves")
+	_assert(BossBilliards.MOVE_CYCLE[0] == &"PRISM_BOLT", "MOVE_CYCLE[0] must lead with PRISM_BOLT so player sees the #1 counter immediately")
 	_assert(boss.max_hp == 108 and BossBilliards.PHASE_2_THRESHOLD == 54, "Boss must be 108 HP (54+54)")
 
 	var brittle_found: Array[String] = []
@@ -100,8 +101,8 @@ func _run_checks() -> void:
 		var reflected_dir: Vector2 = ((pts_tr[2] as Vector2) - (pts_tr[1] as Vector2)).normalized()
 		_assert(reflected_dir.y < -0.95 and absf(reflected_dir.x) < 0.1, "MirrorTR 45-deg bounce must redirect +X ray to -Y (got %s)" % str(reflected_dir))
 
-	# Boss 扫射光束同样调用 trace_optical_ray 折返四角镜，且扇区收紧至 <= 40° + 限 1 次折返 + 提前整片扇区预警 + 慢速扫过！
-	_assert(BossBilliards.BEAM_SWEEP_ARC_DEG <= 40.0, "BEAM_SWEEP_ARC_DEG must be tight (<= 40 deg, got %.1f)" % BossBilliards.BEAM_SWEEP_ARC_DEG)
+	# Boss 扫射光束同样调用 trace_optical_ray 折返四角镜，且扇区约 10° + 最多 5 次反射逐次衰减（弱光无害）+ 提前整片扇区预警 + 慢速扫过！
+	_assert(is_equal_approx(BossBilliards.BEAM_SWEEP_ARC_DEG, 10.0), "BEAM_SWEEP_ARC_DEG must be 10 deg (got %.1f)" % BossBilliards.BEAM_SWEEP_ARC_DEG)
 	_assert(BossBilliards.BEAM_TELEGRAPH_DUR >= 1.2, "BEAM_TELEGRAPH_DUR must give generous warning (>= 1.2s, got %.2f)" % BossBilliards.BEAM_TELEGRAPH_DUR)
 	_assert(BossBilliards.BEAM_SWEEP_ARC_DEG / BossBilliards.BEAM_SWEEP_DUR_P1 <= 16.0, "P1 beam angular speed must be <= 16 deg/s")
 	boss.start_beam_sweep()
@@ -111,8 +112,26 @@ func _run_checks() -> void:
 	_assert(not scene._beam_sector_mesh.visible and not scene._beam_edge_start.visible and not scene._beam_edge_end.visible, "Sector warning visuals must hide when sweep stops")
 	boss._enter_state(BossBilliards.BossState.DORMANT, 0.0)
 	scene.call("_on_beam_sweep_updated", true, false, Vector2(2.0, 13.8), Vector2.RIGHT)
-	_assert(scene._current_beam_segments.size() == 2, "Boss BEAM_SWEEP must cap to 1 mirror bounce (2 segments, got %d)" % scene._current_beam_segments.size())
+	_assert(scene._current_beam_segments.size() >= 4 and scene._current_beam_segments.size() <= 6, "Boss BEAM_SWEEP must bounce up to 5 times (got %d segments)" % scene._current_beam_segments.size())
+	_assert(bool(scene._current_beam_segments[0]["lethal"]), "Direct beam segment must be lethal")
+	if scene._current_beam_segments.size() >= 4:
+		_assert(not bool(scene._current_beam_segments[3]["lethal"]), "Weak reflected beam (bounce >= 3) must be harmless")
 	scene.call("_on_beam_sweep_updated", false, false, Vector2.ZERO, Vector2.RIGHT)
+
+	# 失重漂浮物理：Boss 在空中应使用加速/减速惯性（不再瞬移 lerp 且有空气/真空阻尼区分）
+	boss.set_in_vacuum(false)
+	boss.global_position = Vector3(0.0, 8.0, 0.0)
+	boss._target_hover_pos = Vector3(6.0, 8.0, 0.0)
+	boss.velocity = Vector3.ZERO
+	boss._process_idle_hover(0.1)
+	_assert(boss.velocity.x > 0.1 and boss.velocity.x < BossBilliards.FLOAT_MAX_SPEED, "Boss must accelerate smoothly in zero-g hover (vx=%.2f)" % boss.velocity.x)
+	boss.velocity = Vector3(4.0, 0.0, 0.0)
+	boss.set_in_vacuum(true)
+	boss._apply_zero_g_drift(0.25)
+	_assert(is_equal_approx(boss.velocity.x, 4.0), "Boss in vacuum must keep pure inertia (zero drag, vx=%.2f)" % boss.velocity.x)
+	boss.set_in_vacuum(false)
+	boss._apply_zero_g_drift(0.25)
+	_assert(boss.velocity.x < 3.9, "Boss in air must decelerate under atmospheric drag (vx=%.2f)" % boss.velocity.x)
 
 	# 3. 1.6s 真时停 + 线性缩减箭头 + 穿晶动态延伸预览与 4 / 9 / 14 / 18 HP 实打验证！
 	_assert(int(scene.call("get_prism_damage_for_crystals", 0)) == 4, "0 crystal = 4 HP")
@@ -167,6 +186,8 @@ func _run_checks() -> void:
 	boss._enter_state(BossBilliards.BossState.DORMANT, 0.0)
 	scene.call("_on_prism_bolt_requested", Vector3(6.0, 8.0, 0.0), Vector3.LEFT, 9.0)
 	_assert(bool(scene.call("has_active_prism_bolt")), "Active incoming prism orb must trigger mutex")
+	var p_orb: Node = scene.active_incoming_prism_orb
+	_assert(p_orb != null and p_orb.get_node_or_null("CatchRing") != null and p_orb.get_node_or_null("LBHint") != null, "PrismBoltOrb must display pulsing CatchRing and [LB] hint")
 	boss.start_shard_fan()
 	_assert(boss.state == BossBilliards.BossState.OVERHEAT_REST, "PRISM_BOLT mutex must forbid SHARD_FAN while prism bolt is active")
 	scene.call("_clear_all_projectiles")
@@ -253,6 +274,15 @@ func _run_checks() -> void:
 	_assert(is_equal_approx(scene.valve_cooldown_timer, 22.0), "Valve must start shared 22s cooldown")
 	_assert(boss.state == BossBilliards.BossState.AIR_STAGGERED and boss.air_gust_flipped and boss.stun_timer >= 1.0, "Valve gust must flip Boss wings and stagger 1.1s")
 	_assert(not bool(scene.call("try_activate_valve", 1)), "Valve 1 MUST be blocked by shared 22s CD")
+
+	# D-85 生态接口验证（set_chamber_gravity / set_vacuum_mode）
+	scene.call("set_chamber_gravity", 0.5)
+	_assert(is_equal_approx(player.gravity_strength, 17.0), "set_chamber_gravity(0.5) must set gravity_strength to 17.0")
+	scene.call("set_vacuum_mode", true)
+	_assert(player.in_vacuum and boss.in_vacuum, "set_vacuum_mode(true) must sync both player and boss")
+	scene.call("set_vacuum_mode", false)
+	scene.call("set_chamber_gravity", 0.0)
+	_assert(is_zero_approx(player.gravity_strength) and not player.in_vacuum and not boss.in_vacuum, "Restoring 0.0g pressurized must clear vacuum & gravity")
 
 	# 10. 击败防复活 + R 秒重打恢复 108/108 & time_scale == 1.0！
 	boss.apply_damage_with_phase_lock(80, &"prism_bolt_snipe")

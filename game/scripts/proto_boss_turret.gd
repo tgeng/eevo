@@ -32,12 +32,13 @@ const DEFLECTED_SPEED: float = 15.0
 
 const HIJACK_RADIUS: float = 6.0
 const HIJACK_INVULN_DURATION: float = 0.15
-const CROSS_HIT_WINDOW: float = 0.90
+const CROSS_HIT_WINDOW: float = 1.20
 const OVERHEAT_DURATION: float = 2.50
 const SWALLOW_REMOTE_FLIP_RADIUS: float = 1.35
 const RECLAIM_SAFE_SPEED: float = 11.5
 const RECLAIM_GRACE_AGE: float = 0.22
 const MAX_ACTIVE_DRONES: int = 4
+const OPENING_DEMO_DURATION: float = 1.85
 
 const PLAYER_START_POS := Vector3(-12.0, 0.85, 0.0)
 
@@ -61,6 +62,7 @@ class TurretDrone:
 	var has_hit_boss: bool = false
 	var target_boss_pos: Vector2 = Vector2(3.0, 1.85)
 	var is_friendly: bool = false
+	var is_demo: bool = false
 	var saw_spin: float = 0.0
 
 	# 鸭子类型兼容字段（供 eevo_player.gd 读取）
@@ -80,6 +82,7 @@ class TurretDrone:
 	var bell_mat: StandardMaterial3D
 	var bell_ripple: MeshInstance3D
 	var bell_ripple_mat: StandardMaterial3D
+	var prompt_label: Label3D = null
 	var saw_blade: Node3D = null
 	var col_shape: CollisionShape3D
 
@@ -110,7 +113,8 @@ class TurretDrone:
 			Kind.HOPPER_HAMMER:
 				kind_name = &"hopper"
 				bounces_left = 0
-		add_to_group(&"enemies")
+		if not is_demo:
+			add_to_group(&"enemies")
 		add_to_group(&"turret_drones")
 		add_to_group(&"swallow_targets")
 		_build_mesh()
@@ -224,14 +228,14 @@ class TurretDrone:
 			stem.set_surface_override_material(0, bell_mat)
 			body_root.add_child(stem)
 
-		# 通用侧面/顶部 Y 铜铃（让玩家一眼懂“敲响我能改道！”）
+		# 通用顶部 Y 铜铃（放大并带呼吸金光，远景 z=29m 一眼认出“敲响我能改道！”）
 		bell_mesh = MeshInstance3D.new()
 		var b_cyl := CylinderMesh.new()
-		b_cyl.top_radius = 0.14
-		b_cyl.bottom_radius = 0.28
-		b_cyl.height = 0.30
+		b_cyl.top_radius = 0.20
+		b_cyl.bottom_radius = 0.40
+		b_cyl.height = 0.42
 		bell_mesh.mesh = b_cyl
-		bell_mesh.position = Vector3(0.0, 0.62, 0.26)
+		bell_mesh.position = Vector3(0.0, 0.72, 0.28)
 		bell_mesh.set_surface_override_material(0, bell_mat)
 		body_root.add_child(bell_mesh)
 
@@ -252,6 +256,19 @@ class TurretDrone:
 		bell_ripple.set_surface_override_material(0, bell_ripple_mat)
 		bell_ripple.visible = false
 		body_root.add_child(bell_ripple)
+
+		# 头顶大白话互动提示牌（靠近 <= 6.0m 时亮金弹出 [Y] 敲铃反砸!）
+		prompt_label = Label3D.new()
+		prompt_label.position = Vector3(0.0, 1.38, 0.55)
+		prompt_label.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+		prompt_label.no_depth_test = true
+		prompt_label.font_size = 38
+		prompt_label.pixel_size = 0.011
+		prompt_label.outline_size = 8
+		prompt_label.outline_modulate = Color(0.04, 0.05, 0.08, 0.96)
+		prompt_label.text = "[Y] 敲铃"
+		prompt_label.visible = false
+		body_root.add_child(prompt_label)
 
 	func _apply_faction_colors() -> void:
 		if state == State.OVERHEAT:
@@ -455,6 +472,7 @@ class TurretDrone:
 @onready var cross_status_label: Label = $HUD/BossBarWrap/Panel/VBox/MetaRow/CrossStatusLabel
 @onready var boss_state_label: Label = $HUD/BossBarWrap/Panel/VBox/MetaRow/BossStateLabel
 @onready var retry_button: Button = $HUD/TopRight/RetryButton
+@onready var primary_hint_label: Label = $HUD/TopBanner/Panel/PrimaryHintLabel
 
 # 对外可读运行统计（供 HUD 与冒烟测试校验）
 var active_drones: Array[TurretDrone] = []
@@ -474,6 +492,11 @@ var last_cross_damage: int = 0
 var backdrop_dim_factor: float = 1.0
 var best_swap_drone: TurretDrone = null
 var active_preaim_band_count: int = 0
+var chamber_gravity_g: float = 1.0
+var in_vacuum_mode: bool = false
+var opening_demo_active: bool = false
+var opening_demo_timer: float = 0.0
+var opening_demo_completed: bool = false
 
 var _prev_retry_down: bool = false
 var _prev_ultimate_down: bool = false
@@ -556,7 +579,9 @@ func _ready() -> void:
 
 	_refresh_player_hud()
 	_refresh_boss_hud()
-	_show_toast("衡冠龙门机：[Y] 贴近(≤6m)策反机偶 · [LT] 换位倒戈 · 0.9s 双轨交叉撞 20 HP！", Color(0.46, 0.96, 1.0))
+	_refresh_primary_hint_banner()
+	_show_toast("开场演示：等红车靠近按 [Y] 敲响铜铃，它就会掉头撞 Boss！", Color(1.0, 0.90, 0.28))
+	call_deferred("start_opening_demo")
 
 
 func _exit_tree() -> void:
@@ -612,12 +637,14 @@ func _physics_process(delta: float) -> void:
 
 	_tick_drones(delta)
 	_check_swallow_remote_bell_hits()
+	_update_drone_y_prompts()
 	_update_preaim_bands(delta)
 	_update_best_swap_drone()
 	_update_swap_bracket_visual()
 	_update_socket_glows()
 	_update_backdrop_dimming(delta)
 	_update_camera_shake(delta)
+	_refresh_primary_hint_banner()
 	_refresh_boss_hud()
 
 
@@ -742,6 +769,34 @@ func _build_calibration_sockets() -> void:
 		cross_bar.position = Vector3(0.0, 0.09, 0.0)
 		cross_bar.set_surface_override_material(0, smat)
 		sock.add_child(cross_bar)
+
+		# 大白话槽位编号灯牌（1/2/3/4）
+		var slot_lbl := Label3D.new()
+		slot_lbl.text = "#%d" % (i + 1)
+		slot_lbl.position = Vector3(0.0, 0.34, 1.35)
+		slot_lbl.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+		slot_lbl.font_size = 32
+		slot_lbl.pixel_size = 0.011
+		slot_lbl.outline_size = 6
+		slot_lbl.outline_modulate = Color(0.05, 0.05, 0.08, 0.95)
+		slot_lbl.modulate = Color(0.98, 0.84, 0.36)
+		if _sys_font != null:
+			slot_lbl.font = _sys_font
+		sock.add_child(slot_lbl)
+
+	# 贯通 4 个卡位槽的黄铜底轨线（一眼看懂 Boss 只能沿轨滑动）
+	var rail_mat := StandardMaterial3D.new()
+	rail_mat.albedo_color = Color(0.84, 0.64, 0.24)
+	rail_mat.metallic = 0.82
+	rail_mat.roughness = 0.28
+	var rail_m := BoxMesh.new()
+	rail_m.size = Vector3(22.0, 0.08, 0.14)
+	for rz in [-0.62, 0.62]:
+		var rail := MeshInstance3D.new()
+		rail.mesh = rail_m
+		rail.position = Vector3(0.0, 0.04, rz)
+		rail.set_surface_override_material(0, rail_mat)
+		parts_root.add_child(rail)
 
 
 ## ── 3. 顶部黄色龙门桁架（视觉承托 3 个 RT 抓钩吊环）──
@@ -887,11 +942,12 @@ func spawn_drone_kind(kind: StringName, _socket_idx: int = -1) -> TurretDrone:
 				audio_chime.play_whip_slash()
 			return drone
 		_:
+			var hp_g: float = _effective_hopper_gravity()
 			spawn_hopper_count += 1
 			var spawn_x: float = clampf(boss.global_position.x + (-5.8 if px < boss.global_position.x else 5.8), -14.5, 14.5)
 			var start_pos := Vector3(spawn_x, 1.15, 0.0)
 			var target_x: float = clampf(px, -14.0, 14.0)
-			var init_v: Vector2 = _solve_ballistic_vel(Vector2(start_pos.x, start_pos.y), Vector2(target_x, 1.15), 1.05, HOPPER_GRAVITY)
+			var init_v: Vector2 = _solve_ballistic_vel(Vector2(start_pos.x, start_pos.y), Vector2(target_x, 1.15), 1.05, hp_g)
 			var drone := TurretDrone.new()
 			drone.name = "HopperHammer_%d" % spawn_hopper_count
 			parts_root.add_child(drone)
@@ -965,6 +1021,9 @@ func hijack_drone(drone: TurretDrone, source: StringName = &"y_chime") -> bool:
 	if not is_instance_valid(drone) or drone.is_friendly or drone.state == TurretDrone.State.OVERHEAT or drone.state == TurretDrone.State.BOW_RETIRED:
 		return false
 	hijack_count += 1
+	if drone.is_demo:
+		opening_demo_active = false
+		opening_demo_completed = true
 	if source == &"swallow_remote":
 		remote_flip_count += 1
 
@@ -973,7 +1032,7 @@ func hijack_drone(drone: TurretDrone, source: StringName = &"y_chime") -> bool:
 	var launch_vel: Vector2
 	if drone.kind == TurretDrone.Kind.HOPPER_HAMMER:
 		# 铆锤跳机：高弧抛物灌顶砸 Boss！
-		launch_vel = _solve_ballistic_vel(d_xy, goal_xy + Vector2(0.0, 1.35), 0.56, HOPPER_GRAVITY)
+		launch_vel = _solve_ballistic_vel(d_xy, goal_xy + Vector2(0.0, 1.35), 0.56, _effective_hopper_gravity())
 	else:
 		var dir := (goal_xy - d_xy).normalized()
 		if dir.length_squared() < 0.01:
@@ -989,9 +1048,9 @@ func hijack_drone(drone: TurretDrone, source: StringName = &"y_chime") -> bool:
 		hijack_invuln_timer = HIJACK_INVULN_DURATION
 		player.set("_invuln_timer", maxf(float(player.get("_invuln_timer")), HIJACK_INVULN_DURATION))
 		_on_hitstop(0.05)
-		_show_toast("叮！改写成功（0.15s 无敌）！%s 冲向卡位槽！" % _drone_label(drone.kind), Color(0.32, 0.98, 1.0))
+		_show_toast("叮！敲铃成功（0.15s 无敌）！%s 掉头撞 Boss！" % _drone_label(drone.kind), Color(0.32, 0.98, 1.0))
 	elif source == &"swallow_remote":
-		_show_toast("D-60 隔空敲铃！%s 遥控倒戈！" % _drone_label(drone.kind), Color(0.46, 0.98, 0.92))
+		_show_toast("D-60 隔空敲铃！%s 倒戈冲向 Boss！" % _drone_label(drone.kind), Color(0.46, 0.98, 0.92))
 	return true
 
 
@@ -1085,7 +1144,7 @@ func _tick_drones(delta: float) -> void:
 			d.friendly_age += delta
 			if d.kind == TurretDrone.Kind.HOPPER_HAMMER:
 				# 抛物高弧重力推进
-				d.vel.y -= HOPPER_GRAVITY * delta
+				d.vel.y -= _effective_hopper_gravity() * delta
 				d.global_position.x += d.vel.x * delta
 				d.global_position.y += d.vel.y * delta
 			else:
@@ -1162,7 +1221,7 @@ func _tick_drones(delta: float) -> void:
 				if bounced and audio_chime != null:
 					audio_chime.play_bounce_boing()
 			TurretDrone.Kind.HOPPER_HAMMER:
-				d.vel.y -= HOPPER_GRAVITY * delta
+				d.vel.y -= _effective_hopper_gravity() * delta
 				d.global_position.x += d.vel.x * delta
 				d.global_position.y += d.vel.y * delta
 				if d.global_position.y <= 1.0 and d.vel.y < 0.0:
@@ -1173,8 +1232,8 @@ func _tick_drones(delta: float) -> void:
 					continue
 		d.global_position.z = 0.0
 
-		# 敌对机偶碰触玩家（受 hijack_invuln_timer 严格保护，0.15s 内绝不换血！）
-		if hijack_invuln_timer <= 0.0 and player != null and player.current_state != EevoPlayer.MoveState.RESPAWN and player._invuln_timer <= 0.0:
+		# 敌对机偶碰触玩家（演示车 0 伤，正式车受 hijack_invuln_timer 0.15s 严格保护！）
+		if (not d.is_demo) and hijack_invuln_timer <= 0.0 and player != null and player.current_state != EevoPlayer.MoveState.RESPAWN and player._invuln_timer <= 0.0:
 			var dist_p: float = Vector2(d.global_position.x - player.global_position.x, d.global_position.y - player.global_position.y).length()
 			if dist_p <= 1.02 and player._parry_window_timer <= 0.0:
 				var kx: float = signf(player.global_position.x - d.global_position.x)
@@ -1219,7 +1278,7 @@ func _check_drone_hit_boss(d: TurretDrone) -> bool:
 		last_drone_hit_kind = d.kind_name
 		boss.call("apply_drone_impact", dmg, d.kind_name, false, true)
 		_spawn_burst_ring(b_center + Vector3(0.0, 0.0, 0.55), Color(0.28, 0.98, 1.0), 4.0, 0.34)
-		_show_toast("改写命中 -%d HP！0.9s 内另一轨迹命中可炸 20 HP！" % dmg, Color(0.32, 0.98, 1.0))
+		_show_toast("改写命中 -%d HP！%.1fs 内再敲不同类型可炸 20 HP！" % [dmg, CROSS_HIT_WINDOW], Color(0.32, 0.98, 1.0))
 
 	d.trigger_overheat()
 	return true
@@ -1468,6 +1527,8 @@ func reset_fight() -> void:
 	_cyan_band_timer = 0.0
 	backdrop_dim_factor = 1.0
 	active_preaim_band_count = 0
+	opening_demo_active = false
+	opening_demo_timer = 0.0
 
 	if player != null:
 		player.reset_for_playground(PLAYER_START_POS)
@@ -1478,7 +1539,8 @@ func reset_fight() -> void:
 	_update_socket_glows()
 	_refresh_player_hud()
 	_refresh_boss_hud()
-	_show_toast("已重置！衡冠龙门机 104 HP · 策反双轨交叉撞 20 HP！", Color(0.46, 0.96, 1.0))
+	_refresh_primary_hint_banner()
+	_show_toast("已重置！衡冠龙门机 104 HP · 贴近小机器按 [Y] 敲铃反砸 12~20 HP！", Color(0.46, 0.96, 1.0))
 
 
 func _on_player_state_feedback(message: String, color: Color) -> void:
@@ -1596,10 +1658,10 @@ func _refresh_boss_hud() -> void:
 		socket_status_label.text = "卡位槽 #%d/4 · 在场机偶 %d" % [sock_i + 1, _count_live_unretired_drones()]
 	if cross_status_label != null:
 		if cross_window_timer > 0.0:
-			cross_status_label.text = "交叉窗 %.2fs！异轨命中炸 20 HP!" % cross_window_timer
+			cross_status_label.text = "双撞窗 %.2fs！再敲另一类炸 20 HP!" % cross_window_timer
 			cross_status_label.add_theme_color_override("font_color", Color(1.0, 0.92, 0.24))
 		else:
-			cross_status_label.text = "双撞窗口：0.9s (已炸 %d)" % cross_hit_count
+			cross_status_label.text = "双撞窗口：%.1fs (已炸 %d)" % [CROSS_HIT_WINDOW, cross_hit_count]
 			cross_status_label.add_theme_color_override("font_color", Color(0.46, 0.94, 1.0))
 	if boss_state_label != null:
 		boss_state_label.text = String(boss.call("get_state_display_text"))
@@ -1607,15 +1669,126 @@ func _refresh_boss_hud() -> void:
 		retry_button.text = "R 秒重打 (%d/%d)" % [cur_hp, max_hp_v]
 
 
+## ── 11. 开场无害演示 / 动态 [Y] 头顶提示 / 置顶主反击提示 / D-85·D-92 生态接口 ──
+func start_opening_demo() -> void:
+	if opening_demo_completed or boss == null or bool(boss.get("is_defeated")):
+		return
+	opening_demo_active = true
+	opening_demo_timer = OPENING_DEMO_DURATION
+	var demo := TurretDrone.new()
+	demo.name = "OpeningDemoRailCar"
+	demo.is_demo = true
+	parts_root.add_child(demo)
+	# 从右侧慢速驶过的无害演示车（撞玩家 0 伤），直接教“靠近按 [Y] 敲铃掉头撞 Boss！”
+	demo.setup(self, TurretDrone.Kind.RAIL_CAR, Vector3(-1.5, RAIL_LANE_Y, 0.0), Vector2(-4.2, 0.0), 0.25)
+	if _sys_font != null and demo.prompt_label != null:
+		demo.prompt_label.font = _sys_font
+	active_drones.append(demo)
+	_red_band_timer = 1.6
+
+
+func _update_drone_y_prompts() -> void:
+	if opening_demo_active:
+		opening_demo_timer = maxf(0.0, opening_demo_timer - get_physics_process_delta_time())
+		if opening_demo_timer <= 0.0:
+			opening_demo_active = false
+			opening_demo_completed = true
+	if player == null:
+		return
+	var p_xy := Vector2(player.global_position.x, player.global_position.y)
+	for d in active_drones:
+		if not is_instance_valid(d) or d.prompt_label == null:
+			continue
+		if _sys_font != null and d.prompt_label.font == null:
+			d.prompt_label.font = _sys_font
+		if d.is_friendly or d.state == TurretDrone.State.OVERHEAT or d.state == TurretDrone.State.BOW_RETIRED:
+			d.prompt_label.visible = false
+			continue
+		var dist: float = p_xy.distance_to(Vector2(d.global_position.x, d.global_position.y))
+		var is_cross_candidate: bool = (cross_window_timer > 0.0 and last_drone_hit_kind != &"" and last_drone_hit_kind != d.kind_name)
+		var dmg_txt: String = "14" if d.kind == TurretDrone.Kind.HOPPER_HAMMER else "12"
+		if d.is_demo:
+			d.prompt_label.visible = true
+			d.prompt_label.text = "[Y] 敲铃演示! (0伤)"
+			d.prompt_label.modulate = Color(1.0, 0.92, 0.28)
+			var pulse_d: float = 1.15 + 0.14 * sin(_anim_time * 12.0)
+			d.prompt_label.scale = Vector3.ONE * pulse_d
+		elif dist <= HIJACK_RADIUS:
+			d.prompt_label.visible = true
+			if is_cross_candidate:
+				d.prompt_label.text = "[Y] 异轨双撞 20!!"
+				d.prompt_label.modulate = Color(1.0, 0.92, 0.20)
+				d.prompt_label.scale = Vector3.ONE * (1.22 + 0.14 * sin(_anim_time * 18.0))
+			else:
+				d.prompt_label.text = "[Y] 敲铃反砸 %s!" % dmg_txt
+				d.prompt_label.modulate = Color(0.42, 0.98, 1.0)
+				d.prompt_label.scale = Vector3.ONE * (1.05 + 0.08 * sin(_anim_time * 12.0))
+		else:
+			d.prompt_label.visible = true
+			d.prompt_label.text = "黄铜铃 [Y]"
+			d.prompt_label.modulate = Color(0.95, 0.80, 0.34, 0.65)
+			d.prompt_label.scale = Vector3.ONE * 0.72
+
+
+func _refresh_primary_hint_banner() -> void:
+	if primary_hint_label == null or boss == null:
+		return
+	if bool(boss.get("is_defeated")):
+		primary_hint_label.text = "✓ 已击败衡冠龙门机！按 [R] 重新挑战"
+		primary_hint_label.add_theme_color_override("font_color", Color(1.0, 0.92, 0.52))
+	elif opening_demo_active:
+		primary_hint_label.text = "演示：别硬砍 Boss！靠近红车按 [Y] 敲响铜铃 → 让它掉头砸 Boss (0伤教学)"
+		primary_hint_label.add_theme_color_override("font_color", Color(1.0, 0.92, 0.28))
+	elif cross_window_timer > 0.0:
+		primary_hint_label.text = "★ 快！%.1fs 内再按 [Y] 敲另一类小机器 → 炸 20 HP 十字双撞！" % cross_window_timer
+		primary_hint_label.add_theme_color_override("font_color", Color(1.0, 0.92, 0.20))
+	elif bool(boss.call("is_rage_active")):
+		primary_hint_label.text = "🔥 胸核敞开！躲红激光，贴身 [X/J] 猛砍胸核 (3 HP/刀)！"
+		primary_hint_label.add_theme_color_override("font_color", Color(1.0, 0.44, 0.22))
+	elif not get_tree().get_nodes_in_group(&"enemy_projectiles").is_empty():
+		primary_hint_label.text = "● 蓝球来了：单按 [LB] 吞弹进时停 → 瞄准远处小机器隔空敲铃！"
+		primary_hint_label.add_theme_color_override("font_color", Color(0.46, 0.98, 1.0))
+	elif player != null and player.overcharge_energy >= 100.0 - 0.001 and best_swap_drone != null:
+		primary_hint_label.text = "⚡ 爆槽已满：按 [LT] 和亮框小机器换位并直接策反撞 Boss！"
+		primary_hint_label.add_theme_color_override("font_color", Color(1.0, 0.90, 0.30))
+	else:
+		primary_hint_label.text = "最优先反击：靠近小机器按 [Y] 敲铃反砸 (12~14 HP) · 不同类型连撞 20 HP！"
+		primary_hint_label.add_theme_color_override("font_color", Color(0.56, 0.96, 1.0))
+
+
+func _effective_hopper_gravity() -> float:
+	return maxf(2.4, HOPPER_GRAVITY * maxf(0.1, chamber_gravity_g))
+
+
+## D-85 / D-92 生态兼容接口：支持多周目把本舱室挪入低重力/失重区
+func set_chamber_gravity(g_ratio: float) -> void:
+	chamber_gravity_g = clampf(g_ratio, 0.0, 2.0)
+	if player != null:
+		if player.has_method("set_gravity_scale"):
+			player.call("set_gravity_scale", chamber_gravity_g)
+		elif "gravity_scale" in player:
+			player.set("gravity_scale", chamber_gravity_g)
+
+
+## D-85 / D-92 生态兼容接口：支持多周目把本舱室抽真空
+func set_vacuum_mode(enabled: bool) -> void:
+	in_vacuum_mode = enabled
+	if player != null:
+		if player.has_method("set_vacuum_mode"):
+			player.call("set_vacuum_mode", enabled)
+		elif "in_vacuum" in player:
+			player.set("in_vacuum", enabled)
+
+
 func _drone_label(k: TurretDrone.Kind) -> String:
 	match k:
 		TurretDrone.Kind.RAIL_CAR:
-			return "夯轨撞车"
+			return "横冲撞车"
 		TurretDrone.Kind.SAW_DRONE:
-			return "剪翼锯偶"
+			return "弹墙圆锯"
 		TurretDrone.Kind.HOPPER_HAMMER:
-			return "铆锤跳机"
-	return "检具机偶"
+			return "跳砸铁锤"
+	return "小机器"
 
 
 func _show_toast(message: String, color: Color) -> void:

@@ -273,7 +273,7 @@ light_energy = 1.45
 omni_range = 16.0
 
 [node name="Camera3D" type="Camera3D" parent="."]
-position = Vector3(0.0, 12.0, 36.5)
+position = Vector3(0.0, 10.9, 36.5)
 fov = 42.0
 current = true
 
@@ -688,5 +688,5 @@ text = "R 秒重打 (96/96)"
 layout_mode = 2
 theme_override_colors/font_color = Color(0.84, 0.92, 0.96, 0.94)
 theme_override_font_size = 13
-text = "X/J 踩哑黑背劈扣抢芯 · LB 吞电丸 · B+LB 偏头自咬 · LT 爆全场芯"
+text = "踩黑背弹跳不掉血 · X 劈亮扣/抢 ◆ 芯 · LB 吞电丸 · 红激光 B+LB 甩头自咬 · LT 爆全场芯"
 horizontal_alignment = 2

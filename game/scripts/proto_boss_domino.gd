@@ -49,7 +49,7 @@ const DOMINO_CASCADE_STEP: float = 0.095
 const DOMINO_FALL_DURATION: float = 0.16
 const DOMINO_HOLD_AFTER_FALL: float = 0.45
 const MINION_LIFT_DURATION: float = 1.6
-const MINION_REPAIR_DURATION: float = 1.4
+const MINION_REPAIR_DURATION: float = 1.75
 const DOMINO_WIDTH: float = 0.56
 const DOMINO_HEIGHT: float = 2.55
 const DOMINO_DEPTH: float = 0.72
@@ -166,6 +166,8 @@ var _slot_pivots: Array[Node3D] = []
 var _slot_beam_meshes: Array[MeshInstance3D] = []
 var _slot_sleeve_meshes: Array[MeshInstance3D] = []
 var _slot_mats: Array[StandardMaterial3D] = []
+var _slot_work_bars: Array[MeshInstance3D] = []
+var _slot_work_mats: Array[StandardMaterial3D] = []
 var _alarm_slot_idx: int = -1
 
 # 骨牌连锁倒下与全桥共振波状态
@@ -540,6 +542,8 @@ func _build_bridge_slots() -> void:
 	_slot_beam_meshes.clear()
 	_slot_sleeve_meshes.clear()
 	_slot_mats.clear()
+	_slot_work_bars.clear()
+	_slot_work_mats.clear()
 
 	# 沿桥面铺设谐振铜晶导轨条，直观表达“12 根骨牌连成一条共振链直通警铃与重锤”
 	_resonance_line_mat = StandardMaterial3D.new()
@@ -634,11 +638,27 @@ func _build_bridge_slots() -> void:
 		sleeve.set_surface_override_material(0, _sleeve_mat)
 		pivot.add_child(sleeve)
 
+		# 槽位上方微型工作进度条（扶起倒地=青色 / 修理受损=琥珀金，平隐藏不遮挡画面）
+		var wmat := StandardMaterial3D.new()
+		wmat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		wmat.albedo_color = Color(0.38, 0.94, 0.96)
+		var wbar := MeshInstance3D.new()
+		wbar.name = "WorkProgressBar"
+		var wbm := BoxMesh.new()
+		wbm.size = Vector3(0.92, 0.12, 0.12)
+		wbar.mesh = wbm
+		wbar.position = Vector3(0.0, 2.95, 0.55)
+		wbar.set_surface_override_material(0, wmat)
+		wbar.visible = false
+		root.add_child(wbar)
+
 		_slot_nodes.append(root)
 		_slot_pivots.append(pivot)
 		_slot_beam_meshes.append(beam)
 		_slot_sleeve_meshes.append(sleeve)
 		_slot_mats.append(bmat)
+		_slot_work_bars.append(wbar)
+		_slot_work_mats.append(wmat)
 
 
 # ── 远左：螺栓铜玻备梁架（10 根备梁 + 释放栓）──
@@ -1043,9 +1063,13 @@ func _update_slot_visual(i: int) -> void:
 	var beam: MeshInstance3D = _slot_beam_meshes[i]
 	var sleeve: MeshInstance3D = _slot_sleeve_meshes[i]
 	var mat: StandardMaterial3D = _slot_mats[i]
+	var wbar: MeshInstance3D = _slot_work_bars[i] if i < _slot_work_bars.size() else null
+	var wmat: StandardMaterial3D = _slot_work_mats[i] if i < _slot_work_mats.size() else null
 	if st == SlotState.EMPTY:
 		beam.visible = false
 		sleeve.visible = false
+		if wbar != null:
+			wbar.visible = false
 		if pivot != null:
 			pivot.rotation.z = 0.0
 		return
@@ -1060,24 +1084,51 @@ func _update_slot_visual(i: int) -> void:
 		mat.emission_enabled = true
 		mat.emission = Color(0.35, 0.86, 0.94)
 		mat.emission_energy_multiplier = 0.65
+		if wbar != null and wmat != null:
+			var lprog: float = clampf(_slot_lift_progress[i], 0.0, 1.0)
+			wbar.visible = (lprog > 0.02 and lprog < 1.0)
+			wbar.position.y = 1.65 + lprog * 1.30
+			wbar.scale.x = maxf(0.08, lprog)
+			wmat.albedo_color = Color(0.38, 0.94, 0.96)
 		return
 	beam.visible = true
+	var cur_hp: int = _slot_hp[i]
 	if st == SlotState.STANDING_LOCKED:
 		sleeve.visible = true
 		if pivot != null and not cascade_active:
 			pivot.rotation.z = 0.0
 		beam.rotation.z = 0.0
-		mat.albedo_color = Color(0.90, 0.68, 0.24)
-		mat.emission_enabled = false
+		if cur_hp >= STANDING_LOCKED_HP:
+			mat.albedo_color = Color(0.90, 0.68, 0.24)
+			mat.emission_enabled = false
+		else:
+			# 8 -> 6 受损：微微泛琥珀提示已松动
+			mat.albedo_color = Color(0.96, 0.64, 0.20)
+			mat.emission_enabled = true
+			mat.emission = Color(0.98, 0.56, 0.14)
+			mat.emission_energy_multiplier = 0.45
 	else:
 		sleeve.visible = false
 		if pivot != null and not cascade_active:
-			pivot.rotation.z = 0.08
+			pivot.rotation.z = 0.08 if cur_hp > 2 else 0.14
 		beam.rotation.z = 0.0
-		mat.albedo_color = Color(1.0, 0.72, 0.22)
-		mat.emission_enabled = true
-		mat.emission = Color(1.0, 0.56, 0.14)
-		mat.emission_energy_multiplier = 0.9
+		if cur_hp > 2:
+			mat.albedo_color = Color(1.0, 0.68, 0.20)
+			mat.emission_enabled = true
+			mat.emission = Color(1.0, 0.52, 0.14)
+			mat.emission_energy_multiplier = 0.95
+		else:
+			# 剩 2 HP：明显橙红预警，再打 1 下即倒成裂梁
+			mat.albedo_color = Color(1.0, 0.42, 0.16)
+			mat.emission_enabled = true
+			mat.emission = Color(1.0, 0.26, 0.10)
+			mat.emission_energy_multiplier = 1.65
+	if wbar != null and wmat != null:
+		var rprog: float = clampf(_slot_repair_progress[i], 0.0, 1.0)
+		wbar.visible = (rprog > 0.02 and rprog < 1.0 and cur_hp < STANDING_LOCKED_HP)
+		wbar.position.y = 2.95
+		wbar.scale.x = maxf(0.08, rprog)
+		wmat.albedo_color = Color(1.0, 0.82, 0.24)
 
 
 func _refresh_rack_visuals() -> void:
@@ -1213,6 +1264,8 @@ func damage_standing_beam(slot_idx: int, source: StringName = &"whip") -> String
 		# 磁钳弹反震断固定 1 根立梁 → 直接转为 CRACKED（仍计入 live_beams！）
 		_slot_states[slot_idx] = SlotState.EMPTY
 		_slot_hp[slot_idx] = 0
+		_slot_lift_progress[slot_idx] = 0.0
+		_slot_repair_progress[slot_idx] = 0.0
 		_slot_cooldowns[slot_idx] = BEAM_HIT_COOLDOWN
 		_update_slot_visual(slot_idx)
 		_spawn_cracked_floor_beam(_slot_x[slot_idx], true)
@@ -1342,6 +1395,7 @@ func fill_slot_from_spare(slot_idx: int, use_source: String = "auto") -> bool:
 	_slot_hp[slot_idx] = STANDING_LOCKED_HP
 	_slot_cooldowns[slot_idx] = 0.0
 	_slot_lift_progress[slot_idx] = 1.0
+	_slot_repair_progress[slot_idx] = 0.0
 	_update_slot_visual(slot_idx)
 	if get_standing_count() >= SLOT_COUNT and not bell_alarm_active:
 		trigger_bell_alarm(slot_idx)
@@ -1382,6 +1436,8 @@ func cancel_bell_alarm(source: StringName = &"interrupt") -> bool:
 	if pop_idx >= 0 and _slot_states[pop_idx] != SlotState.EMPTY:
 		_slot_states[pop_idx] = SlotState.EMPTY
 		_slot_hp[pop_idx] = 0
+		_slot_lift_progress[pop_idx] = 0.0
+		_slot_repair_progress[pop_idx] = 0.0
 		_update_slot_visual(pop_idx)
 		_spawn_cracked_floor_beam(_slot_x[pop_idx], true)
 
@@ -1811,6 +1867,7 @@ func _tick_minions(delta: float) -> void:
 					node.position = Vector3(float(m["x"]), 0.0, 0.22)
 				else:
 					_slot_repair_progress[rslot] = minf(1.0, _slot_repair_progress[rslot] + delta / MINION_REPAIR_DURATION)
+					_update_slot_visual(rslot)
 					node.position = Vector3(float(m["x"]), absf(sin(_anim_time * 14.0 + idx)) * 0.07, 0.22)
 					if _slot_repair_progress[rslot] >= 1.0:
 						_slot_states[rslot] = SlotState.STANDING_LOCKED
@@ -1998,9 +2055,11 @@ func _tick_player_beam_interactions() -> void:
 						_iron_jet_popped_sleeve_this_pass = true
 						break
 
-	# B 黑铁球滚过躺地 CRACKED 梁直接轻松碾碎（无烦人双击！）
+	# B 黑铁球滚过躺地 CRACKED 梁直接轻松碾碎；B+RB 铁球喷气也可撞裂地上完好掉落备梁
 	if player.current_state == EevoPlayer.MoveState.IRON_BALL or is_iron_jet_now:
 		try_shatter_cracked_near(player.global_position.x, 1.10, &"iron_roll")
+		if is_iron_jet_now:
+			damage_dropped_intact_near(player.global_position.x, 1.25, &"iron_jet")
 
 	# 检测 X/J 鞭击边沿
 	var cur_cd: float = float(player._attack_cooldown)

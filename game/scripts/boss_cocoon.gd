@@ -22,6 +22,7 @@ signal electric_ring_requested(origin: Vector3, radius: float)
 signal boss_feedback(message: String, accent_color: Color)
 signal camera_shake_requested(strength: float, duration: float)
 signal hitstop_requested(duration: float)
+signal damaged(dmg: int, source: StringName, world_pos: Vector3)
 signal defeated_signal
 
 enum CocoonState {
@@ -50,7 +51,8 @@ const WHIP_DAMAGE: int = 2
 const WHIP_DAMAGE_WEAK: int = 3
 const SWALLOW_SHOT_DAMAGE: int = 4
 const SWALLOW_STUN_SEC: float = 1.5
-const ROLL_PARRY_STALL_SEC: float = 2.0
+const ROLL_PARRY_STALL_SEC: float = 2.6
+const ROLL_LOCK_WARN_SEC: float = 0.28
 
 const ARENA_MIN_X: float = -14.2
 const ARENA_MAX_X: float = 14.2
@@ -123,10 +125,11 @@ var _needles_left: int = 0
 var _needle_cd: float = 0.0
 var _anim_time: float = 0.0
 var _shell_open_factor: float = 0.0
-var _roll_hit_player_once: bool = false
+var _roll_aim_locked_emitted: bool = false
+var _exhaust_timer: float = 0.0
 var _phase_transition_pending: bool = false
 
-# 几何视觉节点（瓷白裂壳 × 铆钉黄铜芯 × 暖琥珀内核）
+# 几何视觉节点（瓷白裂壳 × 金缮裂纹 × 铆钉黄铜芯 × 暖琥珀内核 × 环绕电萤）
 var _visual_root: Node3D
 var _shell_pivot: Node3D
 var _shell_upper: MeshInstance3D
@@ -138,6 +141,10 @@ var _nucleus: MeshInstance3D
 var _porcelain_mat: StandardMaterial3D
 var _brass_mat: StandardMaterial3D
 var _nucleus_mat: StandardMaterial3D
+var _kintsugi_mat: StandardMaterial3D
+var _exhaust_mats: Array[StandardMaterial3D] = []
+var _wisp_pivot: Node3D
+var _wisp_mats: Array[StandardMaterial3D] = []
 var _laser_line: MeshInstance3D
 var _laser_mat: StandardMaterial3D
 var _stun_stars: Node3D
@@ -256,6 +263,65 @@ func _build_visuals() -> void:
 		r.set_surface_override_material(0, _brass_mat)
 		_shell_pivot.add_child(r)
 
+	# 4 处金缮裂纹金带与 4 只斜角黄铜排气阀（破防/震停时亮起冒热光）
+	_kintsugi_mat = StandardMaterial3D.new()
+	_kintsugi_mat.albedo_color = Color(0.98, 0.80, 0.30)
+	_kintsugi_mat.metallic = 0.72
+	_kintsugi_mat.roughness = 0.22
+	_kintsugi_mat.emission_enabled = true
+	_kintsugi_mat.emission = Color(1.0, 0.76, 0.24)
+	_kintsugi_mat.emission_energy_multiplier = 0.85
+	var seam_m := BoxMesh.new()
+	seam_m.size = Vector3(0.09, 0.82, 0.12)
+	var vent_m := CylinderMesh.new()
+	vent_m.top_radius = 0.14
+	vent_m.bottom_radius = 0.20
+	vent_m.height = 0.42
+	_exhaust_mats.clear()
+	for i in range(4):
+		var vang: float = PI * 0.25 + PI * 0.5 * float(i)
+		var seam := MeshInstance3D.new()
+		seam.mesh = seam_m
+		seam.position = Vector3(cos(vang) * 1.18, sin(vang) * 1.18, 0.22)
+		seam.rotation = Vector3(0.0, 0.0, vang + 0.35)
+		seam.set_surface_override_material(0, _kintsugi_mat)
+		_shell_pivot.add_child(seam)
+
+		var vent_mat := StandardMaterial3D.new()
+		vent_mat.albedo_color = Color(0.76, 0.56, 0.22)
+		vent_mat.metallic = 0.85
+		vent_mat.roughness = 0.30
+		vent_mat.emission_enabled = true
+		vent_mat.emission = Color(1.0, 0.56, 0.16)
+		vent_mat.emission_energy_multiplier = 0.25
+		_exhaust_mats.append(vent_mat)
+		var vent := MeshInstance3D.new()
+		vent.mesh = vent_m
+		vent.position = Vector3(cos(vang) * 1.48, sin(vang) * 1.48, 0.0)
+		vent.rotation = Vector3(0.0, 0.0, vang - PI * 0.5)
+		vent.set_surface_override_material(0, vent_mat)
+		_shell_pivot.add_child(vent)
+
+	# 4 颗失重环绕电萤（P1 暖琥珀 → P2 橙紫急旋 → 谢幕化作宁静青翠荧光尘埃）
+	_wisp_pivot = Node3D.new()
+	_wisp_pivot.name = "WispPivot"
+	_visual_root.add_child(_wisp_pivot)
+	_wisp_mats.clear()
+	var wisp_m := SphereMesh.new()
+	wisp_m.radius = 0.14
+	wisp_m.height = 0.28
+	for i in range(4):
+		var wm := StandardMaterial3D.new()
+		wm.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		wm.albedo_color = Color(1.0, 0.82, 0.32)
+		_wisp_mats.append(wm)
+		var w := MeshInstance3D.new()
+		w.mesh = wisp_m
+		var wang: float = TAU * float(i) / 4.0
+		w.position = Vector3(cos(wang) * 2.28, sin(wang) * 2.28, 0.18 if i % 2 == 0 else -0.18)
+		w.set_surface_override_material(0, wm)
+		_wisp_pivot.add_child(w)
+
 	# 外层 4 片裂纹瓷白壳瓣（裂缝露出黄铜核与琥珀光，胜利时向上敞开成温柔天灯！）
 	var petal_m := SphereMesh.new()
 	petal_m.radius = 1.38
@@ -268,14 +334,14 @@ func _build_visuals() -> void:
 	_shell_left = _make_shell_petal("PetalLeft", petal_m, Vector3(-0.96, 0.0, 0.0), Vector3(0.0, 0.0, PI * 0.5))
 	_shell_right = _make_shell_petal("PetalRight", petal_m, Vector3(0.96, 0.0, 0.0), Vector3(0.0, 0.0, -PI * 0.5))
 
-	# 闭壳滚撞红激光预告线（D-83 统一重威胁视觉语言）
+	# 闭壳滚撞红激光预告线（D-83 统一重威胁视觉语言，拉长至 36m 贯通全舱）
 	_laser_mat = StandardMaterial3D.new()
 	_laser_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	_laser_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	_laser_mat.albedo_color = Color(1.0, 0.16, 0.14, 0.88)
 	_laser_line = MeshInstance3D.new()
 	var lm := BoxMesh.new()
-	lm.size = Vector3(16.0, 0.16, 0.10)
+	lm.size = Vector3(36.0, 0.18, 0.10)
 	_laser_line.mesh = lm
 	_laser_line.set_surface_override_material(0, _laser_mat)
 	_laser_line.visible = false
@@ -395,7 +461,8 @@ func reset_boss(start_pos: Vector3) -> void:
 	_needles_left = 0
 	_needle_cd = 0.0
 	_shell_open_factor = 0.0
-	_roll_hit_player_once = false
+	_roll_aim_locked_emitted = false
+	_exhaust_timer = 0.0
 	_phase_transition_pending = false
 	global_position = Vector3(start_pos.x, start_pos.y, 0.0)
 	_home_pos = global_position
@@ -431,6 +498,13 @@ func get_heavy_impact_response() -> Dictionary:
 	return {"preserve_vx": false, "bounce_vy": 4.5, "grant_overcharge": true}
 
 
+## 生态变体（D-85 / exp-29 §5.1）：永久真空开局取消 20s 禁针保护，立刻放可吞静电针防干飘
+func prepare_for_vacuum_mode() -> void:
+	if is_defeated:
+		return
+	needle_grace_timer = 0.0
+	if state == CocoonState.DRIFT or state == CocoonState.SLAG_SPAWN:
+		_fire_one_needle()
 func is_weak_exposed() -> bool:
 	return spin_stall_timer > 0.0 or stun_timer > 0.0 or state == CocoonState.SPIN_STALLED or state == CocoonState.STUNNED
 
@@ -452,7 +526,7 @@ func get_state_display_text() -> String:
 		CocoonState.ROLL_RAM:
 			return "闭壳滚撞！（[B+LB] 震停 2.0s 供绕包！）"
 		CocoonState.SPIN_STALLED:
-			return "壳体失衡原地旋！（2.0s 快绕包 / X 3伤！）"
+			return "壳体失衡原地旋！（%.1fs 快绕包 / X 3伤！）" % maxf(0.0, spin_stall_timer)
 		CocoonState.MOTH_RELEASE:
 			return "放出扯钉小电蛾！（X/J 秒斩护钉！）"
 		CocoonState.ELECTRIC_RING_WINDUP:
@@ -478,7 +552,7 @@ func start_roll_ram(target_dir: Vector3 = Vector3.ZERO) -> void:
 		_roll_dir = d.normalized() if d.length_squared() > 0.01 else Vector3.LEFT
 	else:
 		_roll_dir = Vector3.LEFT
-	_roll_hit_player_once = false
+	_roll_aim_locked_emitted = false
 	var windup: float = ROLL_WINDUP_P2 if phase == 2 else ROLL_WINDUP_P1
 	_enter_state(CocoonState.ROLL_WINDUP, windup)
 	is_telegraphing = true
@@ -486,7 +560,7 @@ func start_roll_ram(target_dir: Vector3 = Vector3.ZERO) -> void:
 	attack_weight = &"heavy"
 	if audio_chime != null:
 		audio_chime.play_iron_clang()
-	boss_feedback.emit("母茧闭壳红激光滚撞！用 [B+LB] 震停它 2.0s！", Color(1.0, 0.34, 0.24))
+	boss_feedback.emit("母茧闭壳红激光滚撞！用 [B+LB] 震停它 %.1fs！" % ROLL_PARRY_STALL_SEC, Color(1.0, 0.34, 0.24))
 
 
 func _physics_process(delta: float) -> void:
@@ -531,11 +605,15 @@ func _physics_process(delta: float) -> void:
 			is_telegraphing = true
 			is_parryable = true
 			attack_weight = &"heavy"
-			if _player_ref != null and is_instance_valid(_player_ref) and _state_timer > 0.25:
+			if _player_ref != null and is_instance_valid(_player_ref) and _state_timer > ROLL_LOCK_WARN_SEC:
 				var d: Vector3 = _player_ref.global_position - global_position
 				d.z = 0.0
 				if d.length_squared() > 0.04:
 					_roll_dir = d.normalized()
+			elif not _roll_aim_locked_emitted:
+				_roll_aim_locked_emitted = true
+				if audio_chime != null:
+					audio_chime.play_beetle_bell_ring()
 			if _state_timer <= 0.0:
 				var spd: float = ROLL_RAM_SPEED_P2 if phase == 2 else ROLL_RAM_SPEED_P1
 				velocity = _roll_dir * spd
@@ -732,6 +810,7 @@ func take_damage(amount: int, _hit_dir: Vector3 = Vector3.ZERO, cause_stun: bool
 		apply_stun(0.95, _hit_dir)
 
 	hp_changed.emit(hp, max_hp, phase)
+	damaged.emit(real_dmg, hit_source, global_position)
 
 	if hp <= 0 and not is_defeated:
 		_trigger_gentle_defeat()
@@ -773,20 +852,25 @@ func on_heavy_parried(_player_pos: Vector3, _aim_dir: Vector3 = Vector3.ZERO) ->
 	roll_parry_stalls_count += 1
 	spin_stall_timer = ROLL_PARRY_STALL_SEC
 	stun_timer = maxf(stun_timer, ROLL_PARRY_STALL_SEC)
+	_exhaust_timer = ROLL_PARRY_STALL_SEC
 	velocity = Vector3.ZERO
 	_enter_state(CocoonState.SPIN_STALLED, ROLL_PARRY_STALL_SEC)
 	if audio_chime != null:
 		audio_chime.play_heavy_clash_boom()
+		audio_chime.play_beetle_steam_chug()
 	camera_shake_requested.emit(0.32, 0.22)
 	hitstop_requested.emit(0.06)
-	boss_feedback.emit("当——！B+LB 震破平滑闭壳，母茧原地旋停 2.0s！快布钉绕包！", Color(1.0, 0.88, 0.26))
+	boss_feedback.emit("当——！B+LB 震破闭壳，母茧旋停 %.1fs！快布钉绕包！" % ROLL_PARRY_STALL_SEC, Color(1.0, 0.88, 0.26))
 
 
 func _enter_phase_2() -> void:
 	phase = 2
 	needle_grace_timer = 0.0
+	spin_stall_timer = 0.0
+	stun_timer = 0.0
 	_next_move_idx = 0
 	velocity = Vector3.ZERO
+	_exhaust_timer = 1.25
 	_enter_state(CocoonState.PHASE_TRANSITION, 1.25)
 	_apply_phase_visuals()
 	phase_changed.emit(2)
@@ -820,6 +904,8 @@ func _trigger_gentle_defeat() -> void:
 		_status_label.text = "宁静天灯"
 		_status_label.modulate = Color(0.60, 1.0, 0.86)
 		_status_label.visible = true
+	for wm in _wisp_mats:
+		wm.albedo_color = Color(0.56, 0.98, 0.84)
 	defeated_signal.emit()
 
 
@@ -882,26 +968,70 @@ func _update_visuals(delta: float) -> void:
 			_porcelain_mat.albedo_color = Color(0.90, 0.95, 0.98)
 			_porcelain_mat.emission_enabled = false
 
-	# 红激光预告线
+	_exhaust_timer = maxf(0.0, _exhaust_timer - delta)
+	if _wisp_pivot != null:
+		var w_spd: float = 0.42 if is_defeated else (2.4 if phase == 2 else 1.15)
+		if is_weak_exposed():
+			w_spd = 4.2
+		_wisp_pivot.rotation.z -= delta * w_spd
+		_wisp_pivot.rotation.x = sin(_anim_time * 1.1) * 0.28
+	if not is_defeated:
+		var wisp_col: Color = Color(1.0, 0.54, 0.20) if phase == 2 else Color(1.0, 0.84, 0.34)
+		if is_weak_exposed():
+			wisp_col = Color(1.0, 0.94, 0.42)
+		for wm in _wisp_mats:
+			wm.albedo_color = wisp_col
+
+	for em in _exhaust_mats:
+		if _exhaust_timer > 0.0 or state == CocoonState.SPIN_STALLED:
+			em.emission = Color(1.0, 0.72, 0.22)
+			em.emission_energy_multiplier = 2.6 + 1.2 * sin(_anim_time * 24.0)
+		else:
+			em.emission = Color(1.0, 0.56, 0.16)
+			em.emission_energy_multiplier = 0.55 if phase == 2 else 0.22
+
+	# 受击/破防轻微抖动反馈（身体即 UI）
+	if _shell_pivot != null:
+		if is_weak_exposed() and not is_defeated:
+			_shell_pivot.position = Vector3(sin(_anim_time * 48.0) * 0.07, cos(_anim_time * 41.0) * 0.06, 0.0)
+		else:
+			_shell_pivot.position = Vector3.ZERO
+
+	# 红激光预告线（锁定瞬间加粗高亮提示 B+LB / RB！）
 	if _laser_line != null:
 		var show_laser: bool = state == CocoonState.ROLL_WINDUP
 		_laser_line.visible = show_laser
 		if show_laser:
+			var locked: bool = _state_timer <= ROLL_LOCK_WARN_SEC
 			var ang: float = atan2(_roll_dir.y, _roll_dir.x)
 			_laser_line.rotation = Vector3(0.0, 0.0, ang)
-			_laser_line.position = _roll_dir * 8.0
-			var pulse: float = 0.58 + 0.38 * sin(_anim_time * 28.0)
-			_laser_mat.albedo_color = Color(1.0, 0.16, 0.14, pulse)
+			_laser_line.position = _roll_dir * 18.0
+			_laser_line.scale = Vector3(1.0, 2.1 if locked else 1.0, 1.0)
+			var pulse: float = 0.85 + 0.15 * sin(_anim_time * 52.0) if locked else (0.52 + 0.34 * sin(_anim_time * 24.0))
+			_laser_mat.albedo_color = Color(1.0, 0.26 if locked else 0.16, 0.12, pulse)
 
-	# P2 电环预警圈
+	# 破防状态头顶醒目短字提示
+	if _status_label != null and not is_defeated:
+		if state == CocoonState.SPIN_STALLED:
+			_status_label.text = "破壳！快绕包！%.1fs" % maxf(0.0, spin_stall_timer)
+			_status_label.modulate = Color(1.0, 0.90, 0.28)
+			_status_label.visible = true
+		elif state == CocoonState.STUNNED:
+			_status_label.text = "震晕！%.1fs" % maxf(0.0, stun_timer)
+			_status_label.modulate = Color(0.50, 0.98, 0.92)
+			_status_label.visible = true
+		else:
+			_status_label.visible = false
+
+	# P2 电环预警圈（真实同步外扩，预警期从 0.95 蓄到 1.75，放环后由舞台做真实物理扩散）
 	if _ring_telegraph != null:
 		var show_ring: bool = state == CocoonState.ELECTRIC_RING_WINDUP
 		_ring_telegraph.visible = show_ring
 		if show_ring:
 			var p: float = 1.0 - clampf(_state_timer / 0.92, 0.0, 1.0)
-			var sc: float = lerpf(1.0, 4.2, p)
+			var sc: float = lerpf(0.95, 1.75, p)
 			_ring_telegraph.scale = Vector3(sc, sc, 1.0)
-			_ring_telegraph_mat.albedo_color = Color(0.32, 0.92, 1.0, lerpf(0.85, 0.18, p))
+			_ring_telegraph_mat.albedo_color = Color(0.32, 0.92, 1.0, lerpf(0.35, 0.95, p))
 
 	# 弱点 / 眩晕提示
 	var weak: bool = is_weak_exposed() and not is_defeated

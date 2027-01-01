@@ -456,10 +456,29 @@ anchor_bottom = 1.0
 mouse_filter = 2
 color = Color(1.0, 0.90, 0.64, 0.0)
 
+[node name="PriorityBanner" type="CenterContainer" parent="HUD"]
+anchors_preset = 10
+anchor_right = 1.0
+offset_top = 10.0
+offset_bottom = 52.0
+grow_horizontal = 2
+mouse_filter = 2
+
+[node name="Panel" type="PanelContainer" parent="HUD/PriorityBanner"]
+layout_mode = 2
+theme_override_styles/panel = SubResource("Style_hud_panel")
+
+[node name="BannerLabel" type="Label" parent="HUD/PriorityBanner/Panel"]
+layout_mode = 2
+theme_override_colors/font_color = Color(1.0, 0.90, 0.56, 1)
+theme_override_font_size = 15
+text = "优先：X/J 抽燃料芯投炉（三同合夹 20~24 伤 / 升阶 12 伤）"
+horizontal_alignment = 1
+
 [node name="TopLeft" type="MarginContainer" parent="HUD"]
 offset_left = 14.0
 offset_top = 12.0
-offset_right = 520.0
+offset_right = 340.0
 offset_bottom = 160.0
 
 [node name="Panel" type="PanelContainer" parent="HUD/TopLeft"]
@@ -538,7 +557,7 @@ layout_mode = 2
 size_flags_horizontal = 3
 theme_override_colors/font_color = Color(1.0, 0.88, 0.62, 1)
 theme_override_font_size = 16
-text = "11 · 三色夹炉 Boss · 曜枢分选炉（C-01）"
+text = "11 · 三色夹炉 · 曜枢分选炉"
 
 [node name="PhaseLabel" type="Label" parent="HUD/BossBarWrap/Panel/VBox/Header"]
 layout_mode = 2
@@ -597,10 +616,10 @@ horizontal_alignment = 2
 anchors_preset = 1
 anchor_left = 1.0
 anchor_right = 1.0
-offset_left = -520.0
+offset_left = -410.0
 offset_top = 12.0
 offset_right = -14.0
-offset_bottom = 112.0
+offset_bottom = 94.0
 grow_horizontal = 0
 theme_override_constants/separation = 6
 
@@ -611,6 +630,6 @@ text = "R 秒重打 (110/110)"
 [node name="HintLabel" type="Label" parent="HUD/TopRight"]
 layout_mode = 2
 theme_override_colors/font_color = Color(0.94, 0.88, 0.76, 0.94)
-theme_override_font_size = 13
-text = "▲炽橙 ⬢湖青 ✦鎏金 · X/J 抽芯/震芯/退第3槽 · LB(D-60) 吞芯 · B 压阀 · B+LB 裂阀 · LT 万能芯"
+theme_override_font_size = 12
+text = "▲炽橙 ⬢湖青 ✦鎏金 · LB 吞芯瞄炉 · B 压阀 · LT 万能芯 · A 跳地浪"
 horizontal_alignment = 2

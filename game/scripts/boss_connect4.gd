@@ -619,7 +619,7 @@ func _enter_state(next_state: BossState, dur: float) -> void:
 			boss_feedback.emit("铁枢摇响胸前黄铜钟！%+.0f° 翻舱前摇，X/J 挥鞭打断（3 HP）！" % _bell_spin_dir_deg, Color(1.0, 0.86, 0.24))
 		BossState.FLOOR_SLAM_DROP:
 			_slam_jumped = false
-			velocity.y = 19.0
+			velocity.y = 4.5 if chamber_gravity_ratio <= 0.05 else 19.0 * maxf(0.45, sqrt(chamber_gravity_ratio))
 			if audio_chime != null:
 				audio_chime.play_beetle_steam_chug()
 		BossState.FLOOR_SLAM_RECOVER:
@@ -648,8 +648,13 @@ func _enter_state(next_state: BossState, dur: float) -> void:
 
 
 func _apply_gravity_and_slide(delta: float, grav_scale: float = 1.0) -> void:
-	var g_accel: float = BASE_GRAVITY * maxf(0.0, chamber_gravity_ratio) * grav_scale
-	velocity.y = maxf(-TERMINAL_FALL_VEL, velocity.y - g_accel * delta)
+	if chamber_gravity_ratio <= 0.05:
+		# 微/零重力：阻尼平稳滑行，防止向上跳起后永远撞死在天花板
+		velocity.x = lerpf(velocity.x, 0.0, minf(1.0, delta * 1.4))
+		velocity.y = lerpf(velocity.y, 0.0, minf(1.0, delta * 1.4))
+	else:
+		var g_accel: float = BASE_GRAVITY * maxf(0.0, chamber_gravity_ratio) * grav_scale
+		velocity.y = maxf(-TERMINAL_FALL_VEL, velocity.y - g_accel * delta)
 	velocity.z = 0.0
 	move_and_slide()
 	global_position.z = 0.0
@@ -1082,8 +1087,8 @@ func _update_visuals(delta: float) -> void:
 		target_rz = -PI * 0.22 if _shove_target_pos.x < 0.0 else PI * 0.22
 		_rig.rotation.x = 0.0
 	elif state == BossState.STUNNED:
-		_rig.rotation.x = 0.0
-		target_rz = sin(_anim_time * 18.0) * 0.16
+		_rig.rotation.x = sin(_anim_time * 22.0) * 0.10
+		target_rz = sin(_anim_time * 24.0) * 0.24
 	else:
 		_rig.rotation.x = 0.0
 		target_rz = clampf(-cos(_patrol_phase) * 0.08, -0.14, 0.14) if state == BossState.PATROL else 0.0

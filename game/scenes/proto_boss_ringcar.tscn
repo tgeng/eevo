@@ -501,6 +501,26 @@ theme_override_font_size = 12
 text = "外环飙车充电中"
 horizontal_alignment = 2
 
+[node name="PriorityBanner" type="CenterContainer" parent="HUD"]
+anchors_preset = 10
+anchor_right = 1.0
+offset_top = 12.0
+offset_bottom = 58.0
+grow_horizontal = 2
+mouse_filter = 2
+
+[node name="Panel" type="PanelContainer" parent="HUD/PriorityBanner"]
+layout_mode = 2
+mouse_filter = 2
+theme_override_styles/panel = SubResource("Style_boss_panel")
+
+[node name="Label" type="Label" parent="HUD/PriorityBanner/Panel"]
+layout_mode = 2
+theme_override_colors/font_color = Color(1.0, 0.88, 0.36, 1)
+theme_override_font_size = 16
+text = "优先：红激光加速时迎头 [B+LB] 截停（13伤 + 侧翻连斩）"
+horizontal_alignment = 1
+
 [node name="TopRight" type="VBoxContainer" parent="HUD"]
 anchors_preset = 1
 anchor_left = 1.0
@@ -520,5 +540,5 @@ text = "R 秒重打 (96/96)"
 layout_mode = 2
 theme_override_colors/font_color = Color(0.84, 0.92, 0.96, 0.94)
 theme_override_font_size = 12
-text = "Y 拨内环 90° · 0.0g 核心井抄近道 · B+LB 埋伏截停 · D-60 灭充电坞 · LT 锁轮清CD"
+text = "Y 转内环 90° · B+LB 截停 · LB 吞镖灭坞 · LT 锁轮清CD · RT 抓环"
 horizontal_alignment = 2

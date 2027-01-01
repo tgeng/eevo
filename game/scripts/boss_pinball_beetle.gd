@@ -102,9 +102,9 @@ const HOP_WAVE_VY: float = 15.2
 const HOP_WAVE_SPEED_P1: float = 9.2
 const HOP_WAVE_SPEED_P2: float = 11.4
 
-# 4) 开盖散热喘息（黄金 X/J 输出窗！）
-const COOLING_VENT_DUR_P1: float = 2.40
-const COOLING_VENT_DUR_P2: float = 1.90
+# 4) 开盖散热喘息（黄金 X/J 输出窗！节奏收紧至 1.85/1.45s，确保重弹反 18 HP 仍是绝对王牌！）
+const COOLING_VENT_DUR_P1: float = 1.85
+const COOLING_VENT_DUR_P2: float = 1.45
 
 # 5) 贴地火箭蓄力冲
 const GROUND_TELEGRAPH_P1: float = 0.95
@@ -181,6 +181,7 @@ const AERIAL_ANCHOR_CENTERS: Array[Vector3] = [
 var hp: int = MAX_HP
 var max_hp: int = MAX_HP
 var phase: int = 1
+var gravity_ratio: float = 1.0
 var is_defeated: bool = false
 var permanently_defeated: bool = false
 var is_telegraphing: bool = false
@@ -304,7 +305,7 @@ func _ready() -> void:
 	_ensure_collider()
 	_build_visual_rig()
 	_apply_flag_visuals()
-	_enter_state(BossState.PATROL, 0.55)
+	_enter_state(BossState.PATROL, 1.10)
 
 
 func _exit_tree() -> void:
@@ -318,6 +319,24 @@ func set_player_ref(player: Node3D) -> void:
 ## 注册大厅 4 块斜角导流板碰撞参数，让 Boss 在高速弹飞/斜上蹿射/俯冲时真实按法线折射
 func set_arena_deflectors(deflectors: Array[Dictionary]) -> void:
 	_arena_deflectors = deflectors
+
+
+## 对外环境挂钩（D-85 / D-92）：随舱室重力缩放跳落重力（最低保底 0.45 防失重悬停卡空中）
+func set_gravity_ratio(ratio: float) -> void:
+	gravity_ratio = clampf(ratio, 0.0, 2.5)
+
+
+func _effective_leap_gravity() -> float:
+	return LEAP_GRAVITY * maxf(0.45, gravity_ratio)
+
+
+## 开场无害亮相：喷两口白汽并闪一下车灯，提示玩家主战目标
+func play_intro_demo() -> void:
+	if is_defeated:
+		return
+	_spawn_steam_puff(global_position + Vector3(-0.6, 1.4, 0.35))
+	_spawn_steam_puff(global_position + Vector3(0.4, 1.2, 0.35))
+	_hurt_flash_timer = 0.22
 
 
 func _init_font() -> void:
@@ -854,7 +873,7 @@ func get_state_label() -> String:
 		BossState.TAIL_SWEEP_TELEGRAPH: return "黄光甩尾预警！轻 LB 0耗弹反"
 		BossState.TAIL_SWEEP_ACTIVE: return "甩尾横扫！[轻 LB]"
 		BossState.HOP_SHOCKWAVE: return "跳砸贴地金波！跳起下劈"
-		BossState.COOLING_VENT: return "开盖散热！快用 X/J 连斩！"
+		BossState.COOLING_VENT: return "开盖散热！安全 X/J 连斩！"
 		BossState.HEAVY_TELEGRAPH: return "贴地火箭蓄力！准备 [B+LB]"
 		BossState.HEAVY_CHARGE: return "贴地火箭爆冲！[B+LB] 顶回"
 		BossState.AERIAL_LEAP: return "跃升抢制高点！"
@@ -952,7 +971,10 @@ func _enter_state(next: BossState, timer: float = 0.0) -> void:
 		_belly_slam_used = false
 	if next == BossState.STUN_FLIPPED:
 		stun_timer = maxf(stun_timer, timer)
-	else:
+	elif next == BossState.COOLING_VENT:
+		# 散热喘息期间无接触伤害、不可误弹反，方便玩家贴身安全 X/J 连斩或 B/F 5 伤
+		stun_timer = maxf(0.01, timer)
+	elif next != BossState.PINBALL_FLIGHT:
 		stun_timer = 0.0
 	if next == BossState.PINBALL_FLIGHT:
 		_stuck_timer = 0.0
@@ -1135,7 +1157,7 @@ func _start_hop_shockwave() -> void:
 		var toward_p: float = clampf(_player_ref.global_position.x - _facing * 2.6, -14.0, 14.0)
 		dest_x = clampf(lerpf(global_position.x, toward_p, 0.65), -14.0, 14.0)
 	var vy: float = HOP_WAVE_VY
-	var air_time: float = (2.0 * vy) / LEAP_GRAVITY
+	var air_time: float = (2.0 * vy) / _effective_leap_gravity()
 	var vx: float = clampf((dest_x - global_position.x) / maxf(0.25, air_time), -13.0, 13.0)
 	_enter_state(BossState.HOP_SHOCKWAVE, air_time + 0.55)
 	velocity = Vector3(vx, vy, 0.0)
@@ -1146,7 +1168,7 @@ func _start_hop_shockwave() -> void:
 
 func _process_hop_shockwave(delta: float) -> void:
 	if not _hop_wave_spawned:
-		velocity.y -= LEAP_GRAVITY * delta
+		velocity.y -= _effective_leap_gravity() * delta
 		global_position += velocity * delta
 		global_position.x = clampf(global_position.x, ARENA_MIN_X, ARENA_MAX_X)
 		if global_position.y <= ARENA_MIN_Y and velocity.y <= 0.0:
@@ -1194,6 +1216,7 @@ func _start_cooling_vent() -> void:
 
 func _process_cooling_vent(delta: float) -> void:
 	_state_timer -= delta
+	stun_timer = maxf(0.01, _state_timer)
 	global_position.y = move_toward(global_position.y, 0.0, 18.0 * delta)
 	velocity = Vector3.ZERO
 	_steam_timer -= delta
@@ -1250,7 +1273,7 @@ func _process_heavy_telegraph(delta: float) -> void:
 
 func _process_heavy_charge(delta: float) -> void:
 	if _wall_recover_active:
-		velocity.y -= LEAP_GRAVITY * delta
+		velocity.y -= _effective_leap_gravity() * delta
 		global_position += velocity * delta
 		if global_position.y <= ARENA_MIN_Y:
 			global_position.y = ARENA_MIN_Y
@@ -1382,7 +1405,7 @@ func _process_aerial_telegraph(delta: float) -> void:
 
 func _process_aerial_dive(delta: float) -> void:
 	if _wall_recover_active:
-		velocity.y -= LEAP_GRAVITY * delta
+		velocity.y -= _effective_leap_gravity() * delta
 		global_position += velocity * delta
 		global_position.x = clampf(global_position.x, ARENA_MIN_X, ARENA_MAX_X)
 		if global_position.y <= ARENA_MIN_Y:
@@ -1463,7 +1486,7 @@ func _process_upward_telegraph(delta: float) -> void:
 
 func _process_upward_ricochet(delta: float) -> void:
 	if _wall_recover_active:
-		velocity.y -= LEAP_GRAVITY * delta
+		velocity.y -= _effective_leap_gravity() * delta
 		global_position += velocity * delta
 		global_position.x = clampf(global_position.x, ARENA_MIN_X, ARENA_MAX_X)
 		if global_position.y <= ARENA_MIN_Y:
@@ -1516,7 +1539,7 @@ func _start_leap_reposition() -> void:
 	var target_side: float = -1.0 if global_position.x >= 0.0 else 1.0
 	var dest_x: float = target_side * randf_range(7.0, 14.0)
 	var vy: float = randf_range(LEAP_VY_MIN, LEAP_VY_MAX)
-	var air_time: float = (2.0 * vy) / LEAP_GRAVITY
+	var air_time: float = (2.0 * vy) / _effective_leap_gravity()
 	var vx: float = clampf((dest_x - global_position.x) / maxf(0.2, air_time), -19.5, 19.5)
 	_facing = 1.0 if vx >= 0.0 else -1.0
 	_enter_state(BossState.LEAP_REPOSITION, air_time + 0.45)
@@ -1526,7 +1549,7 @@ func _start_leap_reposition() -> void:
 
 
 func _process_leap_reposition(delta: float) -> void:
-	velocity.y -= LEAP_GRAVITY * delta
+	velocity.y -= _effective_leap_gravity() * delta
 	global_position += velocity * delta
 	if global_position.x < ARENA_MIN_X:
 		global_position.x = ARENA_MIN_X
@@ -1574,6 +1597,9 @@ func _process_pinball_flight(delta: float) -> void:
 	if pinball_timer >= pinball_duration:
 		_end_pinball_wave_timeout()
 		return
+	if pinball_vulnerable:
+		# 玩家松开 B 停弹后，自己打飞的 Boss 绝不反手碰伤玩家！
+		stun_timer = maxf(0.01, pinball_duration - pinball_timer)
 
 	var spd: float = velocity.length()
 	if spd < 0.05:
@@ -1736,6 +1762,7 @@ func _begin_player_pinball_flight(launch_vel: Vector3, player_launch_vel: Vector
 	_enter_state(BossState.PINBALL_FLIGHT, 0.0)
 	pinball_vulnerable = true
 	player_launched = true
+	stun_timer = pinball_duration
 	wave_damage_dealt = 0
 	wave_cap_reached = false
 	_trail_timer = 0.0
@@ -1754,10 +1781,12 @@ func _end_pinball_wave_capped() -> void:
 	if _player_ref != null and _player_ref.has_method("exit_pinball_rally"):
 		_player_ref.call("exit_pinball_rally")
 	_enter_state(BossState.COOLING_VENT, 1.45)
-	_spawn_boss_popup("满载收势！", Color(1.0, 0.92, 0.36))
+	_spawn_wall_sparks(get_hit_center())
+	camera_shake_requested.emit(0.34, 0.22)
+	_spawn_boss_popup("满载 %d 伤收势!" % wave_damage_dealt, Color(1.0, 0.92, 0.36))
 	if audio_chime != null:
 		audio_chime.play_beetle_bell_ring()
-	boss_feedback.emit("满载收势！本波打满 %d HP，Boss 开盖喘息可再砍几刀！" % wave_damage_dealt, Color(1.0, 0.88, 0.34))
+	boss_feedback.emit("满载收势！本波打满 %d HP，Boss 安全开盖喘息快补刀！" % wave_damage_dealt, Color(1.0, 0.88, 0.34))
 
 
 func _end_pinball_wave_timeout() -> void:
@@ -1914,11 +1943,16 @@ func take_damage(amount: int, hit_dir: Vector3, _cause_stun: bool = false, ignor
 	if hit_source == &"swallow_shot":
 		_hit_cooldown = 0.22
 		_end_tutorial_slowmo()
+		var was_pinball_vuln: bool = is_pinball_vulnerable()
 		var dealt_sw: int = apply_damage_with_phase_lock(4, &"swallow_shot")
-		if not is_defeated and state != BossState.PHASE_TRANSITION:
-			_enter_state(BossState.STUN_FLIPPED, 0.80)
-		_spawn_boss_popup("-%d 反吐!" % dealt_sw, Color(0.45, 0.98, 0.90))
-		boss_feedback.emit("D-60 反吐命中 -%d HP！短晕 0.8s，快接 X/J 连斩！" % dealt_sw, Color(0.45, 0.98, 0.90))
+		if was_pinball_vuln and not is_defeated and state != BossState.PHASE_TRANSITION:
+			_spawn_boss_popup("-%d 追击反吐!" % dealt_sw, Color(0.45, 0.98, 0.90))
+			boss_feedback.emit("空中追击反吐 -%d HP！弹球狂欢继续！" % dealt_sw, Color(0.45, 0.98, 0.90))
+		else:
+			if not is_defeated and state != BossState.PHASE_TRANSITION:
+				_enter_state(BossState.STUN_FLIPPED, 0.80)
+			_spawn_boss_popup("-%d 反吐!" % dealt_sw, Color(0.45, 0.98, 0.90))
+			boss_feedback.emit("D-60 反吐命中 -%d HP！短晕 0.8s，快接 X/J 连斩！" % dealt_sw, Color(0.45, 0.98, 0.90))
 		return dealt_sw > 0
 
 	var is_ultimate_hit: bool = (
@@ -1969,7 +2003,7 @@ func take_damage(amount: int, hit_dir: Vector3, _cause_stun: bool = false, ignor
 
 
 func apply_stun(duration: float, _push_dir: Vector3 = Vector3.ZERO) -> void:
-	if is_defeated or permanently_defeated or state == BossState.PINBALL_FLIGHT or state == BossState.STUN_FLIPPED:
+	if is_defeated or permanently_defeated or state == BossState.PINBALL_FLIGHT or state == BossState.STUN_FLIPPED or state == BossState.COOLING_VENT:
 		return
 	_enter_state(BossState.STUN_FLIPPED, minf(duration, 1.5))
 
@@ -2124,7 +2158,7 @@ func _update_visuals(delta: float) -> void:
 
 	# 散热掀盖 & 金弱点核演出
 	if _vent_lid_pivot != null:
-		var target_lid_rot: float = deg_to_rad(72.0) if in_cooling else 0.0
+		var target_lid_rot: float = deg_to_rad(84.0) if in_cooling else 0.0
 		_vent_lid_pivot.rotation.z = lerp_angle(_vent_lid_pivot.rotation.z, target_lid_rot, minf(1.0, delta * 12.0))
 	if _vent_core != null:
 		_vent_core.visible = in_cooling
@@ -2158,6 +2192,9 @@ func _update_visuals(delta: float) -> void:
 			var dir_x: float = current_charge_dir.x * _facing
 			var tilt: float = atan2(current_charge_dir.y, maxf(0.15, absf(dir_x)))
 			_body_pivot.rotation.z = lerp_angle(_body_pivot.rotation.z, clampf(tilt, -1.1, 1.1), minf(1.0, delta * 18.0))
+		elif in_cooling:
+			var pant_wobble: float = sin(_anim_time * 18.0) * 0.09
+			_body_pivot.rotation.z = lerp_angle(_body_pivot.rotation.z, pant_wobble, minf(1.0, delta * 16.0))
 		else:
 			_body_pivot.rotation.z = lerp_angle(_body_pivot.rotation.z, 0.0, minf(1.0, delta * 12.0))
 
@@ -2228,7 +2265,7 @@ func _update_visuals(delta: float) -> void:
 
 	if _prompt_label != null:
 		if in_cooling:
-			_prompt_label.text = "[X/J 连斩!]"
+			_prompt_label.text = "[安全输出! X/J 2伤 · B 5伤]"
 			_prompt_label.modulate = Color(1.0, 0.94, 0.34, 0.72 + 0.28 * absf(sin(_anim_time * 12.0)))
 			_prompt_label.visible = true
 		elif in_sweep_warn:

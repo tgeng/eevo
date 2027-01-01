@@ -29,10 +29,10 @@ roughness = 0.86
 
 [sub_resource type="StandardMaterial3D" id="Mat_escape_door"]
 transparency = 1
-albedo_color = Color(0.32, 0.92, 0.96, 0.46)
+albedo_color = Color(0.88, 0.28, 0.22, 0.72)
 emission_enabled = true
-emission = Color(0.30, 0.94, 1.0, 1)
-emission_energy_multiplier = 1.10
+emission = Color(0.95, 0.26, 0.18, 1)
+emission_energy_multiplier = 0.90
 
 [sub_resource type="StandardMaterial3D" id="Mat_porcelain"]
 albedo_color = Color(0.94, 0.96, 0.98, 1)
@@ -340,7 +340,7 @@ surface_material_override/0 = SubResource("Mat_wall_trim")
 [node name="RelayParts" type="Node3D" parent="."]
 
 [node name="EscapeZone" type="Area3D" parent="RelayParts"]
-position = Vector3(-15.7, 12.6, 0.0)
+position = Vector3(-15.8, 13.0, 0.0)
 
 [node name="CollisionShape3D" type="CollisionShape3D" parent="RelayParts/EscapeZone"]
 shape = SubResource("Shape_escape_zone")
@@ -354,15 +354,15 @@ surface_material_override/0 = SubResource("Mat_escape_door")
 position = Vector3(0.0, 1.25, 0.25)
 billboard = 1
 no_depth_test = true
-modulate = Color(0.42, 0.94, 1.0, 1)
+modulate = Color(1.0, 0.56, 0.44, 1)
 outline_modulate = Color(0.04, 0.06, 0.1, 0.95)
 outline_size = 6
-text = "按住 RT 撤离"
+text = "按住 B 泄压撤离"
 font_size = 24
 pixel_size = 0.01
 
 [node name="EscapeSafetyLedge" type="StaticBody3D" parent="RelayParts"]
-position = Vector3(-15.7, 11.32, 0.0)
+position = Vector3(-15.8, 11.72, 0.0)
 script = ExtResource("4_wall")
 surface_kind = 0
 
@@ -374,7 +374,7 @@ mesh = SubResource("Mesh_escape_sill")
 surface_material_override/0 = SubResource("Mat_trim_gold")
 
 [node name="EscapeGuardCurb" type="StaticBody3D" parent="RelayParts"]
-position = Vector3(-14.62, 11.86, 0.0)
+position = Vector3(-14.72, 12.26, 0.0)
 script = ExtResource("4_wall")
 surface_kind = 0
 
@@ -683,5 +683,5 @@ text = "R 秒重打 (102/102)"
 layout_mode = 2
 theme_override_colors/font_color = Color(0.84, 0.92, 0.96, 0.94)
 theme_override_font_size = 13
-text = "X/J 贴蓝闸(12+2.8s串联爆18–22) · Y ≤14m远敲(5) · B+LB弹摆锤(9) · D-60喂桩 · LT强连≥50%"
+text = "优先：追亮蓝闸 X/J 剪断(12→串橙青桩爆18–22) · Y≤9m远敲(5) · B+LB弹摆锤(9) · 单按LB吞电球喂桩 · B蹲桩×2.5充 · LT强连≥50%"
 horizontal_alignment = 2

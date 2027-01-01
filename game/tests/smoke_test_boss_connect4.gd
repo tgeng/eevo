@@ -389,9 +389,13 @@ func _run_checks() -> void:
 			_assert(not (pnode as EnemyProjectile).can_parry, "FloorShockWave must have can_parry == false (D-87)")
 	_assert(found_wave, "FloorShockWave must spawn for D-87 check")
 
-	# 9. 微/低重力接口就绪校验
+	# 9. 微/低重力接口就绪校验（含 0.0g 零重力阻尼防顶天花板）
 	scene.call("set_chamber_gravity", 0.25)
 	_assert(is_equal_approx(float(scene.get("chamber_gravity_ratio")), 0.25) and is_equal_approx(player.gravity_strength, 34.0 * 0.25), "set_chamber_gravity(0.25) must scale player & chamber gravity")
+	scene.call("set_chamber_gravity", 0.0)
+	boss.force_state_for_test(BossConnect4.BossState.FLOOR_SLAM_DROP, 0.4)
+	_assert(boss.velocity.y <= 5.0, "At 0.0g, FLOOR_SLAM_DROP must use gentle pulse instead of launching at 19 m/s")
+	scene.call("set_chamber_gravity", 1.0)
 
 	# 9b. ★ 缓慢旋转期间（is_rotating == true）箱子实时滑落物理校验！
 	scene.call("full_retry_reset")

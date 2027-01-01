@@ -213,6 +213,7 @@ func _run_checks() -> void:
 		if boss.state == BossMinesweeper.BossState.PATROL:
 			break
 	_assert(saw_catwalk_height, "CATWALK_STALK_SNIPE must leap up onto y=5.0m steel catwalk")
+	_assert(boss.last_snipe_did_aim, "CATWALK_STALK_SNIPE must run dive_aim telegraph before diving")
 	_assert(saw_swallow_canister and boss.last_snipe_shots_fired >= 2, "CATWALK_STALK_SNIPE must emit can_swallow=true arcing canisters for LB D-60")
 	_assert(boss.state == BossMinesweeper.BossState.PATROL and boss.completed_moves.has(&"CATWALK_STALK_SNIPE"), "CATWALK_STALK_SNIPE must dive & finish cleanly back to PATROL")
 
@@ -245,6 +246,48 @@ func _run_checks() -> void:
 	var peck_id: int = _find_lump(scene, true, 0)
 	var peck_res: String = String(scene.call("on_heron_peck_lump", peck_id))
 	_assert(peck_res == "self_blast" and scene.last_heron_self_blast and boss.hp == 70, "Pecking preheated lump must self-blast boss 88->70 (got %s hp=%d)" % [peck_res, boss.hp])
+	_assert(boss.soot_face_timer > 1.0, "Self-blast must trigger comedic soot_face_timer on Heron porcelain dish")
+
+	# 8b. Round-1/2 红队回归：D-87 B+LB 禁吞浮核、CALIPER_JAB 轻啄不误滑撞、公平预警时长、RoomEnv 重力/真空接口、0.0g 不贴顶、胜利清场
+	_assert(BossMinesweeper.MOVE_CYCLE_P1.has(&"CALIPER_JAB") and BossMinesweeper.MOVE_CYCLE_P2.has(&"CALIPER_JAB"), "CALIPER_JAB must be active in both P1 and P2 cycles for 0-cost LB parry")
+	_assert(float(scene.RED_WARN_DURATION) >= 0.75, "RED_WARN_DURATION must offer >=0.75s fair greed seal window")
+	boss.state = BossMinesweeper.BossState.CALIPER_JAB_ACTIVE
+	boss.on_heavy_parried(Vector3.ZERO, Vector3.RIGHT)
+	_assert(boss.state == BossMinesweeper.BossState.STUNNED and not boss.player_launched, "Heavy B+LB on light CALIPER_JAB must stun instead of triggering red-laser skid")
+	scene.call("full_retry_reset")
+	await physics_frame
+	var h_lump_id: int = _find_lump(scene, true, 0)
+	scene.call("seal_real_lump", h_lump_id)
+	var blocked_heavy: bool = bool(scene.call("try_swallow_floating_core", Vector3(float(scene.lumps[h_lump_id]["x"]), 0.8, 0.0), true))
+	_assert(not blocked_heavy and not player.has_swallowed_projectile and scene.floating_cores.size() == 1, "D-87: B+LB heavy parry must NOT swallow floating pressure core")
+
+	scene.call("set_chamber_gravity", 0.0)
+	scene.call("set_vacuum_mode", true)
+	_assert(is_equal_approx(player.gravity_strength, 0.0) and is_equal_approx(boss.gravity_scale, 0.0) and player.in_vacuum, "D-85/D-92: RoomEnv 0.0g + vacuum hooks must configure player & boss cleanly")
+	boss.state = BossMinesweeper.BossState.PATROL
+	boss.global_position = Vector3(0.0, 6.0, 0.0)
+	boss.velocity = Vector3(0.0, 8.0, 0.0)
+	for _s in range(40):
+		boss._physics_process(0.05)
+	_assert(boss.global_position.y < 10.0, "0.0g stabilizer must prevent Heron from getting stuck on ceiling after knockup (y=%.2f)" % boss.global_position.y)
+	scene.call("full_retry_reset")
+	await physics_frame
+	_assert(is_equal_approx(player.gravity_strength, 34.0) and is_equal_approx(boss.gravity_scale, 1.0) and not player.in_vacuum, "full_retry_reset must restore 1.0g pressurized baseline")
+
+	boss.start_steam_geyser_ring()
+	for _s in range(10):
+		boss._physics_process(0.05)
+	_assert(get_nodes_in_group(&"unparryable_hazards").size() >= 1, "Expected active unparryable hazard before defeat cleanup test")
+	boss.soot_face_timer = 0.0
+	boss.phase = 2
+	boss.hp = 5
+	scene.call("emit_sonar_wave", Vector3(-8.0, 0.5, 0.0))
+	scene.call("on_heron_peck_lump", _find_lump(scene, true, 0))
+	_assert(boss.is_defeated and boss.soot_face_timer <= 0.001, "Lethal self-blast must NOT trigger post-defeat soot-face popup")
+	await process_frame
+	_assert(get_nodes_in_group(&"unparryable_hazards").is_empty(), "Defeating Heron must clear lingering unparryable hazards")
+	scene.call("full_retry_reset")
+	await physics_frame
 
 	# 9. B+LB 震滑弹橙墙扫爆 10.5m 预热蒸汽管（封顶 18 HP！）
 	scene.call("full_retry_reset")

@@ -49,6 +49,7 @@ func _run_checks() -> void:
 	_assert(player != null and boss != null and escape_zone != null, "Core nodes missing")
 	_assert(not ((boss as Node) is TestEnemy), "BossCableworm must NOT extend TestEnemy")
 	_assert(boss.max_hp == 96 and boss.hp == 96 and BossCableworm.PHASE_2_THRESHOLD == 48, "BossCableworm must be 96 HP (48+48)")
+	_assert(boss.attack_weight == &"light", "Non-lunge state must have attack_weight=='light' to avoid false [B+LB] guard-break")
 	_assert(get_nodes_in_group(&"bosses").size() == 1, "Must be exactly 1 single worm boss")
 	_assert(get_nodes_in_group(&"brass_anchor_pillars").size() == 2, "Must have 2 brass anchor pillars")
 	_assert(get_nodes_in_group(&"grapple_anchors").size() == 2, "Must have 2 RT grapple anchors")
@@ -115,13 +116,47 @@ func _run_checks() -> void:
 	Input.action_release(&"attack")
 	Input.action_release(&"move_down")
 	_assert(player.velocity.y >= 10.0, "X/J down-slash on matte-black shell must pogo upward (vy=%.2f)" % player.velocity.y)
+	# 测试同一挥鞭先刮黑壳再扫到亮扣 -> 补差价升级成劈裂琥珀扣 (共 2 HP)
+	scene.call("reset_fight")
+	boss.set_physics_process(false)
+	await _step_frames(2)
+	var hp_upg0: int = boss.hp
+	boss.handle_segment_hit(1, 1, Vector3.RIGHT, false, false, &"whip")
+	boss.handle_segment_hit(2, 1, Vector3.RIGHT, false, false, &"whip")
+	_assert(boss.is_segment_cracked(2) and boss.hp == hp_upg0 - 2, "Whip shell->fuse same-swing upgrade must crack fuse for total 2 HP (got %d)" % (hp_upg0 - boss.hp))
+
+	# 测试 B+RB 撞未裂琥珀扣 (3 HP + 裂扣) -> 再撞裂扣 (6 HP + +1 爆槽)
+	var hp_jet0: int = boss.hp
+	var seg2_p: Vector3 = boss.get_segment_world_pos(2)
+	boss._seg_whip_cd = 0.0
+	boss._segments[2]["cracked"] = false
+	player.overcharge_energy = 0.0
+	player.current_state = EevoPlayer.MoveState.IRON_JET
+	player.global_position = seg2_p
+	boss.call("_check_player_jet_slam_on_fuses")
+	_assert(boss.is_segment_cracked(2) and boss.hp == hp_jet0 - 3, "B+RB on uncracked fuse must crack it and deal 3 HP (got %d)" % (hp_jet0 - boss.hp))
+	boss._seg_whip_cd = 0.0
+	boss.call("_check_player_jet_slam_on_fuses")
+	_assert(not boss.is_segment_cracked(2) and boss.hp == hp_jet0 - 9 and player.overcharge_energy >= 100.0, "B+RB on cracked fuse must shatter for 6 HP + 1 overcharge")
+	player.current_state = EevoPlayer.MoveState.NORMAL
+
+	# 测试抢断正在追击的 ◆ 电容芯 -> 触发扑空发愣
+	scene.call("reset_fight")
+	boss.set_physics_process(false)
+	await _step_frames(2)
+	var intercept_core := scene.call("spawn_core_for_test", Vector2(boss.global_position.x + 2.5, boss.global_position.y)) as Node3D
+	boss.state = BossCableworm.WormState.HUNT_CORE
+	boss._hunted_core_ref = intercept_core
+	intercept_core.call("take_damage", 1, Vector3.RIGHT, false, false, &"whip")
+	_assert(boss.core_intercept_count == 1 and boss.stun_timer > 0.3, "Destroying hunted ◆ core near boss must trigger intercept stagger")
+
 	# 测试 X/J 击毁 ◆ 电容芯
 	var core_to_slash := scene.call("spawn_core_for_test", Vector2(player.global_position.x + 1.1, player.global_position.y)) as Node3D
 	var core_destroyed_before: int = int(scene.get("cores_destroyed_by_player"))
 	core_to_slash.call("take_damage", 1, Vector3.RIGHT, false, false, &"whip")
 	_assert(int(scene.get("cores_destroyed_by_player")) == core_destroyed_before + 1, "X/J must destroy ◆ capacitor core")
 
-	# 5. D-60 吞尾插电丸 (can_swallow=true) + 狙击琥珀扣 4~5 HP
+	# 5. D-60 吞尾插电丸 (can_parry=true, can_swallow=true) + 狙击琥珀扣 4~5 HP
 	scene.call("reset_fight")
 	boss.set_physics_process(false)
 	await _step_frames(2)
@@ -130,7 +165,7 @@ func _run_checks() -> void:
 	_assert(not pellets.is_empty(), "Tail plug must fire electric pellet")
 	if not pellets.is_empty():
 		var pel := pellets[0] as EnemyProjectile
-		_assert(pel != null and pel.can_swallow, "Tail electric pellet must have can_swallow=true for D-60")
+		_assert(pel != null and pel.can_parry and pel.can_swallow, "D-87: Tail electric pellet must have can_parry=true and can_swallow=true")
 	# 狙击未裂琥珀扣 -> 4 HP，已裂琥珀扣 -> 5 HP
 	var hp_swallow_0: int = boss.hp
 	var d_uncracked: int = boss.hit_fuse_by_swallow_shot(2)
@@ -224,6 +259,17 @@ func _run_checks() -> void:
 	_assert(boss.hp == hp_before_wall - boss.last_wall_fallback_damage, "HP must decrease by wall fallback damage")
 	_assert(boss.stun_timer > 0.5, "Wall miss fallback must stun worm")
 
+	# 测试 P1 跨进 P2 那一发自咬不会提前掉出 P2 临时电桩，且清理红激光
+	scene.call("reset_fight")
+	boss.set_physics_process(false)
+	await _step_frames(2)
+	boss.hp = 54
+	boss.phase = 1
+	boss.call("_resolve_self_bite_burst", 2)
+	_assert(boss.hp == 48 and boss.phase == 2, "P1 self-bite crossing 48 must lock at P2 48 HP")
+	_assert(int(scene.call("get_active_pylon_count")) == 0, "P1->P2 finishing self-bite must NOT drop a surprise P2 pylon")
+	_assert(boss.attack_weight == &"light", "P2 transition must reset attack_weight to light")
+
 	# 10. P2 转阶段 (硬锁 48 HP -> 0.0g 单虫 + 双琥珀扣 + 临时 7s 电桩 <= 3 + 0.6s 预警 + 距主角 >= 3.5m)
 	scene.call("reset_fight")
 	await _step_frames(2)
@@ -240,6 +286,14 @@ func _run_checks() -> void:
 	var py_pos: Vector2 = py_info.get("pos", Vector2.ZERO) as Vector2
 	_assert(not bool(py_info.get("is_live", true)), "New pylon must start with 0.6s shadow warning")
 	_assert(py_pos.distance_to(Vector2(player.global_position.x, player.global_position.y)) >= 3.45, "Pylon must spawn >= 3.5m from player")
+	_assert(py_pos.distance_to(Vector2(-13.8, 16.5)) >= 3.1, "Pylon must stay clear of D-77 escape ledge")
+
+	# 测试 D-85 / D-92 RoomEnv 生态接口 (set_chamber_gravity / set_vacuum_mode)
+	scene.call("set_chamber_gravity", 0.0)
+	scene.call("set_vacuum_mode", true)
+	_assert(player.gravity_strength == 0.0 and player.in_vacuum, "RoomEnv setters must apply 0.0g and vacuum mode to player")
+	var phase_lbl := scene.get_node_or_null("HUD/BossBarWrap/Panel/VBox/Header/PhaseLabel") as Label
+	_assert(phase_lbl != null and phase_lbl.text.contains("真空") and phase_lbl.text.contains("RB喷气"), "HUD phase label must reflect vacuum 0.0g RB jet hint")
 
 	# 11. 擦撞铜锚柱打滑
 	scene.call("reset_fight")
@@ -252,6 +306,7 @@ func _run_checks() -> void:
 		if boss.pillar_skid_count >= 1:
 			break
 	_assert(boss.pillar_skid_count >= 1, "Lunging past brass anchor pillar must trigger brief skid")
+	_assert(boss.attack_weight == &"light", "Skidding boss must drop attack_weight back to light")
 
 	# 12. 温和盘缆胜利 & R 秒重打恢复 time_scale == 1.0
 	boss.take_damage(100, Vector3.RIGHT, false, true, &"finish_p1") # -> 48 P2
@@ -264,7 +319,7 @@ func _run_checks() -> void:
 	await _step_frames(3)
 	_assert(not boss.is_defeated and boss.hp == 96 and boss.phase == 1, "reset_fight must restore 96 HP P1")
 	_assert(boss.seg_count == 7 and int(scene.call("get_active_pylon_count")) == 0, "reset_fight must restore 7 segments & 0 pylons")
-	_assert(absf(player.gravity_strength - 6.8) <= 0.1, "reset_fight must restore 0.2g gravity")
+	_assert(absf(player.gravity_strength - 6.8) <= 0.1 and not player.in_vacuum, "reset_fight must restore 0.2g pressurized")
 	_assert(Engine.time_scale == 1.0, "reset_fight must guarantee Engine.time_scale == 1.0")
 
 	if _failures.is_empty():

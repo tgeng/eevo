@@ -19,8 +19,12 @@ signal hp_changed(hp_left: int, max_hp_val: int, phase_val: int)
 signal phase_changed(new_phase: int)
 signal cast_started(duration: float)
 signal cast_interrupted(source: StringName)
+signal sky_warning_changed(active: bool)
+signal opening_demo_started
 signal room_lightning_fired
 signal ball_deflected(hit_x: float)
+signal ground_arc_telegraph_requested(dir_x: float, warn_duration: float)
+signal ground_arc_telegraph_cancelled
 signal ground_arc_spawned(dir_x: float)
 signal projectile_spawned(proj: EnemyProjectile)
 signal boss_feedback(message: String, accent_color: Color)
@@ -30,6 +34,7 @@ signal defeated_signal
 
 enum BossState {
 	DORMANT,
+	OPENING_DEMO,
 	IDLE_PULSE,
 	RING_CHARGE_CAST,
 	ARM_WINDUP,
@@ -55,15 +60,26 @@ const CHARGE_SPEED_MAX: float = 2.0
 const CHARGE_BOOST_PER_PYLON: float = 0.25
 const CHARGE_BOOST_DECAY_PER_SEC: float = 0.08
 
+const OPENING_DEMO_DUR: float = 1.35
 const IDLE_DUR_P1: float = 0.95
 const IDLE_DUR_P2: float = 0.72
-const ARM_WINDUP_P1: float = 0.68
-const ARM_WINDUP_P2: float = 0.56
+const ARM_WINDUP_P1: float = 0.72
+const ARM_WINDUP_P2: float = 0.60
 const ARM_SWING_DUR: float = 0.36
 const ARM_RECOIL_DUR: float = 0.58
-const ORB_WINDUP_DUR: float = 0.50
-const ARC_WINDUP_DUR: float = 0.45
+const ORB_WINDUP_P1_DUR: float = 0.60
+const ORB_WINDUP_P2_DUR: float = 0.96
+const ORB_FIRE_1_AT: float = 0.28
+const ORB_FIRE_2_AT: float = 0.66
+const ARC_WARN_DUR: float = 0.55
+const ARC_WINDUP_DUR: float = 0.78
+const P2_CONCURRENT_WARN_AT: float = 0.40
 const P2_CONCURRENT_ARC_AT: float = 0.95
+const SKY_WARNING_RATIO: float = 0.80
+const SWING_REACH_X: float = 5.6
+const SWING_REACH_Y: float = 3.6
+const LASER_DODGE_X: float = 6.2
+const LASER_DODGE_Y: float = 4.2
 
 const MOVE_CYCLE_P1: Array[StringName] = [
 	&"RING_CHARGE_CAST",
@@ -117,26 +133,42 @@ var _state_timer: float = 0.0
 var _next_move_idx: int = 0
 var _hurt_cooldown: float = 0.0
 var _hurt_flash_timer: float = 0.0
-var _orb_fired_this_state: bool = false
+var _orb_phase_elapsed: float = 0.0
+var _orbs_fired_this_state: int = 0
 var _arc_fired_this_state: bool = false
+var _arc_warn_emitted_this_state: bool = false
+var _p2_concurrent_warn_fired: bool = false
 var _p2_concurrent_arc_fired: bool = false
+var _sky_warning_active: bool = false
 var _arm_hit_done: bool = false
+var _arm_jolt_timer: float = 0.0
 var _cascade_flare_timer: float = 0.0
+var _skirt_ripple_timer: float = -1.0
+var _rings_reverse_timer: float = 0.0
 var _anim_time: float = 0.0
+var _in_vacuum: bool = false
+var _laser_locked: bool = true
 
 # 几何视觉部件
 var _visual_root: Node3D
 var _cross_arm_pivot: Node3D
 var _ball_left_rod: Node3D
 var _ball_right_rod: Node3D
+var _ball_left_mat: StandardMaterial3D
+var _ball_right_mat: StandardMaterial3D
 var _porcelain_mat: StandardMaterial3D
+var _skirt_mats: Array[StandardMaterial3D] = []
 var _brass_mat: StandardMaterial3D
 var _waist_rings: Array[MeshInstance3D] = []
 var _waist_ring_mats: Array[StandardMaterial3D] = []
 var _lantern_mat: StandardMaterial3D
 var _crown_light: OmniLight3D
+var _orb_charge_mesh: MeshInstance3D
+var _orb_charge_mat: StandardMaterial3D
 var _laser_line: MeshInstance3D
 var _laser_mat: StandardMaterial3D
+var _swing_zone_strip: MeshInstance3D
+var _swing_zone_mat: StandardMaterial3D
 var _sundial_halo: MeshInstance3D
 var _sundial_halo_mat: StandardMaterial3D
 var _status_label: Label3D
@@ -245,7 +277,8 @@ func _build_visuals() -> void:
 	spine.set_surface_override_material(0, _porcelain_mat)
 	_visual_root.add_child(spine)
 
-	# 5 层阶梯状八角青瓷绝缘瓷裙（辨识度极高的塔式轮廓！）
+	# 5 层阶梯状八角青瓷绝缘瓷裙（辨识度极高的塔式轮廓！独立材质支持连爆自下而上波纹闪亮）
+	_skirt_mats.clear()
 	var skirt_specs: Array[Dictionary] = [
 		{"y": 1.65, "top": 1.15, "bot": 1.78, "h": 0.48},
 		{"y": 2.65, "top": 1.06, "bot": 1.62, "h": 0.44},
@@ -254,6 +287,8 @@ func _build_visuals() -> void:
 		{"y": 5.55, "top": 0.78, "bot": 1.18, "h": 0.36},
 	]
 	for sp in skirt_specs:
+		var sk_mat := _porcelain_mat.duplicate() as StandardMaterial3D
+		_skirt_mats.append(sk_mat)
 		var skirt := MeshInstance3D.new()
 		var sm := CylinderMesh.new()
 		sm.top_radius = float(sp["top"])
@@ -262,7 +297,7 @@ func _build_visuals() -> void:
 		sm.radial_segments = 8
 		skirt.mesh = sm
 		skirt.position = Vector3(0.0, float(sp["y"]), -0.15)
-		skirt.set_surface_override_material(0, _porcelain_mat)
+		skirt.set_surface_override_material(0, sk_mat)
 		_visual_root.add_child(skirt)
 
 		var trim := MeshInstance3D.new()
@@ -326,12 +361,29 @@ func _build_visuals() -> void:
 	hub_cap.set_surface_override_material(0, dark_bronze_mat)
 	_cross_arm_pivot.add_child(hub_cap)
 
-	_ball_left_rod = _build_pendulum_ball(-4.05, _brass_mat, white_porcelain_mat)
-	_ball_right_rod = _build_pendulum_ball(4.05, _brass_mat, white_porcelain_mat)
+	_ball_left_mat = white_porcelain_mat.duplicate() as StandardMaterial3D
+	_ball_right_mat = white_porcelain_mat.duplicate() as StandardMaterial3D
+	_ball_left_rod = _build_pendulum_ball(-4.05, _brass_mat, _ball_left_mat)
+	_ball_right_rod = _build_pendulum_ball(4.05, _brass_mat, _ball_right_mat)
 	_ball_left_rod.name = "PendulumBallLeft"
 	_ball_right_rod.name = "PendulumBallRight"
 	_cross_arm_pivot.add_child(_ball_left_rod)
 	_cross_arm_pivot.add_child(_ball_right_rod)
+
+	# 过载电球发射前蓄能光核（让玩家一眼看准单按 LB 吞弹时机）
+	_orb_charge_mat = StandardMaterial3D.new()
+	_orb_charge_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	_orb_charge_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	_orb_charge_mat.albedo_color = Color(1.0, 0.56, 0.14, 0.90)
+	_orb_charge_mesh = MeshInstance3D.new()
+	var ocm := SphereMesh.new()
+	ocm.radius = 0.52
+	ocm.height = 1.04
+	_orb_charge_mesh.mesh = ocm
+	_orb_charge_mesh.position = Vector3(0.0, 3.6, 0.42)
+	_orb_charge_mesh.set_surface_override_material(0, _orb_charge_mat)
+	_orb_charge_mesh.visible = false
+	_visual_root.add_child(_orb_charge_mesh)
 
 	# 塔冠日晷灯罩（击败后转翡翠绿）
 	var spire_neck := MeshInstance3D.new()
@@ -379,6 +431,20 @@ func _build_visuals() -> void:
 	_laser_line.set_surface_override_material(0, _laser_mat)
 	_laser_line.visible = false
 	_visual_root.add_child(_laser_line)
+
+	# 摆锤危险区贴地扫击预警带（直观对齐 ±5.6m 落锤范围）
+	_swing_zone_mat = StandardMaterial3D.new()
+	_swing_zone_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	_swing_zone_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	_swing_zone_mat.albedo_color = Color(1.0, 0.22, 0.14, 0.34)
+	_swing_zone_strip = MeshInstance3D.new()
+	var szm := BoxMesh.new()
+	szm.size = Vector3(SWING_REACH_X - 0.6, 0.14, 1.8)
+	_swing_zone_strip.mesh = szm
+	_swing_zone_strip.position = Vector3(-3.1, 0.10, 0.18)
+	_swing_zone_strip.set_surface_override_material(0, _swing_zone_mat)
+	_swing_zone_strip.visible = false
+	_visual_root.add_child(_swing_zone_strip)
 
 	# 击败后温润日晷永久通电光环
 	_sundial_halo_mat = StandardMaterial3D.new()
@@ -454,20 +520,27 @@ func set_player_ref(player_node: Node3D) -> void:
 	_player_ref = player_node
 
 
+func set_vacuum_mode(vac: bool) -> void:
+	_in_vacuum = vac
+
+
 func wake_up() -> void:
 	if is_defeated or state != BossState.DORMANT:
 		return
-	_enter_state(BossState.IDLE_PULSE, IDLE_DUR_P1)
+	_enter_state(BossState.OPENING_DEMO, OPENING_DEMO_DUR)
+	opening_demo_started.emit()
 	hp_changed.emit(hp, max_hp, phase)
 
 
 func get_hit_center() -> Vector3:
+	if state == BossState.ARM_WINDUP or state == BossState.ARM_SWING_DIVE:
+		return global_position + Vector3(swing_side * 3.1, 2.15, 0.0)
 	return global_position + Vector3(0.0, 2.35, 0.0)
 
 
 func get_hit_half_extents() -> Vector2:
 	if state == BossState.ARM_WINDUP or state == BossState.ARM_SWING_DIVE:
-		return Vector2(2.45, 2.60)
+		return Vector2(2.75, 2.25)
 	return Vector2(1.70, 3.15)
 
 
@@ -487,6 +560,8 @@ func get_state_display_text() -> String:
 	match state:
 		BossState.DORMANT:
 			return "继电塔待机"
+		BossState.OPENING_DEMO:
+			return "开场演示：铜线通向亮蓝闸！"
 		BossState.IDLE_PULSE:
 			return "律钟巡频（充能倍速 ×%.2f）" % charge_speed_mult
 		BossState.RING_CHARGE_CAST:
@@ -497,11 +572,11 @@ func get_state_display_text() -> String:
 		BossState.ARM_RECOIL:
 			return "横臂回摆调校中"
 		BossState.OVERLOAD_ORB_LOB:
-			return "过载电球！（D-60 喂冷却桩满充 / 轰塔 4）"
+			return "过载电球！（单按 LB 吞弹喂暗桩满充 / 轰塔 4）"
 		BossState.GROUND_ARC_SWEEP:
 			return "贴地扫电弧！（跳过防蹭桩给塔加速！）"
 		BossState.PHASE_TRANSITION:
-			return "P2 并发激活！读条同步扫地电弧！"
+			return "P2 并发激活！读条同步预告扫地电弧！"
 		BossState.DEFEATED:
 			return "✓ 日晷灯安息 · 永久通电区开启"
 	return "运行中"
@@ -528,13 +603,23 @@ func interrupt_cast(damage: int, source: StringName) -> int:
 		casts_interrupted += 1
 		cast_elapsed = 0.0
 		cast_progress = 0.0
+		_p2_concurrent_warn_fired = false
 		_p2_concurrent_arc_fired = false
+		_set_sky_warning(false)
+		ground_arc_telegraph_cancelled.emit()
+		_rings_reverse_timer = 0.55
+		_arm_jolt_timer = 0.45
+		_skirt_ripple_timer = 0.0
 		_enter_state(BossState.IDLE_PULSE, 0.90 if phase == 1 else 0.72)
 		cast_interrupted.emit(source)
 
 	var applied: int = _apply_damage_with_phase_gate(damage)
 	_hurt_flash_timer = 0.24
 	if source == &"breaker_close":
+		_rings_reverse_timer = maxf(_rings_reverse_timer, 0.55)
+		_arm_jolt_timer = maxf(_arm_jolt_timer, 0.45)
+		_skirt_ripple_timer = 0.0
+		hitstop_requested.emit(0.08)
 		_spawn_popup("-%d 断闸串联!!" % applied, Color(0.36, 0.96, 1.0))
 	else:
 		_spawn_popup("-%d 远敲断招" % applied, Color(0.72, 0.92, 1.0))
@@ -556,6 +641,11 @@ func apply_cascade_pulse(damage: int, is_final: bool = false) -> int:
 		return 0
 	_cascade_flare_timer = 0.45 if is_final else 0.22
 	_hurt_flash_timer = 0.22
+	_skirt_ripple_timer = 0.0
+	if is_final:
+		_rings_reverse_timer = 0.65
+		_arm_jolt_timer = 0.42
+		hitstop_requested.emit(0.06)
 	var applied: int = _apply_damage_with_phase_gate(damage)
 	if is_final:
 		# 连爆高光后稍微泄掉敌方充能加速倍率，不躺尸不眩晕！
@@ -581,9 +671,19 @@ func start_ring_charge_cast() -> void:
 	cast_elapsed = 0.0
 	cast_duration = CAST_DURATION
 	cast_progress = 0.0
+	_p2_concurrent_warn_fired = false
 	_p2_concurrent_arc_fired = false
+	_set_sky_warning(false)
+	ground_arc_telegraph_cancelled.emit()
 	_enter_state(BossState.RING_CHARGE_CAST, CAST_DURATION)
 	cast_started.emit(CAST_DURATION)
+
+
+func _set_sky_warning(active: bool) -> void:
+	if _sky_warning_active == active:
+		return
+	_sky_warning_active = active
+	sky_warning_changed.emit(active)
 
 
 ## 强制触发摆锤红激光俯扫（方便冒烟测试与 P1/P2 节拍）
@@ -592,6 +692,7 @@ func start_arm_swing_dive(side: float = -1.0) -> void:
 		return
 	swing_side = -1.0 if side < 0.0 else 1.0
 	_arm_hit_done = false
+	_laser_locked = true
 	var wu: float = ARM_WINDUP_P1 if phase == 1 else ARM_WINDUP_P2
 	_enter_state(BossState.ARM_WINDUP, wu)
 	is_telegraphing = true
@@ -676,6 +777,12 @@ func _physics_process(delta: float) -> void:
 	_hurt_cooldown = maxf(0.0, _hurt_cooldown - delta)
 	_hurt_flash_timer = maxf(0.0, _hurt_flash_timer - delta)
 	_cascade_flare_timer = maxf(0.0, _cascade_flare_timer - delta)
+	_arm_jolt_timer = maxf(0.0, _arm_jolt_timer - delta)
+	_rings_reverse_timer = maxf(0.0, _rings_reverse_timer - delta)
+	if _skirt_ripple_timer >= 0.0:
+		_skirt_ripple_timer += delta
+		if _skirt_ripple_timer > 0.65:
+			_skirt_ripple_timer = -1.0
 	stun_timer = 0.0 # 永不进入瘫倒眩晕态
 	is_collapsed = false
 
@@ -691,13 +798,22 @@ func _physics_process(delta: float) -> void:
 	match state:
 		BossState.DORMANT:
 			pass
+		BossState.OPENING_DEMO:
+			if _state_timer <= 0.0:
+				_enter_state(BossState.IDLE_PULSE, 0.55)
 		BossState.IDLE_PULSE:
 			if _state_timer <= 0.0:
 				_trigger_next_move()
 		BossState.RING_CHARGE_CAST:
 			cast_elapsed += delta * charge_speed_mult
 			cast_progress = clampf(cast_elapsed / maxf(0.1, cast_duration), 0.0, 1.0)
-			# P2 铁律：三环读条期间并发贴地扫电弧！
+			if cast_progress >= SKY_WARNING_RATIO:
+				_set_sky_warning(true)
+			# P2 铁律：并发贴地扫电弧前必须先亮 0.55s 地面预警轨，绝不瞬发偷袭！
+			if phase == 2 and not _p2_concurrent_warn_fired and cast_elapsed >= P2_CONCURRENT_WARN_AT:
+				_p2_concurrent_warn_fired = true
+				ground_arc_telegraph_requested.emit(-1.0, ARC_WARN_DUR)
+				ground_arc_telegraph_requested.emit(1.0, ARC_WARN_DUR)
 			if phase == 2 and not _p2_concurrent_arc_fired and cast_elapsed >= P2_CONCURRENT_ARC_AT:
 				_p2_concurrent_arc_fired = true
 				_emit_ground_arc_pair()
@@ -707,6 +823,10 @@ func _physics_process(delta: float) -> void:
 			is_telegraphing = true
 			is_parryable = true
 			attack_weight = &"heavy"
+			if _player_ref != null and is_instance_valid(_player_ref):
+				var px: float = absf(_player_ref.global_position.x)
+				var py: float = _player_ref.global_position.y
+				_laser_locked = (px <= LASER_DODGE_X and py <= LASER_DODGE_Y)
 			if _state_timer <= 0.0:
 				_arm_hit_done = false
 				_enter_state(BossState.ARM_SWING_DIVE, ARM_SWING_DUR)
@@ -731,15 +851,21 @@ func _physics_process(delta: float) -> void:
 			if _state_timer <= 0.0:
 				_enter_state(BossState.IDLE_PULSE, 0.70 if phase == 1 else 0.52)
 		BossState.OVERLOAD_ORB_LOB:
-			if not _orb_fired_this_state and _state_timer <= ORB_WINDUP_DUR * 0.45:
-				_orb_fired_this_state = true
-				_fire_overload_orb(0.0)
-				if phase == 2:
-					_fire_overload_orb(0.55)
+			_orb_phase_elapsed += delta
+			if _orbs_fired_this_state == 0 and _orb_phase_elapsed >= ORB_FIRE_1_AT:
+				_orbs_fired_this_state = 1
+				_fire_overload_orb(0.0, -0.14 if phase == 2 else 0.0)
+			elif phase == 2 and _orbs_fired_this_state == 1 and _orb_phase_elapsed >= ORB_FIRE_2_AT:
+				_orbs_fired_this_state = 2
+				_fire_overload_orb(0.45, 0.14)
 			if _state_timer <= 0.0:
 				_enter_state(BossState.IDLE_PULSE, IDLE_DUR_P1 if phase == 1 else IDLE_DUR_P2)
 		BossState.GROUND_ARC_SWEEP:
-			if not _arc_fired_this_state and _state_timer <= ARC_WINDUP_DUR * 0.42:
+			if not _arc_warn_emitted_this_state:
+				_arc_warn_emitted_this_state = true
+				ground_arc_telegraph_requested.emit(-1.0, ARC_WARN_DUR)
+				ground_arc_telegraph_requested.emit(1.0, ARC_WARN_DUR)
+			if not _arc_fired_this_state and _state_timer <= ARC_WINDUP_DUR - ARC_WARN_DUR:
 				_arc_fired_this_state = true
 				_emit_ground_arc_pair()
 			if _state_timer <= 0.0:
@@ -764,10 +890,12 @@ func _trigger_next_move() -> void:
 				side = 1.0
 			start_arm_swing_dive(side)
 		&"OVERLOAD_ORB_LOB":
-			_orb_fired_this_state = false
-			_enter_state(BossState.OVERLOAD_ORB_LOB, ORB_WINDUP_DUR)
+			_orb_phase_elapsed = 0.0
+			_orbs_fired_this_state = 0
+			_enter_state(BossState.OVERLOAD_ORB_LOB, ORB_WINDUP_P2_DUR if phase == 2 else ORB_WINDUP_P1_DUR)
 		&"GROUND_ARC_SWEEP":
 			_arc_fired_this_state = false
+			_arc_warn_emitted_this_state = false
 			_enter_state(BossState.GROUND_ARC_SWEEP, ARC_WINDUP_DUR)
 
 
@@ -775,7 +903,10 @@ func _finish_ring_charge_lightning() -> void:
 	room_lightnings_fired += 1
 	cast_elapsed = 0.0
 	cast_progress = 0.0
+	_p2_concurrent_warn_fired = false
 	_p2_concurrent_arc_fired = false
+	_set_sky_warning(false)
+	ground_arc_telegraph_cancelled.emit()
 	room_lightning_fired.emit()
 	if audio_chime != null:
 		audio_chime.play_heavy_clash_boom()
@@ -793,17 +924,18 @@ func _check_arm_hit_player() -> void:
 	var px: float = _player_ref.global_position.x
 	var py: float = _player_ref.global_position.y
 	if signf(px) == swing_side or absf(px) <= 1.2:
-		if absf(px) <= 5.6 and py <= 3.6:
+		if absf(px) <= SWING_REACH_X and py <= SWING_REACH_Y:
 			if _player_ref.has_method("take_damage"):
 				_player_ref.call("take_damage", 1, Vector3(swing_side, 0.35, 0.0), &"pendulum_arm")
 
 
-func _fire_overload_orb(y_offset: float) -> void:
+func _fire_overload_orb(y_offset: float, angle_offset_rad: float = 0.0) -> void:
 	var parent_node: Node = get_parent()
 	if parent_node == null:
 		return
 	var proj := EnemyProjectile.new()
 	proj.name = "OverloadOrb"
+	proj.can_parry = true
 	proj.can_swallow = true
 	proj.owner_enemy = self
 
@@ -838,8 +970,13 @@ func _fire_overload_orb(y_offset: float) -> void:
 	dir.z = 0.0
 	if dir.length_squared() < 0.04:
 		dir = Vector3.LEFT
+	var base_dir: Vector3 = dir.normalized()
+	if absf(angle_offset_rad) > 0.001:
+		var cs: float = cos(angle_offset_rad)
+		var sn: float = sin(angle_offset_rad)
+		base_dir = Vector3(base_dir.x * cs - base_dir.y * sn, base_dir.x * sn + base_dir.y * cs, 0.0).normalized()
 	var spd: float = 8.4 if phase == 1 else 10.0
-	proj.velocity = dir.normalized() * spd
+	proj.velocity = base_dir * spd
 	orbs_fired += 1
 	if audio_chime != null:
 		audio_chime.play_flipper_snap()
@@ -861,13 +998,16 @@ func _enter_phase_2() -> void:
 	attack_weight = &"light"
 	cast_elapsed = 0.0
 	cast_progress = 0.0
+	_p2_concurrent_warn_fired = false
 	_p2_concurrent_arc_fired = false
+	_set_sky_warning(false)
+	ground_arc_telegraph_cancelled.emit()
 	_next_move_idx = 0
 	_apply_phase_visuals()
 	_enter_state(BossState.PHASE_TRANSITION, 1.0)
 	_spawn_popup("P2 双环并发!", Color(1.0, 0.36, 0.18))
 	phase_changed.emit(phase)
-	boss_feedback.emit("半血硬锁 51 HP！P2 开启：读条并发贴地电弧！", Color(1.0, 0.44, 0.24))
+	boss_feedback.emit("半血硬锁 51 HP！P2 开启：读条先亮预警再放扫地电弧！", Color(1.0, 0.44, 0.24))
 
 
 func _trigger_defeat() -> void:
@@ -880,7 +1020,15 @@ func _trigger_defeat() -> void:
 	cast_elapsed = 0.0
 	cast_progress = 0.0
 	stun_timer = 0.0
+	_set_sky_warning(false)
+	ground_arc_telegraph_cancelled.emit()
 	state = BossState.DEFEATED
+	if _orb_charge_mesh != null:
+		_orb_charge_mesh.visible = false
+	if _swing_zone_strip != null:
+		_swing_zone_strip.visible = false
+	if _laser_line != null:
+		_laser_line.visible = false
 	if _lantern_mat != null:
 		_lantern_mat.albedo_color = Color(0.32, 0.96, 0.72)
 		_lantern_mat.emission = Color(0.28, 0.98, 0.68)
@@ -927,17 +1075,30 @@ func force_retry_reset() -> void:
 	_next_move_idx = 0
 	_hurt_cooldown = 0.0
 	_hurt_flash_timer = 0.0
-	_orb_fired_this_state = false
+	_orb_phase_elapsed = 0.0
+	_orbs_fired_this_state = 0
 	_arc_fired_this_state = false
+	_arc_warn_emitted_this_state = false
+	_p2_concurrent_warn_fired = false
 	_p2_concurrent_arc_fired = false
+	_set_sky_warning(false)
+	ground_arc_telegraph_cancelled.emit()
 	_arm_hit_done = false
+	_arm_jolt_timer = 0.0
 	_cascade_flare_timer = 0.0
+	_skirt_ripple_timer = -1.0
+	_rings_reverse_timer = 0.0
+	_laser_locked = true
 	global_position = Vector3(0.0, 0.0, 0.0)
 	velocity = Vector3.ZERO
 	if _sundial_halo != null:
 		_sundial_halo.visible = false
 	if _laser_line != null:
 		_laser_line.visible = false
+	if _swing_zone_strip != null:
+		_swing_zone_strip.visible = false
+	if _orb_charge_mesh != null:
+		_orb_charge_mesh.visible = false
 	if _status_label != null:
 		_status_label.visible = false
 	_apply_phase_visuals()
@@ -981,7 +1142,25 @@ func _update_visuals(delta: float) -> void:
 			_porcelain_mat.emission = Color(0.18, 0.42, 0.40)
 			_porcelain_mat.emission_energy_multiplier = 0.22
 
-	# 3 道赤金腰环（读条时逐层炽亮膨胀！）
+	# 5 层青瓷裙自下而上波纹闪亮（连爆 / 剪闸打击反馈！）
+	for s_i in range(_skirt_mats.size()):
+		var sm := _skirt_mats[s_i]
+		var wave_hit: bool = _skirt_ripple_timer >= 0.0 and absf(_skirt_ripple_timer - float(s_i) * 0.08) < 0.14
+		if wave_hit:
+			sm.emission = Color(0.56, 1.0, 1.0)
+			sm.emission_energy_multiplier = 3.2
+		elif is_defeated:
+			sm.emission = Color(0.24, 0.86, 0.62)
+			sm.emission_energy_multiplier = 0.72
+		elif _hurt_flash_timer > 0.0:
+			sm.emission = Color(1.0, 0.94, 0.72)
+			sm.emission_energy_multiplier = 1.4
+		else:
+			sm.emission = Color(0.18, 0.42, 0.40)
+			sm.emission_energy_multiplier = 0.22
+
+	# 3 道赤金腰环（读条时逐层炽亮膨胀！被剪闸/连爆打断时短暂逆旋）
+	var rot_sign: float = -3.8 if _rings_reverse_timer > 0.0 else 1.0
 	for i in range(_waist_rings.size()):
 		var ring := _waist_rings[i]
 		var rmat := _waist_ring_mats[i]
@@ -991,6 +1170,13 @@ func _update_visuals(delta: float) -> void:
 			rmat.emission_energy_multiplier = 0.95
 			ring.scale = Vector3.ONE
 			ring.rotation.y += delta * 0.4
+		elif state == BossState.OPENING_DEMO:
+			var demo_p: float = 1.0 + 0.09 * sin(_anim_time * 14.0 + float(i))
+			ring.scale = Vector3(demo_p, 1.0, demo_p)
+			rmat.albedo_color = Color(0.52, 0.94, 1.0)
+			rmat.emission = Color(0.36, 0.92, 1.0)
+			rmat.emission_energy_multiplier = 2.4
+			ring.rotation.y += delta * 2.2
 		elif state == BossState.RING_CHARGE_CAST:
 			var lit: bool = cast_progress >= float(i) * 0.30
 			var pulse: float = 1.0 + 0.14 * sin(_anim_time * (12.0 + cast_progress * 18.0) + float(i))
@@ -998,16 +1184,16 @@ func _update_visuals(delta: float) -> void:
 			rmat.albedo_color = Color(1.0, 0.92, 0.56) if lit else Color(1.0, 0.36, 0.16)
 			rmat.emission = Color(1.0, 0.52, 0.14) if lit else Color(0.85, 0.22, 0.12)
 			rmat.emission_energy_multiplier = 3.8 if lit else 1.4
-			ring.rotation.y += delta * (1.8 + cast_progress * 4.5)
+			ring.rotation.y += delta * (1.8 + cast_progress * 4.5) * rot_sign
 		else:
 			var idle_pulse: float = 1.0 + 0.04 * sin(_anim_time * 3.2 + float(i))
 			ring.scale = Vector3(idle_pulse, 1.0, idle_pulse)
-			rmat.albedo_color = Color(1.0, 0.42, 0.18) if phase == 1 else Color(1.0, 0.28, 0.14)
-			rmat.emission = Color(1.0, 0.34, 0.12)
-			rmat.emission_energy_multiplier = 1.4 + (charge_speed_mult - 1.0) * 1.6
-			ring.rotation.y += delta * (0.9 * charge_speed_mult)
+			rmat.albedo_color = Color(0.42, 0.96, 1.0) if _rings_reverse_timer > 0.0 else (Color(1.0, 0.42, 0.18) if phase == 1 else Color(1.0, 0.28, 0.14))
+			rmat.emission = Color(0.38, 0.96, 1.0) if _rings_reverse_timer > 0.0 else Color(1.0, 0.34, 0.12)
+			rmat.emission_energy_multiplier = 2.8 if _rings_reverse_timer > 0.0 else (1.4 + (charge_speed_mult - 1.0) * 1.6)
+			ring.rotation.y += delta * (0.9 * charge_speed_mult) * rot_sign
 
-	# T 字横臂与双白瓷摆锤球动画（击败后水平安息化作日晷指针）
+	# T 字横臂与双白瓷摆锤球动画（击败后水平安息化作日晷指针；受剪闸震撼时剧烈颤抖）
 	if _cross_arm_pivot != null:
 		var target_arm_rot: float = 0.0
 		var left_rod_rot: float = sin(_anim_time * 1.4) * 0.08
@@ -1016,6 +1202,10 @@ func _update_visuals(delta: float) -> void:
 			target_arm_rot = 0.0
 			left_rod_rot = 0.0
 			right_rod_rot = 0.0
+		elif _arm_jolt_timer > 0.0:
+			target_arm_rot = sin(_anim_time * 58.0) * 0.16 * (_arm_jolt_timer / 0.45)
+			left_rod_rot = sin(_anim_time * 44.0) * 0.22
+			right_rod_rot = -sin(_anim_time * 44.0) * 0.22
 		elif state == BossState.ARM_WINDUP:
 			target_arm_rot = -swing_side * 0.34
 			if swing_side < 0.0:
@@ -1038,20 +1228,57 @@ func _update_visuals(delta: float) -> void:
 		if _ball_right_rod != null:
 			_ball_right_rod.rotation.z = lerpf(_ball_right_rod.rotation.z, right_rod_rot, minf(1.0, delta * 11.0))
 
-	# D-83 红色激光预警束
+	# 活跃摆锤球预警发光（一眼分清左右哪颗球要砸下来）
+	var arm_active: bool = (state == BossState.ARM_WINDUP or state == BossState.ARM_SWING_DIVE) and not is_defeated
+	for side_pair in [[_ball_left_mat, -1.0], [_ball_right_mat, 1.0]]:
+		var bmat := side_pair[0] as StandardMaterial3D
+		if bmat == null:
+			continue
+		var is_hot: bool = arm_active and signf(float(side_pair[1])) == signf(swing_side)
+		if is_hot:
+			bmat.albedo_color = Color(1.0, 0.72, 0.56)
+			bmat.emission = Color(1.0, 0.26, 0.14)
+			bmat.emission_energy_multiplier = 2.6 + 0.9 * sin(_anim_time * 28.0)
+		else:
+			bmat.albedo_color = Color(0.95, 0.96, 0.95)
+			bmat.emission = Color(0.78, 0.90, 0.92)
+			bmat.emission_energy_multiplier = 0.28
+
+	# 过载电球蓄能核视觉预告
+	if _orb_charge_mesh != null:
+		var show_orb_charge: bool = (state == BossState.OVERLOAD_ORB_LOB) and not is_defeated and (
+			(_orbs_fired_this_state == 0 and _orb_phase_elapsed < ORB_FIRE_1_AT)
+			or (phase == 2 and _orbs_fired_this_state == 1 and _orb_phase_elapsed >= ORB_FIRE_1_AT + 0.10 and _orb_phase_elapsed < ORB_FIRE_2_AT)
+		)
+		_orb_charge_mesh.visible = show_orb_charge
+		if show_orb_charge:
+			var frac: float = clampf(_orb_phase_elapsed / ORB_FIRE_1_AT, 0.2, 1.15) if _orbs_fired_this_state == 0 else clampf((_orb_phase_elapsed - ORB_FIRE_1_AT) / (ORB_FIRE_2_AT - ORB_FIRE_1_AT), 0.2, 1.15)
+			_orb_charge_mesh.position.y = 3.6 if _orbs_fired_this_state == 0 else 4.05
+			_orb_charge_mesh.scale = Vector3.ONE * lerpf(0.35, 1.05, frac)
+
+	# D-83 红色激光预警束 + 摆锤地面危险区预告带
 	if _laser_line != null:
-		var show_laser: bool = (state == BossState.ARM_WINDUP or state == BossState.ARM_SWING_DIVE) and not is_defeated
+		var show_laser: bool = arm_active
 		_laser_line.visible = show_laser
 		if show_laser:
 			var origin := Vector3(swing_side * 4.05, 2.35, 0.45)
-			var target := Vector3(swing_side * 5.2, 1.0, 0.45)
+			var target := Vector3(swing_side * 4.8, 1.0, 0.45)
 			if _player_ref != null and is_instance_valid(_player_ref):
-				target = Vector3(clampf(_player_ref.global_position.x, -7.5, 7.5), clampf(_player_ref.global_position.y, 0.8, 3.4), 0.45)
+				target = Vector3(clampf(_player_ref.global_position.x, -7.5, 7.5), clampf(_player_ref.global_position.y, 0.8, 3.8), 0.45)
 			var diff: Vector3 = target - origin
 			var dist: float = maxf(0.4, diff.length())
 			_laser_line.position = (origin + target) * 0.5
 			_laser_line.rotation = Vector3(0.0, 0.0, atan2(diff.y, diff.x))
 			_laser_line.scale = Vector3(dist, 1.0 + 0.35 * sin(_anim_time * 32.0), 1.0)
+			if _laser_locked:
+				_laser_mat.albedo_color = Color(1.0, 0.14, 0.12, 0.92)
+			else:
+				_laser_mat.albedo_color = Color(0.95, 0.96, 1.0, 0.36)
+	if _swing_zone_strip != null:
+		_swing_zone_strip.visible = arm_active
+		if arm_active:
+			_swing_zone_strip.position = Vector3(swing_side * 3.1, 0.10, 0.18)
+			_swing_zone_mat.albedo_color.a = 0.24 + 0.18 * absf(sin(_anim_time * 18.0))
 
 	# 击败后日晷光环轻柔呼吸
 	if _sundial_halo != null and _sundial_halo.visible:
@@ -1059,13 +1286,25 @@ func _update_visuals(delta: float) -> void:
 		_sundial_halo.scale = Vector3(s, 1.0, s)
 
 	if _status_label != null and not is_defeated:
-		if state == BossState.RING_CHARGE_CAST:
-			_status_label.text = "聚能 %d%% · 快切蓝闸!" % int(roundf(cast_progress * 100.0))
-			_status_label.modulate = Color(1.0, 0.88, 0.34)
+		if state == BossState.OPENING_DEMO:
+			_status_label.text = "顺铜线 → 剪亮蓝闸!"
+			_status_label.modulate = Color(0.46, 0.98, 1.0)
+			_status_label.visible = true
+		elif state == BossState.RING_CHARGE_CAST:
+			_status_label.text = "落雷预警! 快切蓝闸!" if cast_progress >= SKY_WARNING_RATIO else "聚能 %d%% · 快切蓝闸!" % int(roundf(cast_progress * 100.0))
+			_status_label.modulate = Color(1.0, 0.34, 0.22) if cast_progress >= SKY_WARNING_RATIO else Color(1.0, 0.88, 0.34)
 			_status_label.visible = true
 		elif state == BossState.ARM_WINDUP:
-			_status_label.text = "[B+LB 弹偏摆锤]"
-			_status_label.modulate = Color(1.0, 0.30, 0.22)
+			_status_label.text = "[B+LB 弹偏摆锤]" if _laser_locked else "已闪开激光范围"
+			_status_label.modulate = Color(1.0, 0.30, 0.22) if _laser_locked else Color(0.84, 0.92, 0.96)
+			_status_label.visible = true
+		elif state == BossState.OVERLOAD_ORB_LOB:
+			_status_label.text = "[单按 LB 吞电球喂暗桩]"
+			_status_label.modulate = Color(1.0, 0.72, 0.26)
+			_status_label.visible = true
+		elif state == BossState.GROUND_ARC_SWEEP:
+			_status_label.text = "跳躲地电弧! (防蹭桩加速)"
+			_status_label.modulate = Color(1.0, 0.62, 0.18)
 			_status_label.visible = true
 		elif _cascade_flare_timer > 0.0:
 			_status_label.text = "超频窗 3.5s!"
@@ -1093,7 +1332,7 @@ func _spawn_popup(text: String, color: Color) -> void:
 	lbl.top_level = true
 	parent_node.add_child(lbl)
 	lbl.global_position = Vector3(global_position.x, 7.6, 0.9)
-	var tw := create_tween()
+	var tw := lbl.create_tween()
 	tw.set_parallel(true)
 	tw.tween_property(lbl, "global_position:y", lbl.global_position.y + 1.1, 0.85).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
 	tw.tween_property(lbl, "modulate:a", 0.0, 0.85).set_delay(0.25)

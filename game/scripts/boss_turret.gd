@@ -483,23 +483,23 @@ func get_heavy_impact_response() -> Dictionary:
 func get_state_display_text() -> String:
 	match state:
 		BossState.DORMANT:
-			return "校准坞待机"
+			return "炮台待机中"
 		BossState.IDLE_DOCKED:
-			return "卡位槽 #%d 驻守（盾牌 2 HP / 改写机偶 12~20 HP）" % (socket_idx + 1)
+			return "停在 #%d 槽（护盾很硬 X/J 只扣 2 · 敲 [Y] 策反机偶砸 12~20！）" % (socket_idx + 1)
 		BossState.SLIDE_SOCKET:
-			return "滑移校准槽 #%d -> #%d" % [socket_idx + 1, target_socket_idx + 1]
+			return "沿轨滑向 #%d 槽（我方机偶飞来时不会滑走）" % (target_socket_idx + 1)
 		BossState.TELEGRAPH_RAIL:
-			return "暗红水平预瞄：夯轨撞车即将出槽！"
+			return "红轨预警：横冲撞车要出来了（靠近按 [Y] 敲铃反砸 12！）"
 		BossState.TELEGRAPH_SAW:
-			return "冰青 ±45° 预瞄：剪翼锯偶（弹墙 1 次！）"
+			return "青斜线预警：弹墙圆锯（弹 1 次，靠近按 [Y] 敲铃反砸 12！）"
 		BossState.TELEGRAPH_HOPPER:
-			return "抛物高弧：铆锤跳机跃砸（改道灌顶 14 HP！）"
+			return "高弧预警：跳砸铁锤（靠近按 [Y] 敲铃砸顶 14！）"
 		BossState.FIRE_LOCATOR_ORB:
-			return "定位钢珠（LB 吞弹真时停隔空敲远铃！）"
+			return "发射蓝球：单按 [LB] 吞弹进时停 → 反吐隔空敲远铃！"
 		BossState.RAGE_OVERCLOCK:
-			return "狂暴超频 %.1fs！（胸核敞开 X/J 3 HP/刀 · 交叉光束！）" % maxf(0.0, rage_timer)
+			return "敞核狂暴 %.1fs！躲红激光 · [X/J] 砍胸核 3 HP/刀！" % maxf(0.0, rage_timer)
 		BossState.PHASE_TRANSITION:
-			return "P2 超频激活！双轨节奏提速！"
+			return "半血转 P2！双轨出车提速 · 回收脉冲翻倍！"
 		BossState.DEFEATED:
 			return "✓ 衡冠龙门机 · 暖灯鞠躬安息"
 	return "运行中"
@@ -1061,7 +1061,7 @@ func _update_visuals(delta: float) -> void:
 			_crown_pivot.rotation.y += spin_spd * delta
 			_crown_pivot.rotation.z = -0.22 + (sin(_anim_time * 18.0) * 0.08 if is_rage_active() else 0.0)
 
-	# 5. 交叉校准光束显示（严格 2 条！）
+	# 5. 交叉校准光束显示（严格 2 条！遵循 D-83 统一红激光预警语言）
 	var show_beams: bool = is_rage_active() and (_beam_phase == 1 or _beam_phase == 2)
 	for i in range(_cross_beams.size()):
 		var beam := _cross_beams[i]
@@ -1071,17 +1071,19 @@ func _update_visuals(delta: float) -> void:
 			var sign_v: float = -1.0 if i == 0 else 1.0
 			beam.rotation = Vector3(0.0, 0.0, _beam_angle_offset * sign_v)
 			if _beam_phase == 1:
-				bmat.albedo_color = Color(1.0, 0.56, 0.16, 0.28 + 0.16 * sin(_anim_time * 30.0))
-				beam.scale = Vector3(1.0, 0.45, 1.0)
+				# D-83 红激光锁定细闪预警（清晰区别于青色我方机偶）
+				bmat.albedo_color = Color(1.0, 0.16, 0.12, 0.36 + 0.28 * absf(sin(_anim_time * 32.0)))
+				beam.scale = Vector3(1.0, 0.42, 1.0)
 			else:
-				bmat.albedo_color = Color(1.0, 0.22, 0.12, 0.92)
-				beam.scale = Vector3(1.0, 1.65, 1.0)
+				bmat.albedo_color = Color(1.0, 0.12, 0.10, 0.96)
+				beam.scale = Vector3(1.0, 1.75, 1.0)
 
 	# 6. 敞核狂暴飘牌提示
 	if _status_label != null and not is_defeated:
 		if is_rage_active():
-			_status_label.text = "敞核 %.1fs · X/J 3 HP/刀!" % maxf(0.0, rage_timer)
-			_status_label.modulate = Color(1.0, 0.86, 0.28)
+			var beam_hint: String = "红激光!" if _beam_phase == 1 else "砍核 3!"
+			_status_label.text = "敞核 %.1fs · %s" % [maxf(0.0, rage_timer), beam_hint]
+			_status_label.modulate = Color(1.0, 0.28, 0.18) if _beam_phase == 1 else Color(1.0, 0.90, 0.28)
 			_status_label.visible = true
 		else:
 			_status_label.visible = false

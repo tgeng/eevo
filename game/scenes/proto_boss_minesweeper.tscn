@@ -748,7 +748,7 @@ text = "爆槽 0.0 / 1"
 layout_mode = 2
 theme_override_colors/font_color = Color(0.86, 0.92, 0.96, 1)
 theme_override_font_size = 13
-text = "Y 照管子 · B 挤核 · LB 吞弹 · B+LB 滑撞橙墙炸整条管 · R 重打"
+text = "首选：Y 照管子亮金柱 → 红激光 B+LB 滑撞橙墙炸整条管！（R 重打）"
 
 [node name="ToastLabel" type="Label" parent="HUD/TopLeft/Panel/VBox"]
 layout_mode = 2
@@ -849,4 +849,4 @@ text = "测漏巡航"
 layout_mode = 2
 theme_override_colors/font_color = Color(0.56, 0.96, 0.9, 1)
 theme_override_font_size = 13
-text = "实包 6 · 已预热 0 · 左/右蒸汽管 0/2 · 浮核 0"
+text = "真漏口 6 · 预热 0 · 左/右蒸汽管 0/2 · 压力核 0"
