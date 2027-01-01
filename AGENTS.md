@@ -40,4 +40,5 @@
 - **主代理定位**：默认作为**架构师 / 项目总监（Orchestrator）**保留大局观——负责拆解任务、守护设计铁律、验收交叉核对、维护 `PROGRESS.md` 与 Git 检查点，避免亲力亲为陷入细节而偏航。
 - **默认委派**：具体调研、文档撰写、Godot 代码/场景实现、Seed 生成器开发、原画生成、质量审查等任务，**优先委派给职责清晰的 Subagent 执行**，并按任务难度分档选型以节省 quota（轻量 `flash_lite` / 常规 `flash` / 复杂架构 `pro`）；多 Agent 并行写代码时优先使用 **`git worktree`** 隔离分支；同工作区并行时文件写范围严禁重叠；`AGENTS.md`、`docs/PROGRESS.md`、`README.md` 由主代理统一维护。
 - **轻量直做例外**：仅限 1–2 步内完成的查状态、单行小修、更新进度看板与 Git 节点操作。
-- **详规索引**：角色编队、派发简报 6 要素模板、验收闭环与失败熔断见 `docs/05-ai-workflow-protocol.md`。
+- **Boss 专属对话铁律（`D-94`，压缩后必守）**：`Boss 01~15` 每个子对话固定在各自隔离的 `.worktrees/boss-XX`（分支 `boss/XX`）内工作，**随时 `commit` 并 `git push origin boss/XX`**，**严禁直改或直合 `main`**（合并仅在用户在主对话指令后由主代理执行）；禁止触碰 `art/`（忽略 4 个 LFS 指针提示）；公共文件须上报主代理统筹。
+- **详规索引**：角色编队、派发简报 6 要素、**Boss Worktree/推分支协议与自主评审红线**见 `docs/05-ai-workflow-protocol.md`。

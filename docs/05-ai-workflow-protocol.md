@@ -112,3 +112,37 @@
 - **随时看全局**：问“目前进度和下一步是什么？”→ 主代理按 `PROGRESS.md` 用 3–5 句大白话给你讲清楚。
 - **拍板才落锁**：重要方向改动（如删改核心机制、换画风）由你点头后才写进 `D-xx` 锁定表。
 - **节点自动存档同步**：每个合适节点由主代理做 `git commit` 后**立即 `push` 到 `origin`**（`D-22`），不用每次手动操心推远端。
+
+---
+
+## 8. 多 Boss 专属子对话协议（Worktree 隔离 + 推分支不合主 · `D-94`）
+
+> **跨 `/compact` 与新对话常驻生效**。主控 `AGENTS.md` §4 已挂载索引，任何 Boss 专属对话开工或压缩恢复后必须先对齐本节。
+
+### 8.1 一对话一 Worktree 一分支
+- 所有 `Boss 01 ~ Boss 15` 专属子对话**严禁直接修改主工作区 `/Users/tgeng/dev/eevo`（`main`）**。
+- 每个 Boss 固定绑定独立目录与独立分支（已全部创建并追踪 `origin`）：
+  - 工作目录：`/Users/tgeng/dev/eevo/.worktrees/boss-XX`（`XX` 为 `01` ~ `15`）
+  - Git 分支：`boss/XX`（追踪 `origin/boss/XX`）
+- **合并权唯一**：**子对话绝不允许自行 `merge` 到 `main` 或 `git push origin main`**；只有当用户在**主对话**明确指令合并某个 Boss 时，才由主代理统一审查、跑回归、合并进 `main` 并推送。
+
+### 8.2 随时提交与推送分支纪律
+- 每完成一轮有效改动（且冒烟测试 `EXIT 0`）后，**立刻**在自己的 worktree 内按文件精确暂存、`commit` 并推送：
+  ```bash
+  git -C /Users/tgeng/dev/eevo/.worktrees/boss-XX add <仅限本Boss改动文件>
+  git -C /Users/tgeng/dev/eevo/.worktrees/boss-XX commit -m "feat(boss-XX): ..."
+  git -C /Users/tgeng/dev/eevo/.worktrees/boss-XX push origin boss/XX
+  ```
+- **严禁 `git add -A` / `git add .` / `git add art/`**：新 worktree 会自动出现 4 个已知无害的 LFS 指针差异（`art/concepts/eevo-*.jpg`），一律忽略不提交。
+- **公共/全局文件禁私改**：`eevo_player.gd`、`radial_eevo_player.gd`、`enemy_projectile.gd`、`boss_ground_wave.gd`、`scene_switcher.gd`、`AGENTS.md`、`docs/PROGRESS.md`、`README.md` 不得在 Boss 分支私改；若需全局改动，通过 `send_message` 上报主代理（`9c8cbeff-8770-4d60-9299-6871349d3bc0`）统一协调。
+
+### 8.3 基于用户历史反馈的 Boss 自主多轮评审红线（User Taste Rubric）
+子对话在替用户自主打磨 Boss 时（`game-designer` → `game-critic` → 实装 → 冒烟自测循环），须逐条对照：
+1. **一眼明白要干嘛**：开场 `~1–2s` 无害演示/预告；使用大白话中文机关名（如“左蒸汽管/右蒸汽管”）；HUD 置顶一句写清**最优先反击手段**。
+2. **借魂不抄皮（`D-75`）**：绝不直接搬桌游/球桌/棋盘/号码球/扫雷方格/底部音游 UI 轨进来；100% 融回 `Chime` 飞船与 2D 平台物理空间。
+3. **招式丰富反同质化**：拒绝人人都是“水平冲刺 + 炮弹 + 地波 + 近身”；保留独特机制与至少 `2~4` 种有效反击手段（含 `1` 种高风险高回报爽招）。
+4. **主动掌控 × 可控随机性**：绝不能“Boss 自己弹死而玩家什么没干”；机关必须让玩家靠弹反、敲钟、站位或时机主动激活；提供值得“贪一下”的高收益窗口。
+5. **物理直觉与尺度合理**：杜绝反直觉动作（如小个子直接踹飞巨型机甲）；可踩性、重力方向、旋转物理、Boss 高度（能打得到）都要自然；`D-77` 逃跑门不得放地面易误触区（默认可不设）。
+6. **严守全库统一弹反与操作规范**：`D-62` 8 键、`D-60` 仅 `LB` 吞弹进真时停、`D-83` 红激光须 `B+LB` 或超机动、`D-87` 地波不可弹反（`can_parry=false`）且炮弹仅 `LB` 轻弹反捕获、成功 `0` 后摇/失败短后摇、`D-92` `0.0g` 方向键仅转朝向且真空零阻力纯惯性。
+7. **公平节奏与生态兼容**：禁开局掉坑死、禁全屏死角扫射（缩小角度+提前闪烁预警+限反射次数）、别靠堆厚血量拖时间；预留 `set_chamber_gravity()` / `set_vacuum_mode()`（`D-85`）。
+8. **“堆料”做出记忆点**：用高密度互动机关、声光反馈、Boss 破防滑稽/性格演出（冒汽/崩帽/颤抖）创造让人惊呼的亮点。
