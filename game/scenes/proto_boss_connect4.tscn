@@ -5,27 +5,28 @@
 [ext_resource type="Script" path="res://scripts/eevo_player.gd" id="3_player"]
 [ext_resource type="Script" path="res://scripts/wall_surface.gd" id="4_wall"]
 [ext_resource type="Script" path="res://scripts/boss_connect4.gd" id="5_boss"]
+[ext_resource type="Script" path="res://scripts/grapple_anchor.gd" id="6_grapple"]
 
-[sub_resource type="Environment" id="Env_amber_hall"]
+[sub_resource type="Environment" id="Env_ballast_wheel"]
 background_mode = 1
-background_color = Color(0.115, 0.072, 0.038, 1)
+background_color = Color(0.085, 0.068, 0.048, 1)
 ambient_light_source = 2
-ambient_light_color = Color(0.56, 0.44, 0.30, 1)
-ambient_light_energy = 1.08
+ambient_light_color = Color(0.56, 0.46, 0.34, 1)
+ambient_light_energy = 1.10
 
-[sub_resource type="StandardMaterial3D" id="Mat_wall_walnut"]
-albedo_color = Color(0.24, 0.145, 0.082, 1)
-metallic = 0.18
-roughness = 0.68
+[sub_resource type="StandardMaterial3D" id="Mat_wall_iron"]
+albedo_color = Color(0.20, 0.18, 0.16, 1)
+metallic = 0.62
+roughness = 0.56
 
 [sub_resource type="StandardMaterial3D" id="Mat_wall_brass"]
-albedo_color = Color(0.56, 0.39, 0.18, 1)
-metallic = 0.56
-roughness = 0.38
+albedo_color = Color(0.58, 0.41, 0.18, 1)
+metallic = 0.72
+roughness = 0.36
 
-[sub_resource type="StandardMaterial3D" id="Mat_backdrop_amber"]
-albedo_color = Color(0.145, 0.088, 0.042, 1)
-roughness = 0.92
+[sub_resource type="StandardMaterial3D" id="Mat_backdrop_steel"]
+albedo_color = Color(0.11, 0.086, 0.060, 1)
+roughness = 0.90
 
 [sub_resource type="StandardMaterial3D" id="Mat_escape_door"]
 transparency = 1
@@ -122,7 +123,7 @@ size = Vector3(1.5, 25.0, 4.0)
 size = Vector3(1.5, 25.0, 4.0)
 
 [sub_resource type="BoxMesh" id="Mesh_backdrop"]
-size = Vector3(52.0, 52.0, 0.4)
+size = Vector3(54.0, 54.0, 0.4)
 
 [sub_resource type="BoxShape3D" id="Shape_escape_zone"]
 size = Vector3(1.6, 2.0, 2.8)
@@ -252,24 +253,24 @@ corner_radius_bottom_left = 4
 script = ExtResource("1_ctrl")
 
 [node name="WorldEnvironment" type="WorldEnvironment" parent="."]
-environment = SubResource("Env_amber_hall")
+environment = SubResource("Env_ballast_wheel")
 
 [node name="DirectionalLight3D" type="DirectionalLight3D" parent="."]
 transform = Transform3D(0.92, -0.22, 0.32, 0, 0.82, 0.57, -0.39, -0.52, 0.76, 0, 18, 22)
-light_color = Color(1.0, 0.90, 0.72, 1)
-light_energy = 1.32
+light_color = Color(1.0, 0.88, 0.68, 1)
+light_energy = 1.38
 shadow_enabled = true
 
 [node name="WarmFillL" type="OmniLight3D" parent="."]
-position = Vector3(-11.0, 8.0, 6.0)
-light_color = Color(1.0, 0.78, 0.38, 1)
-light_energy = 1.65
+position = Vector3(-10.5, 8.0, 6.0)
+light_color = Color(1.0, 0.72, 0.32, 1)
+light_energy = 1.75
 omni_range = 28.0
 
-[node name="WarmFillR" type="OmniLight3D" parent="."]
-position = Vector3(11.0, -4.0, 6.0)
-light_color = Color(0.45, 0.94, 0.92, 1)
-light_energy = 1.15
+[node name="ArcFillR" type="OmniLight3D" parent="."]
+position = Vector3(10.5, -4.0, 6.0)
+light_color = Color(0.42, 0.94, 1.0, 1)
+light_energy = 1.25
 omni_range = 26.0
 
 [node name="Camera3D" type="Camera3D" parent="."]
@@ -285,7 +286,7 @@ script = ExtResource("2_audio")
 [node name="Backdrop" type="MeshInstance3D" parent="HallPivot"]
 position = Vector3(0.0, 0.0, -8.5)
 mesh = SubResource("Mesh_backdrop")
-surface_material_override/0 = SubResource("Mat_backdrop_amber")
+surface_material_override/0 = SubResource("Mat_backdrop_steel")
 
 [node name="Floor" type="StaticBody3D" parent="HallPivot"]
 position = Vector3(0.0, -11.75, 0.0)
@@ -297,7 +298,7 @@ shape = SubResource("Shape_horiz_wall")
 
 [node name="Mesh" type="MeshInstance3D" parent="HallPivot/Floor"]
 mesh = SubResource("Mesh_horiz_wall")
-surface_material_override/0 = SubResource("Mat_wall_walnut")
+surface_material_override/0 = SubResource("Mat_wall_iron")
 
 [node name="Ceiling" type="StaticBody3D" parent="HallPivot"]
 position = Vector3(0.0, 11.75, 0.0)
@@ -309,7 +310,7 @@ shape = SubResource("Shape_horiz_wall")
 
 [node name="Mesh" type="MeshInstance3D" parent="HallPivot/Ceiling"]
 mesh = SubResource("Mesh_horiz_wall")
-surface_material_override/0 = SubResource("Mat_wall_walnut")
+surface_material_override/0 = SubResource("Mat_wall_iron")
 
 [node name="LeftWall" type="StaticBody3D" parent="HallPivot"]
 position = Vector3(-11.75, 0.0, 0.0)
@@ -335,9 +336,17 @@ shape = SubResource("Shape_vert_wall")
 mesh = SubResource("Mesh_vert_wall")
 surface_material_override/0 = SubResource("Mat_wall_brass")
 
-[node name="BoardRoot" type="Node3D" parent="HallPivot"]
+[node name="BallastRoot" type="Node3D" parent="HallPivot"]
 
-[node name="BeadsRoot" type="Node3D" parent="HallPivot/BoardRoot"]
+[node name="CratesRoot" type="Node3D" parent="HallPivot/BallastRoot"]
+
+[node name="CentralGrappleRing" type="Node3D" parent="."]
+position = Vector3(0.0, -0.5, 0.0)
+script = ExtResource("6_grapple")
+
+[node name="UpperGrappleRing" type="Node3D" parent="."]
+position = Vector3(0.0, 4.9, 0.0)
+script = ExtResource("6_grapple")
 
 [node name="EscapeZone" type="Area3D" parent="."]
 position = Vector3(-9.4, 8.6, 0.0)
@@ -386,7 +395,7 @@ mesh = SubResource("Mesh_escape_curb")
 surface_material_override/0 = SubResource("Mat_trim_gold")
 
 [node name="BossConnect4" type="CharacterBody3D" parent="."]
-position = Vector3(0.0, 8.25, 0.0)
+position = Vector3(0.0, 9.4, 0.0)
 script = ExtResource("5_boss")
 
 [node name="EevoPlayer" type="CharacterBody3D" parent="."]
@@ -608,13 +617,13 @@ layout_mode = 2
 size_flags_horizontal = 3
 theme_override_colors/font_color = Color(1.0, 0.84, 0.50, 1)
 theme_override_font_size = 16
-text = "F9 · A1 琥珀玻璃算珠厅 · 算筹翻盘柜（7×6 重力翻转四子棋）"
+text = "03 · 翻房电箱 Boss（铁枢柜匠 · 压载转轮室 22m×22m · 1.0g）"
 
 [node name="PhaseLabel" type="Label" parent="HUD/BossBarWrap/Panel/VBox/Header"]
 layout_mode = 2
 theme_override_colors/font_color = Color(0.98, 0.86, 0.36, 1)
 theme_override_font_size = 14
-text = "P1 · 蜜琥珀算局"
+text = "P1 · 压载工字轨"
 
 [node name="HpBarWrap" type="HBoxContainer" parent="HUD/BossBarWrap/Panel/VBox"]
 layout_mode = 2
@@ -627,16 +636,16 @@ size_flags_horizontal = 3
 size_flags_vertical = 4
 theme_override_styles/background = SubResource("Style_bar_bg")
 theme_override_styles/fill = SubResource("Style_boss_fill")
-max_value = 80.0
-value = 80.0
+max_value = 100.0
+value = 100.0
 show_percentage = false
 
 [node name="BossHpText" type="Label" parent="HUD/BossBarWrap/Panel/VBox/HpBarWrap"]
-custom_minimum_size = Vector2(76, 0)
+custom_minimum_size = Vector2(84, 0)
 layout_mode = 2
 theme_override_colors/font_color = Color(0.98, 0.94, 0.86, 1)
 theme_override_font_size = 14
-text = "80 / 80"
+text = "100 / 100"
 horizontal_alignment = 2
 
 [node name="MetaRow" type="HBoxContainer" parent="HUD/BossBarWrap/Panel/VBox"]
@@ -647,33 +656,33 @@ theme_override_constants/separation = 16
 layout_mode = 2
 theme_override_colors/font_color = Color(1.0, 0.88, 0.34, 1)
 theme_override_font_size = 13
-text = "角度 0° (7列)"
+text = "角度 0°"
 
-[node name="ComboLabel" type="Label" parent="HUD/BossBarWrap/Panel/VBox/MetaRow"]
+[node name="CrateLabel" type="Label" parent="HUD/BossBarWrap/Panel/VBox/MetaRow"]
 layout_mode = 2
-theme_override_colors/font_color = Color(0.45, 0.96, 0.92, 1)
+theme_override_colors/font_color = Color(0.45, 0.96, 1.0, 1)
 theme_override_font_size = 13
-text = "连消 ×0 · 翻盘 0"
+text = "电容箱 4 / 4"
 
-[node name="BoardCountLabel" type="Label" parent="HUD/BossBarWrap/Panel/VBox/MetaRow"]
+[node name="ArcLabel" type="Label" parent="HUD/BossBarWrap/Panel/VBox/MetaRow"]
 layout_mode = 2
 theme_override_colors/font_color = Color(0.92, 0.80, 0.64, 1)
 theme_override_font_size = 13
-text = "算珠 6 / 42"
+text = "翻舱 0 · 短路 0"
 
 [node name="BossStateLabel" type="Label" parent="HUD/BossBarWrap/Panel/VBox/MetaRow"]
 layout_mode = 2
 size_flags_horizontal = 3
 theme_override_colors/font_color = Color(1.0, 0.78, 0.44, 1)
 theme_override_font_size = 13
-text = "拨珠巡轨（X/J 投珠或抽本体 2 伤）"
+text = "倒悬巡轨（撞开关翻舱引爆 3+ 电容箱！）"
 horizontal_alignment = 2
 
 [node name="TopRight" type="VBoxContainer" parent="HUD"]
 anchors_preset = 1
 anchor_left = 1.0
 anchor_right = 1.0
-offset_left = -460.0
+offset_left = -520.0
 offset_top = 12.0
 offset_right = -14.0
 offset_bottom = 112.0
@@ -682,11 +691,11 @@ theme_override_constants/separation = 6
 
 [node name="RetryButton" type="Button" parent="HUD/TopRight"]
 layout_mode = 2
-text = "R 秒重打 (80/80)"
+text = "R 秒重打 (100/100)"
 
 [node name="HintLabel" type="Label" parent="HUD/TopRight"]
 layout_mode = 2
 theme_override_colors/font_color = Color(0.94, 0.86, 0.72, 0.94)
 theme_override_font_size = 13
-text = "X/J投青珠·抽Boss2伤 · 轻LB染青赤珠 · B+LB撞翻盘闸 · G翻盘90° · T退战"
+text = "B猛撞(≥5.5)/D-60射开关翻舱 · RT荡中央环够顶180° · X/J打断抢闸 · LB弹弧 · B+LB脱轨"
 horizontal_alignment = 2
