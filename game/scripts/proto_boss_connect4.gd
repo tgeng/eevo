@@ -3,16 +3,16 @@ extends Node3D
 ## 03 · 翻房电箱 Boss（F9 · 铁枢柜匠 · 摇铃翻舱与预告电爆重做）总控脚本
 ## 场景规格：
 ## - 22m × 22m 旋转黄铜压载转轮室（默认 1.0g 增压，支持 set_chamber_gravity / set_vacuum_mode）
-## - 3 枚始终正立的转舱铜铃（左 +90° / 右 -90° / 顶 180°）：
-##   * 玩家按 Y 摇铃翻舱（4.5s 冷却；真空中须站稳地面才能骨导摇铃！）
-##   * Boss 摇响胸前黄铜钟触发 90° 翻舱（X/J 挥鞭可打断 3 HP + 晕）
-##   * D-60 吞弹反吐仍可远程轰开铜铃或解扣电容箱！
+## - 3 枚随舱旋转的转舱铜铃（左 +90° / 右 -90° / 顶 180°）：
+##   * 玩家按 Y 摇铃翻舱（共享 6.5s 冷却，转完才开始读秒；真空中须站稳地面才能骨导摇铃！）
+##   * Boss 摇响胸前黄铜钟触发 90° 翻舱（X/J 挥鞭可打断 3 HP + 晕；冷却中不可强翻）
+##   * D-60 吞弹反吐仍可远程轰开铜铃或解扣电容箱（遵守共享冷却）！
 ## - 4（P1）→ 6（P2）块可站立的 2.2m 电极电容箱：
-##   * 静止/落定/壁龛锁扣态附带 SOLID(0) WallSurface 碰撞体，玩家可稳稳踩上去作跳台！
-##   * 下落/高速（>= 3.5 m/s）砸中玩家扣 1 HP，除非 B+LB 重钟弹反将其 20 m/s 弹飞（撞 Boss -8 HP + 晕！）
+##   * 静止/落定/壁龛锁扣态附带 SOLID(0) WallSurface 碰撞体，玩家与 Boss 均可稳稳踩上去作跳台！
+##   * 下落/高速（>= 3.5 m/s）砸中玩家扣 1 HP（除非 B+LB 重钟弹反 20 m/s 弹飞砸 Boss 8 HP）；
+##     砸中 Boss 同样扣 5 HP + 0.85s 眩晕 + 物理击退！
 ##   * 绝不静默消失！任意 3+ 块间距 <= 1.4m 必先进入 0.90s 明显预告（电弧跳跃 + 红青 5.2m 爆圈 + 脉冲音效）再爆发大爆炸：
-##     - 近距（<= 6.5m）Boss：16 / 19 / 22 HP + 2.4s 大眩晕
-##     - 远距（> 6.5m）Boss：四壁铜母排保底传导 9–10 HP + 1.2s 硬直
+##     - 仅当 Boss 处于 5.2m 爆圈内时受 16 / 19 / 22 HP + 2.4s 大眩晕与击退（圈外 0 伤，无全图保底传导！）
 ##     - 爆圈内玩家：1 HP（LB 精准弹反无伤回满蓝 + 1 爆槽！）
 ##   * 爆炸后才消失，并在 1.65s 后从壁龛上方排箱口带青光滑入补箱！
 
@@ -72,7 +72,7 @@ const ANCHOR_PIER_POS: Array[Vector2] = [
 ]
 
 
-## 可配置落地高度的 1 HP 可弹反震地波（can_swallow = false，绝不卡死在 y=0）
+## 可配置落地高度的 1 HP 不可弹反震地波（D-87: can_parry=false, can_swallow=false，跳 A 躲避）
 class FloorShockWave extends EnemyProjectile:
 	var dir_x: float = 1.0
 	var move_speed: float = 8.4
@@ -312,7 +312,7 @@ func _ready() -> void:
 	_spawn_crates_for_count(4)
 	set_pre_fight_power(pre_fight_power_enabled)
 	_refresh_all_hud()
-	_show_toast("翻房电箱室！箱子可踩 · B+LB 弹飞 · Y 摇铃慢转(转中可 RT 拉环) · P 切换供电/断电高难！", Color(1.0, 0.88, 0.42))
+	_show_toast("炸弹人翻房战！3+箱聚拢0.9s爆圈(5.2m) · 按Y摇铃慢转(6.5s冷却) · 落箱B+LB弹飞砸8HP · P切无限拉环", Color(1.0, 0.88, 0.42))
 
 
 func _exit_tree() -> void:
@@ -1525,6 +1525,20 @@ func _schedule_cluster_explosion(cluster: Array[int]) -> Dictionary:
 	shrink_ring.set_surface_override_material(0, shrink_mat)
 	vfx_group.add_child(shrink_ring)
 
+	# 爆圈敌我辨识 3D 标签（直观显示 Boss 此刻是否在 5.2m 杀伤圈内）
+	var status_label := Label3D.new()
+	status_label.text = "引爆倒计时..."
+	status_label.font_size = 34
+	status_label.pixel_size = 0.013
+	status_label.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+	status_label.no_depth_test = true
+	status_label.outline_size = 6
+	status_label.outline_modulate = Color(0.06, 0.04, 0.02, 0.95)
+	status_label.position = Vector3(0.0, 2.25, 0.65)
+	if _sys_font != null:
+		status_label.font = _sys_font
+	vfx_group.add_child(status_label)
+
 	var exp_entry := {
 		"cluster": cluster,
 		"timer": ARC_TELEGRAPH_DURATION,
@@ -1533,6 +1547,7 @@ func _schedule_cluster_explosion(cluster: Array[int]) -> Dictionary:
 		"disc_mat": disc_mat,
 		"outer_mat": outer_mat,
 		"shrink_ring": shrink_ring,
+		"status_label": status_label,
 		"arc_cd": 0.0,
 	}
 	pending_explosions.append(exp_entry)
@@ -1585,12 +1600,28 @@ func _tick_pending_explosions(delta: float) -> void:
 		if shrink_ring != null and is_instance_valid(shrink_ring):
 			var sc: float = maxf(0.08, 1.0 - prog)
 			shrink_ring.scale = Vector3(sc, sc, 1.0)
+		var boss_in_zone: bool = boss != null and not boss.is_defeated and boss.get_hit_center().distance_to(center) <= BLAST_RADIUS
+		var est_dmg: int = 22 if cluster.size() >= 5 else (19 if cluster.size() == 4 else 16)
 		var disc_mat := exp_entry["disc_mat"] as StandardMaterial3D
 		if disc_mat != null:
-			disc_mat.albedo_color = Color(1.0, 0.24 + 0.50 * (1.0 - prog), 0.22 + 0.65 * (1.0 - prog), 0.14 + 0.22 * prog)
+			if boss_in_zone:
+				disc_mat.albedo_color = Color(0.28, 0.96, 1.0, 0.18 + 0.22 * prog)
+			else:
+				disc_mat.albedo_color = Color(1.0, 0.24 + 0.30 * (1.0 - prog), 0.18, 0.12 + 0.16 * prog)
 		var outer_mat := exp_entry["outer_mat"] as StandardMaterial3D
 		if outer_mat != null:
-			outer_mat.albedo_color = Color(0.45, 0.98, 1.0, 0.72) if fmod(_anim_time * 14.0, 1.0) > 0.5 else Color(1.0, 0.28, 0.20, 0.92)
+			if boss_in_zone:
+				outer_mat.albedo_color = Color(1.0, 0.92, 0.28, 0.95) if fmod(_anim_time * 16.0, 1.0) > 0.5 else Color(0.45, 0.98, 1.0, 0.92)
+			else:
+				outer_mat.albedo_color = Color(1.0, 0.32, 0.20, 0.88) if fmod(_anim_time * 12.0, 1.0) > 0.5 else Color(0.75, 0.22, 0.16, 0.62)
+		var s_lbl := exp_entry.get("status_label") as Label3D
+		if s_lbl != null and is_instance_valid(s_lbl):
+			if boss_in_zone:
+				s_lbl.text = "锁定铁枢! -%d (%.1fs)" % [est_dmg, maxf(0.0, t_left)]
+				s_lbl.modulate = Color(0.45, 1.0, 0.98)
+			else:
+				s_lbl.text = "爆圈外! 快困住它 (%.1fs)" % maxf(0.0, t_left)
+				s_lbl.modulate = Color(1.0, 0.58, 0.32)
 
 		# 持续在箱簇之间跃动亮青白电弧
 		var arc_cd: float = float(exp_entry["arc_cd"]) - delta
@@ -1947,10 +1978,10 @@ func _tick_rotation(delta: float) -> void:
 	player.global_position = Vector3(clampf(rp.x, -10.0, 10.0), clampf(rp.y, -9.9, 9.9), 0.0)
 	player._invuln_timer = maxf(player._invuln_timer, 0.45)
 
-	# Boss 增量随转（保持在转舱内且落在可达高度）
+	# Boss 增量随转（与主角同口径对称贴边防瞬移穿墩/穿箱！）
 	if boss != null and is_instance_valid(boss):
 		var bp: Vector3 = boss.global_position.rotated(Vector3.BACK, d_rad)
-		boss.global_position = Vector3(clampf(bp.x, -9.2, 9.2), clampf(bp.y, -9.2, 6.5), 0.0)
+		boss.global_position = Vector3(clampf(bp.x, -10.0, 10.0), clampf(bp.y, -9.9, 9.9), 0.0)
 
 	# 旋转期间持续驱动电容箱真实物理滑落、翻滚、碰撞与预告爆炸！
 	_tick_crates_physics(delta)
@@ -2213,13 +2244,13 @@ func _update_decor_and_shake(delta: float) -> void:
 				_switch_halo_mats[i].albedo_color = Color(0.45, 0.98, 1.0, 0.0)
 		if i < _switch_labels.size():
 			var deg_txt: String = String(SWITCH_SPECS[i]["label"])
-			if is_active:
+			if _switch_cd > 0.0:
+				_switch_labels[i].text = "冷却 %.1fs\n%s" % [_switch_cd, deg_txt]
+				_switch_labels[i].modulate = Color(0.86, 0.74, 0.52) if is_active else Color(0.70, 0.60, 0.44, 0.78)
+			elif is_active:
 				if vac_blocked:
 					_switch_labels[i].text = "需站稳地面!\n" + deg_txt
 					_switch_labels[i].modulate = Color(1.0, 0.54, 0.40)
-				elif _switch_cd > 0.0:
-					_switch_labels[i].text = "冷却 %.1fs\n%s" % [_switch_cd, deg_txt]
-					_switch_labels[i].modulate = Color(0.82, 0.72, 0.56)
 				else:
 					_switch_labels[i].text = "【Y 摇铃】\n" + deg_txt
 					_switch_labels[i].modulate = Color(0.45, 1.0, 0.98)
