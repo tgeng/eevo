@@ -176,6 +176,43 @@ func _run_checks() -> void:
 	scene.call("reset_fight")
 	_assert(boss.hp == 120 and boss.phase == 1 and not boss.is_defeated and absf(Engine.time_scale - 1.0) < 0.001, "reset_fight must restore Boss and Engine.time_scale == 1.0")
 
+	# 10. Round 1/2 红队加固校验：中心不逃课 + 刺墙冷却防连扣 + D-85 生态接口 + 4 类声波提示音包络
+	scene.call("reset_fight")
+	player.global_position = Vector3(0.0, 0.85, 0.0)
+	var hp_center: int = player.hp
+	scene.call("spawn_physical_wave", &"floor_wave", 1.6)
+	scene.call("advance_rhythm_clock", 0.02)
+	_assert(player.hp == hp_center - 1, "Standing at center x=0 must NOT dodge floor_wave")
+
+	scene.call("reset_fight")
+	player.global_position = Vector3(-14.9, 0.85, 0.0)
+	scene.call("_check_spike_walls")
+	var hits_1: int = int(scene.get("spike_wall_hits"))
+	player.global_position = Vector3(-14.9, 0.85, 0.0)
+	scene.call("_check_spike_walls")
+	_assert(int(scene.get("spike_wall_hits")) == hits_1, "Spike wall cooldown must block back-to-back double hits")
+
+	scene.call("set_chamber_gravity", 0.5)
+	_assert(absf(player.gravity_strength - 17.0) < 0.1, "D-85 set_chamber_gravity(0.5) must set gravity_strength to 17.0")
+	scene.call("set_vacuum_mode", true)
+	scene.call("reset_fight")
+	scene.call("set_vacuum_mode", true)
+	player.global_position = Vector3(-6.8, 0.85, 0.0)
+	scene.call("spawn_physical_wave", &"air_wave", 6.6)
+	scene.call("advance_rhythm_clock", 0.02)
+	_assert(int(scene.get("air_pushes")) == 0 and StringName(scene.get("last_judgement")) == &"air_vacuum_null", "Vacuum mode must nullify air_wave horizontal push (D-85/D-13)")
+	scene.call("set_vacuum_mode", false)
+	scene.call("set_chamber_gravity", 0.25)
+
+	scene.call("spawn_physical_wave", &"air_wave")
+	_assert(float(scene.get("_cue_air_env")) > 0.5, "air_wave must trigger wind cue synth")
+	scene.call("spawn_physical_wave", &"floor_wave")
+	_assert(float(scene.get("_cue_floor_env")) > 0.5, "floor_wave must trigger ping cue synth")
+	scene.call("spawn_physical_wave", &"gold_ring")
+	_assert(float(scene.get("_cue_gold_env")) > 0.5, "gold_ring must trigger brass bell cue synth")
+	scene.call("spawn_physical_wave", &"heavy_ring")
+	_assert(float(scene.get("_cue_heavy_env")) > 0.5, "heavy_ring must trigger heavy alarm cue synth")
+
 	scene.queue_free()
 	await _step_frames(2)
 

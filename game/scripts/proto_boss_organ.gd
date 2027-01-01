@@ -49,6 +49,8 @@ const WAVE_MAX_RADIUS: float = 17.5
 const WIND_PUSH_SPEED: float = 22.0
 const WIND_PUSH_DURATION: float = 0.62
 const WIND_BRACE_DURATION: float = 0.28
+const SPIKE_COOLDOWN_DURATION: float = 0.65
+const OPENING_DEMO_DURATION: float = 1.20
 
 const MIX_RATE: float = 44100.0
 const MUSIC_BUFFER_LEN: float = 0.12
@@ -99,6 +101,9 @@ const LAYER_NAMES: Array[String] = ["鼓", "风琴", "弦乐", "瓷铃"]
 @onready var retry_button: Button = $HUD/TopRight/RetryButton
 
 # 公开状态与统计（供冒烟测试与 HUD 查询）
+var chamber_gravity_g: float = 0.25
+var vacuum_mode: bool = false
+var opening_demo_timer: float = OPENING_DEMO_DURATION
 var bpm: float = BPM_P1
 var beat_duration: float = BEAT_DUR_P1
 var beat_combo: int = 0
@@ -152,7 +157,9 @@ var _wind_push_timer: float = 0.0
 var _wind_push_vel_x: float = 0.0
 var _wind_brace_timer: float = 0.0
 var _wind_brace_anchor_x: float = 0.0
+var _spike_cooldown: float = 0.0
 var _spike_glow_level: float = 0.25
+var _cam_fov_pulse: float = 0.0
 
 # 16 根风琴管 / 教堂光束 / 两侧刺墙材质
 var _pipe_mats: Array[StandardMaterial3D] = []
@@ -184,6 +191,15 @@ var _synth_organ_phases: Array[float] = [0.0, 0.0, 0.0, 0.0]
 var _synth_string_phases: Array[float] = [0.0, 0.0, 0.0]
 var _synth_chime_phase: float = 0.0
 var _synth_forte_phases: Array[float] = [0.0, 0.0, 0.0, 0.0]
+# 4 类声波发波专属提示音包络（盲听也能分辨 A / RB / LB / B+LB！）
+var _cue_air_env: float = 0.0
+var _cue_floor_env: float = 0.0
+var _cue_floor_phase: float = 0.0
+var _cue_gold_env: float = 0.0
+var _cue_gold_phase: float = 0.0
+var _cue_heavy_env: float = 0.0
+var _cue_heavy_phase: float = 0.0
+var _noise_seed: int = 1337
 
 # D 小调 / 圣堂管风琴和弦进行（Dm -> Bb -> F -> C）
 const CHORD_FREQS: Array = [
@@ -259,6 +275,8 @@ func _process(_delta: float) -> void:
 func _physics_process(delta: float) -> void:
 	_anim_time += delta
 	_toast_timer = maxf(0.0, _toast_timer - delta)
+	_spike_cooldown = maxf(0.0, _spike_cooldown - delta)
+	_cam_fov_pulse = maxf(0.0, _cam_fov_pulse - delta * 2.2)
 	all_pipes_flash_timer = maxf(0.0, all_pipes_flash_timer - delta)
 	_forte_flash_timer = maxf(0.0, _forte_flash_timer - delta)
 	if _toast_timer <= 0.0 and toast_label != null and toast_label.text != "":
@@ -281,12 +299,13 @@ func _physics_process(delta: float) -> void:
 	else:
 		_escape_hold_timer = 0.0
 
-	# 常驻通电 + 低重力
+	# 常驻通电 + 生态重力（D-85）
 	if player != null:
 		if not player.in_power_zone:
 			player.set_in_power_zone(true)
-		if absf(player.gravity_strength - LOW_GRAVITY_STRENGTH) > 0.05:
-			player.gravity_strength = LOW_GRAVITY_STRENGTH
+		var target_grav: float = chamber_gravity_g * 34.0
+		if absf(player.gravity_strength - target_grav) > 0.05:
+			player.gravity_strength = target_grav
 
 	_poll_action_input(delta)
 	_apply_wind_physics(delta)
@@ -313,6 +332,7 @@ func advance_rhythm_clock(delta: float) -> void:
 			silence_drop_active = false
 			forte_burst_count += 1
 			_forte_flash_timer = 1.0
+			_cam_fov_pulse = 1.0
 			all_pipes_flash_timer = 1.15
 			_synth_forte_env = 1.0
 			if boss != null:
@@ -323,6 +343,14 @@ func advance_rhythm_clock(delta: float) -> void:
 			_spawn_gold_dust_burst(20)
 			spawn_physical_wave(&"heavy_ring")
 			_show_toast("★ 全管齐鸣！金色强奏大波来袭 — B+LB / LB+RB 破之！", Color(1.0, 0.90, 0.36))
+		return
+
+	# 开场 1.2s 无害演示期（红线 #1：不锁操控，让玩家听见管风琴呼吸与第一声提示）
+	if opening_demo_timer > 0.0:
+		opening_demo_timer = maxf(0.0, opening_demo_timer - delta)
+		_beat_phase = fposmod(_beat_phase + delta / beat_duration, 1.0)
+		if boss != null:
+			boss.set_beat_pulse(_beat_phase, 1, 0)
 		return
 
 	# 喘息降落期（零软锁保障：无声波、无刺墙威胁，X/J 挥鞭稳砍 3 HP！）
@@ -424,6 +452,22 @@ func spawn_physical_wave(kind: StringName, start_radius: float = -1.0) -> Dictio
 				crest.position = Vector3(side * 0.28, 0.0, 0.0)
 				wall.add_child(crest)
 				mats.append(cmat)
+				# 3 条横向飞掠风痕（强化高速气浪推力感）
+				for si in range(3):
+					var streak := MeshInstance3D.new()
+					var st_m := BoxMesh.new()
+					st_m.size = Vector3(1.85 + float(si) * 0.45, 0.14, 0.18)
+					streak.mesh = st_m
+					var st_mat := StandardMaterial3D.new()
+					st_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+					st_mat.albedo_color = Color(0.78, 0.98, 1.0, 0.68)
+					st_mat.emission_enabled = true
+					st_mat.emission = Color(0.55, 0.95, 1.0)
+					st_mat.emission_energy_multiplier = 2.6
+					streak.material_override = st_mat
+					streak.position = Vector3(-side * 1.15, -2.1 + float(si) * 2.1, 0.32)
+					wall.add_child(streak)
+					mats.append(st_mat)
 
 		&"floor_wave":
 			speed = SPEED_FLOOR_P2 if is_p2 else SPEED_FLOOR_P1
@@ -497,9 +541,22 @@ func spawn_physical_wave(kind: StringName, start_radius: float = -1.0) -> Dictio
 				add_child(ring)
 				nodes.append(ring)
 				mats.append(mat)
+				if li == 0:
+					# 外环 8 颗菱形警报齿（色盲也能一眼区别于柔和的暗金圆环！）
+					for ti in range(8):
+						var tooth := MeshInstance3D.new()
+						var tm_box := BoxMesh.new()
+						tm_box.size = Vector3(0.22, 0.22, 0.14)
+						tooth.mesh = tm_box
+						var ang: float = float(ti) * TAU / 8.0
+						tooth.position = Vector3(cos(ang) * 1.08, 0.0, sin(ang) * 1.08)
+						tooth.rotation = Vector3(0.0, ang + PI * 0.25, 0.0)
+						tooth.material_override = mat
+						ring.add_child(tooth)
 
 	if boss != null:
 		boss.trigger_clapper_strike(kind)
+	_trigger_wave_cue_synth(kind)
 
 	var wave := {
 		"id": _next_wave_id,
@@ -582,8 +639,9 @@ func _check_passive_wave_collision(w: Dictionary) -> void:
 
 	match kind:
 		&"floor_wave":
-			# 贴地金白涟漪波：扫到玩家脚下时若在空中则视为成功跃过（小骊龙跳泉！）
-			if absf(r - abs_x) <= FLOOR_HIT_HALF_WIDTH:
+			# 贴地金白涟漪波：扫到玩家脚下（或玩家蹲正中）时若在空中则成功跃过！
+			var floor_hit_band: bool = absf(r - abs_x) <= FLOOR_HIT_HALF_WIDTH or (abs_x < 1.65 and r <= 2.15)
+			if floor_hit_band:
 				w["passed_player"] = true
 				if py >= FLOOR_CLEAR_HEIGHT:
 					w["resolved"] = true
@@ -595,8 +653,9 @@ func _check_passive_wave_collision(w: Dictionary) -> void:
 				w["resolved"] = true
 
 		&"air_wave":
-			# 青白空气波：扫过身体时没处于 RB 顶风稳身状态 → 猛推向绯红刺墙！
-			if absf(r - abs_x) <= AIR_HIT_HALF_WIDTH:
+			# 青白空气波：扫过身体（含正中逃课区）时没处于 RB 顶风稳身状态 → 猛推向绯红刺墙！
+			var air_hit_band: bool = absf(r - abs_x) <= AIR_HIT_HALF_WIDTH or (abs_x < 1.65 and r <= 2.15)
+			if air_hit_band:
 				if _wind_brace_timer > 0.0:
 					w["resolved"] = true
 					_reward_air_brace()
@@ -804,6 +863,7 @@ func _reward_air_brace() -> int:
 	if boss != null:
 		applied = boss.apply_rhythm_damage(dmg, &"air_wave", "-%d 顶风破浪!" % dmg, Color(0.38, 0.96, 1.0))
 	_spawn_wave_fx(Color(0.34, 0.94, 1.0), 0.9, 9.2, 0.32, player.global_position.y if player != null else 2.0)
+	_spawn_wind_shear_vfx()
 	if audio_chime != null:
 		audio_chime.play_jelly_pulse(true)
 	_show_toast("顶风稳住原地! RB -%d · +%d金屑" % [dmg, dust_a], Color(0.42, 0.96, 1.0))
@@ -831,6 +891,15 @@ func _reward_floor_dodge() -> void:
 
 
 func _punish_air_push(push_dir: float) -> void:
+	if vacuum_mode:
+		# D-85/D-13 真空模式无空气传风推力，仅清连击并提示真空弱化
+		waves_missed += 1
+		beat_combo = 0
+		_update_combo_layers()
+		_show_toast("真空区无气流推力！仍可 RB 迎波反震", Color(0.72, 0.88, 1.0))
+		last_judgement = &"air_vacuum_null"
+		_refresh_player_hud()
+		return
 	waves_missed += 1
 	air_pushes += 1
 	beat_combo = 0
@@ -896,19 +965,35 @@ func _check_spike_walls() -> void:
 	# 高位撤离门龛上方安全不刺人
 	if player.global_position.y >= 9.6:
 		return
+	if _spike_cooldown > 0.0:
+		return
 	if absf(player.global_position.x) >= SPIKE_WALL_X:
 		var side: float = 1.0 if player.global_position.x >= 0.0 else -1.0
 		var rebound_dir: float = -side
 		spike_wall_hits += 1
+		_spike_cooldown = SPIKE_COOLDOWN_DURATION
 		_wind_push_timer = 0.0
 		_wind_push_vel_x = 0.0
-		player.global_position.x = side * (SPIKE_WALL_X - 0.55)
+		player.global_position.x = side * (SPIKE_WALL_X - 0.65)
 		player.velocity.x = rebound_dir * 10.5
 		player.velocity.y = maxf(player.velocity.y, 4.5)
 		player.take_damage(1, Vector3(rebound_dir, 0.5, 0.0), &"spike_wall")
 		_on_camera_shake(0.24, 0.16)
 		_show_toast("撞上绯红刺墙!（空气波来时按 RB 原地稳住！）", Color(1.0, 0.34, 0.28))
 		_refresh_player_hud()
+
+
+## D-85 生态兼容接口：动态切换重力倍率与真空状态
+func set_chamber_gravity(gravity_g: float) -> void:
+	chamber_gravity_g = clampf(gravity_g, 0.0, 2.0)
+	if player != null:
+		player.gravity_strength = chamber_gravity_g * 34.0
+
+
+func set_vacuum_mode(in_vacuum: bool) -> void:
+	vacuum_mode = in_vacuum
+	if _music_player != null:
+		_music_player.volume_db = -17.5 if vacuum_mode else -8.5
 
 
 func enter_breathe_open(duration: float = BREATHE_DURATION) -> void:
@@ -1042,7 +1127,14 @@ func reset_fight() -> void:
 	_wind_push_timer = 0.0
 	_wind_push_vel_x = 0.0
 	_wind_brace_timer = 0.0
+	_spike_cooldown = 0.0
+	_cam_fov_pulse = 0.0
+	opening_demo_timer = 0.0
 	_forte_flash_timer = 0.0
+	_cue_air_env = 0.0
+	_cue_floor_env = 0.0
+	_cue_gold_env = 0.0
+	_cue_heavy_env = 0.0
 	_synth_kick_env = 0.0
 	_synth_beat_env = 0.0
 	_synth_chime_env = 0.0
@@ -1302,8 +1394,10 @@ func _update_organ_visuals(delta: float) -> void:
 		hall_light.light_energy = lerpf(hall_light.light_energy, base_e, minf(1.0, delta * 8.0))
 
 	if flash_overlay != null:
-		if _forte_flash_timer > 0.0:
-			flash_overlay.color = Color(1.0, 0.92, 0.56, clampf(_forte_flash_timer * 0.36, 0.0, 0.36))
+		if silence_drop_active:
+			flash_overlay.color = Color(0.03, 0.06, 0.14, 0.42)
+		elif _forte_flash_timer > 0.0:
+			flash_overlay.color = Color(1.0, 0.92, 0.56, clampf(_forte_flash_timer * 0.38, 0.0, 0.38))
 		else:
 			flash_overlay.color.a = lerpf(flash_overlay.color.a, 0.0, minf(1.0, delta * 10.0))
 
@@ -1322,6 +1416,18 @@ func _setup_music_synth() -> void:
 	var pb := _music_player.get_stream_playback()
 	if pb is AudioStreamGeneratorPlayback:
 		_music_playback = pb as AudioStreamGeneratorPlayback
+
+
+func _trigger_wave_cue_synth(kind: StringName) -> void:
+	match kind:
+		&"air_wave":
+			_cue_air_env = 1.0
+		&"floor_wave":
+			_cue_floor_env = 1.0
+		&"gold_ring":
+			_cue_gold_env = 1.0
+		&"heavy_ring":
+			_cue_heavy_env = 1.0
 
 
 func _fill_music_buffer() -> void:
@@ -1402,6 +1508,25 @@ func _fill_music_buffer() -> void:
 				fsig += sin(fph) * 0.55 + sin(fph * 2.0) * 0.32 + sin(fph * 3.0) * 0.13
 			s += fsig * _synth_forte_env * 0.14
 
+		# 4 类声波发波专属提示音（盲听秒区分动作！）
+		if _cue_air_env > 0.001:
+			_cue_air_env = maxf(0.0, _cue_air_env - dt * 2.4)
+			_noise_seed = (_noise_seed * 1664525 + 1013904223) & 0x7FFFFFFF
+			var wn: float = (float(_noise_seed) / 1073741824.0) - 1.0
+			s += wn * _cue_air_env * 0.14
+		if _cue_floor_env > 0.001:
+			_cue_floor_env = maxf(0.0, _cue_floor_env - dt * 7.5)
+			_cue_floor_phase += TAU * (1046.50 + _cue_floor_env * 280.0) * dt
+			s += sin(_cue_floor_phase) * _cue_floor_env * 0.14
+		if _cue_gold_env > 0.001:
+			_cue_gold_env = maxf(0.0, _cue_gold_env - dt * 3.8)
+			_cue_gold_phase += TAU * 293.66 * dt
+			s += (sin(_cue_gold_phase) * 0.65 + sin(_cue_gold_phase * 2.0) * 0.35) * _cue_gold_env * 0.16
+		if _cue_heavy_env > 0.001:
+			_cue_heavy_env = maxf(0.0, _cue_heavy_env - dt * 2.6)
+			_cue_heavy_phase += TAU * 146.83 * dt
+			s += (sin(_cue_heavy_phase) * 0.55 + sin(_cue_heavy_phase * 1.5) * 0.45) * _cue_heavy_env * 0.22
+
 		var out: float = clampf(s, -0.82, 0.82)
 		frames[i] = Vector2(out, out)
 
@@ -1409,6 +1534,35 @@ func _fill_music_buffer() -> void:
 
 
 ## ── 特效：反馈波环 & 金屑粒子 ──
+func _spawn_wind_shear_vfx() -> void:
+	if player == null:
+		return
+	var dir_to_bell: float = -1.0 if player.global_position.x >= 0.0 else 1.0
+	for tilt in [-0.48, 0.48]:
+		var wing := MeshInstance3D.new()
+		var bm := BoxMesh.new()
+		bm.size = Vector3(2.4, 0.16, 0.22)
+		wing.mesh = bm
+		var mat := StandardMaterial3D.new()
+		mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		mat.albedo_color = Color(0.84, 1.0, 1.0, 0.95)
+		mat.emission_enabled = true
+		mat.emission = Color(0.38, 0.94, 1.0)
+		mat.emission_energy_multiplier = 3.8
+		wing.material_override = mat
+		wing.position = player.global_position + Vector3(dir_to_bell * 0.45, tilt * 0.42, 0.65)
+		wing.rotation = Vector3(0.0, 0.0, tilt * dir_to_bell)
+		add_child(wing)
+		_wave_fx_vfx.append({
+			"node": wing,
+			"mat": mat,
+			"t": 0.0,
+			"dur": 0.28,
+			"s0": 0.85,
+			"s1": 1.65,
+		})
+
+
 func _spawn_wave_fx(color: Color, start_scale: float, end_scale: float, duration: float, y_pos: float) -> void:
 	var ring := MeshInstance3D.new()
 	var tm := TorusMesh.new()
@@ -1590,6 +1744,8 @@ func _update_camera_shake(delta: float) -> void:
 		camera.position = base_pos + Vector3(randf_range(-amp, amp), randf_range(-amp, amp), 0.0)
 	else:
 		camera.position = base_pos
+	var target_fov: float = 42.0 - _cam_fov_pulse * 3.4
+	camera.fov = lerpf(camera.fov, target_fov, minf(1.0, delta * 12.0))
 
 
 ## ── HUD 构建与刷新 ──

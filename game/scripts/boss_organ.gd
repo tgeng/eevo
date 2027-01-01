@@ -78,6 +78,9 @@ var _telegraph_kind: StringName = &""
 var _telegraph_strength: float = 0.0
 var _strike_kick: float = 0.0
 var _strike_dir: float = 1.0
+var _bell_shiver: float = 0.0
+var _crown_pipes: Array[MeshInstance3D] = []
+var _crown_pipe_base_y: Array[float] = []
 var _beat_phase: float = 0.0
 var _beat_layer: int = 1
 var _beat_combo: int = 0
@@ -149,6 +152,7 @@ func reset_boss() -> void:
 	_telegraph_kind = &""
 	_telegraph_strength = 0.0
 	_strike_kick = 0.0
+	_bell_shiver = 0.0
 	_beat_phase = 0.0
 	_beat_layer = 1
 	_beat_combo = 0
@@ -316,16 +320,20 @@ func apply_rhythm_damage(amount: int, source: StringName, popup_text: String, co
 	_hurt_flash_timer = 0.22 if source == &"double_gold" else 0.14
 	if source == &"heavy_ring" or source == &"double_gold":
 		_strike_kick = 1.05
+		_bell_shiver = 1.0
 		hitstop_requested.emit(0.055)
 		camera_shake_requested.emit(0.28, 0.20)
 		_spawn_bell_halo(Color(1.0, 0.84, 0.28), 11.2, 0.65)
 	elif source == &"gold_ring" or source == &"amber_lb":
+		_bell_shiver = 0.55
 		camera_shake_requested.emit(0.15, 0.10)
 		_spawn_bell_halo(Color(1.0, 0.72, 0.22), 6.2, 0.40)
 	elif source == &"air_wave" or source == &"cyan_rb":
+		_bell_shiver = 0.42
 		camera_shake_requested.emit(0.13, 0.09)
 		_spawn_bell_halo(Color(0.38, 0.94, 1.0), 6.5, 0.40)
 	elif source == &"floor_wave":
+		_bell_shiver = 0.28
 		camera_shake_requested.emit(0.08, 0.06)
 		_spawn_bell_halo(Color(0.95, 0.96, 0.82), 4.8, 0.32)
 	if applied > 0:
@@ -401,6 +409,7 @@ func _physics_process(delta: float) -> void:
 	_hurt_flash_timer = maxf(0.0, _hurt_flash_timer - delta)
 	forte_glow_timer = maxf(0.0, forte_glow_timer - delta)
 	_strike_kick = maxf(0.0, _strike_kick - delta * 3.8)
+	_bell_shiver = maxf(0.0, _bell_shiver - delta * 2.8)
 
 	if state == BossState.BREATHE_OPEN:
 		stun_timer = maxf(0.1, stun_timer - delta)
@@ -523,7 +532,9 @@ func _build_bell_visuals() -> void:
 	_crown_ring.material_override = _brass_mat
 	_bell_pivot.add_child(_crown_ring)
 
-	# 钟肩 6 根迷你冠冕风琴小管（强化“钟-风琴”复合轮廓）
+	# 钟肩 6 根迷你冠冕风琴小管（强化“钟-风琴”复合轮廓 + 受击跃动反馈）
+	_crown_pipes.clear()
+	_crown_pipe_base_y.clear()
 	for i in range(6):
 		var angle: float = lerpf(-0.95, 0.95, float(i) / 5.0)
 		var p_h: float = 1.25 + (1.0 - absf(angle)) * 0.95
@@ -534,9 +545,12 @@ func _build_bell_visuals() -> void:
 		pm.height = p_h
 		pm.radial_segments = 12
 		pipe.mesh = pm
-		pipe.position = Vector3(sin(angle) * 1.48, 2.05 + p_h * 0.35, -0.35 + cos(angle) * 0.15)
+		var base_y: float = 2.05 + p_h * 0.35
+		pipe.position = Vector3(sin(angle) * 1.48, base_y, -0.35 + cos(angle) * 0.15)
 		pipe.material_override = _brass_mat
 		_bell_pivot.add_child(pipe)
+		_crown_pipes.append(pipe)
+		_crown_pipe_base_y.append(base_y)
 
 	# 8 条金缮裂纹（kintsugi seams，随 HP 降低由焦裂暗缝变为愈合流金！）
 	_kintsugi_mats.clear()
@@ -751,10 +765,20 @@ func _sync_kintsugi_visuals() -> void:
 func _update_visuals(delta: float) -> void:
 	if _bell_pivot == null:
 		return
-	_bell_pivot.position = Vector3(global_position.x, bell_world_y, 0.0)
-	_bell_pivot.rotation.z = clapper_angle * -0.14
+	var shiver_x: float = sin(_anim_time * 54.0) * _bell_shiver * 0.22
+	_bell_pivot.position = Vector3(global_position.x + shiver_x, bell_world_y, 0.0)
+	_bell_pivot.rotation.z = clapper_angle * -0.14 + shiver_x * 0.12
 	if _clapper_pivot != null:
 		_clapper_pivot.rotation.z = clapper_angle
+	# 钟顶迷你风琴管随拍点与受击抖动跃起
+	var beat_hop: float = maxf(0.0, 1.0 - _beat_phase * 2.6) * 0.16
+	for ci in range(_crown_pipes.size()):
+		var cp := _crown_pipes[ci]
+		if cp != null:
+			var wave_hop: float = sin(_anim_time * 28.0 + float(ci) * 0.9) * _bell_shiver * 0.24
+			cp.position.y = _crown_pipe_base_y[ci] + beat_hop * (0.6 if ci % 2 == 0 else 1.0) + maxf(0.0, wave_hop)
+			var sy: float = 1.0 + _bell_shiver * 0.18 + beat_hop * 0.65
+			cp.scale = Vector3(1.0, sy, 1.0)
 
 	# 更新悬吊双链长度连接天花板 y=18.2
 	var top_y: float = 18.2
