@@ -42,14 +42,17 @@ func _unhandled_input(event: InputEvent) -> void:
 		get_viewport().set_input_as_handled()
 
 
-## 将窗口设为当前显示器逻辑分辨率的一半并居中（避免 6K Retina 满屏渲染卡顿）
+## 将窗口设为当前默认半屏的 2 倍宽高（4 倍像素量），并居中避免遮挡 Dock / 菜单栏；配合 0.5x 3D 渲染依然流畅
 func apply_half_screen_window() -> void:
 	var screen_idx := DisplayServer.window_get_current_screen()
 	var screen_size := DisplayServer.screen_get_size(screen_idx)
 	var usable_rect := DisplayServer.screen_get_usable_rect(screen_idx)
 	if screen_size.x <= 0 or screen_size.y <= 0:
 		return
-	var target_size := Vector2i(maxi(960, screen_size.x / 2), maxi(540, screen_size.y / 2))
+	var target_size := Vector2i(maxi(960, screen_size.x), maxi(540, screen_size.y))
+	if usable_rect.size.x > 0 and usable_rect.size.y > 0:
+		target_size.x = mini(target_size.x, usable_rect.size.x)
+		target_size.y = mini(target_size.y, usable_rect.size.y)
 	DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_WINDOWED)
 	DisplayServer.window_set_size(target_size)
 	var target_pos := usable_rect.position + (usable_rect.size - target_size) / 2
