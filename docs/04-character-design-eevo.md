@@ -75,7 +75,7 @@
 `art/concepts/` 中与主角及飞船相关的关键定稿资产：
 
 - **早期水墨质感历史参考（不再作主画风，主画风见 `D-26` `G+E` `ship-*.jpg` / `biome-*.jpg`）**：[eevo-style-3-inkwash.jpg](../art/concepts/eevo-style-3-inkwash.jpg)
-- **飞船 `G+E` 硬核总览与双巨爪主定稿**：[ship-master-claw-ark.jpg](../art/concepts/ship-master-claw-ark.jpg)（另有 `ship-exterior-multi-ring-hero.jpg`、`ship-cutaway-straight-intact.jpg` 与 5 张生态舱定调图 `biome-*.jpg`）
+- **飞船 `G+E` 硬核总览与双巨爪主定稿**：[ship-master-claw-ark.jpg](../art/concepts/ship-master-claw-ark.jpg)（另有 `ship-cutaway-straight-intact.jpg` 与 5 张生态舱定调图 `biome-*.jpg`）
 - **正式三视图（正 / 侧 / 背）**：[eevo-final-turnaround.jpg](../art/concepts/eevo-final-turnaround.jpg)
 - **正式四格形态学变形参考图（D-14）**：[eevo-final-morphology-v2.jpg](../art/concepts/eevo-final-morphology-v2.jpg)
   > *时代注记*：该定稿图绘于 `D-14` 时期；按现行 **`D-53 / D-55 / D-59 / D-60 / D-65`** 规则，实机表现已清晰拆分：**纯 `LB` 为瓷钟罩护身亮金（绝不显黑球）**、**`B/F` 为瓷铃铛稳顶球顶的黑铁球（不挡命）**、**`B+LB` 为发光熔金厚钟罩**，且伞灯确定为“漂浮/张翅（后期水母上冲）”而非“变轻”，实际建模与动画一律按本文件第 3 节执行。
