@@ -1,6 +1,6 @@
 # eevo — 游戏设计与工程仓库
 
-**`eevo`** 是一款用 **Godot 4**（3D 引擎承载 2D/2.5D 体验）开发的 **`G + E` 融合风格（偏硬核几何航天工程 × *Ori* 温暖光雾）** 类银河恶魔城动作探索游戏：玩家操控一台**仅人类巴掌大（约 `15~20 cm`）**的瓷白校音小机偶 **`eevo`**，在按成年人类工程师尺度建造的多层同心圆环虫洞锚点飞船 **`Chime-000` ~ `Chime-999`** 内，从 `~1.0g` 外环一路深入 `0.0g` 中轴舰桥。
+**`eevo`**（出厂全称 **`E.E.V.O.`** = *Emergency Equilibrium & Vibration Operator*，`D-102`）是一款**迁往 Unity 6 LTS（URP 2.5D，`D-103`）**开发的 **`G + E` 融合风格（偏硬核几何航天工程 × *Ori* 温暖光雾）** 类银河恶魔城动作探索游戏：玩家操控一台**仅人类巴掌大（约 `15~20 cm`）**的瓷白校音小机偶 **`EEVO-03`**，在按成年人类工程师尺度建造的多层同心圆环虫洞锚点飞船 **`Chime-000` ~ `Chime-999`** 内，从 `~1.0g` 外环一路深入 `0.0g` 中轴舰桥。
 
 ## 核心支柱（对齐 `D-01` ~ `D-100`）
 
@@ -22,5 +22,7 @@
 | [docs/03-player-abilities.md](./docs/03-player-abilities.md) | **主角能力单一真相源**：`D-62` 8 键、轻/重双层弹反、真时停吞弹、`0.0g` 双态物理与门禁标签 | v2.2 |
 | [docs/04-character-design-eevo.md](./docs/04-character-design-eevo.md) | 主角 `eevo` 角色规范（巴掌大比例、`G+E` 视觉、分形态演出与 4 张定稿原画） | v2.2 |
 | [docs/05-ai-workflow-protocol.md](./docs/05-ai-workflow-protocol.md) | AI-Driven 协作协议（总指挥 × Subagent、`.worktrees/boss-XX` 隔离与评审红线） | v2.1 |
+| [docs/06-unity-agent-protocol.md](./docs/06-unity-agent-protocol.md) | **Unity 6 LTS × AI Agent 工程协议**（`.meta`/`.asmdef`/Code-First Builder/CLI/MCP） | v1.0 (`D-103`) |
+| `unity/` | **Unity 6 LTS Clean-House 新工程骨架与垂直切片原型**（待本机安装 Unity 6 后一键生成场景/跑单测） | 骨架已就绪 |
 | `docs/explorations/exp-01~30` | 专题设计稿与历史探索归档（均已加盖顶部状态提示条；冲突处一律以 `01~05` 为准） | 分级归档 |
-| `game/` & `tools/seed_gen_poc/` | **Godot 4.8 可玩原型工程**（`F1~F5` 沙盒 + `01~15` 全主线 Boss 原型 + `` ` `` 秒切选单）与 Python 随机地图校验器 PoC | 20/20 冒烟全绿 |
+| `game/` & `tools/seed_gen_poc/` | **原 Godot 4.8 可玩原型（留作只读机制参考）**（`F1~F5` 沙盒 + `01~15` 全 Boss + `` ` `` 选单）与 Python 随机校验器 PoC | 20/20 冒烟全绿 |

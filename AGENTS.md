@@ -4,9 +4,9 @@
 
 ## 1. 核心身份（不可擅改）
 
-- **游戏名 / 主角名**：`eevo`（**仅人类巴掌大 `15~20 cm`** 的瓷白冰裂釉校音小机偶，灵感源自 *MIO* 与 *Ori*）
-- **类型与比例尺（`D-100`）**：**Godot 4** 3D 引擎驱动的 2D/2.5D 类银河恶魔城（`G+E` 硬核几何工程 × 温暖光雾）；`Chime` 飞船台阶、栏杆、手轮与控制台均按**成年人类尺度**建造，在 `eevo` 面前须呈现巨大宏伟体量
-- **用户背景**：用户不熟悉引擎与美术；管线须**清晰、低门槛**，涉及 Godot 操作附简明步骤
+- **游戏名 / 主角名**：`eevo`（`E.E.V.O.` 应急平衡与振动校音机偶，`EEVO-03` **仅人类巴掌大 `15~20 cm`** 瓷白冰裂釉，灵感源自 *MIO* 与 *Ori*；`01` 灰青前任、`02` 墨黑盗频伪偶）
+- **类型与比例尺（`D-100`/`D-103`）**：**Unity 6 LTS（URP 2.5D）**类银河恶魔城（原 `game/` Godot 4.8 留作只读机制参考）；`Chime` 飞船台阶、栏杆、手轮与控制台均按**成年人类尺度**建造，在 `eevo` 面前须呈现巨大宏伟体量
+- **用户背景**：用户不熟悉引擎与美术；管线须**清晰、低门槛**，涉及 Unity 操作附简明步骤（**`docs/06-unity-agent-protocol.md`**）
 
 ## 2. 六大设计铁律（Design Pillars · 防偏航红线）
 
@@ -32,5 +32,5 @@
 
 ## 4. AI 协作协议（总指挥 × Subagent）
 
-- **主代理定位**：作为**架构师 / 项目总监**管全局、守红线、控验收；具体调研、写文档、Godot 实现、原画与红队 Critic 审查**优先委派 Subagent**（按复杂度选 `flash_lite` / `flash` / `pro`）；并行写文件严禁重叠，`AGENTS.md`、`docs/PROGRESS.md`、`README.md` 由主代理单写维护。
-- **Boss 专属对话铁律（`D-94`）**：`Boss 01~15` 子对话固定在各自 `.worktrees/boss-XX`（分支 `boss/XX`）内工作并 `push origin boss/XX`，**严禁直改或直合 `main`**（仅主代理按用户指令合并）；禁碰 `art/`；公共文件上报主代理统筹。详规见 `docs/05-ai-workflow-protocol.md`。
+- **主代理定位**：作为**架构师 / 项目总监**管全局、守红线、控验收；具体调研、写文档、Unity 实现、原画与红队 Critic 审查**优先委派 Subagent**（按复杂度选 `flash_lite` / `flash` / `pro`）；并行写文件严禁重叠，`AGENTS.md`、`docs/PROGRESS.md`、`README.md` 由主代理单写维护。
+- **Unity 与 Boss 铁律（`D-94`/`D-103`）**：Unity 严格走 **`.asmdef` + 纯 C# `Core` + Editor Builder（禁手造 `.meta` / 巨型 YAML）** 见 `docs/06-unity-agent-protocol.md`；旧 `Boss 01~15` 分支规矩（禁直改 `main`、禁碰 `art/`）见 `docs/05-ai-workflow-protocol.md`。

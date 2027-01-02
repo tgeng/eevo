@@ -1,0 +1,21 @@
+{
+  "name": "Eevo.Editor",
+  "rootNamespace": "Eevo.Editor",
+  "references": [
+    "Eevo.Core",
+    "Eevo.Gameplay",
+    "Unity.RenderPipelines.Core.Runtime",
+    "Unity.RenderPipelines.Universal.Runtime"
+  ],
+  "includePlatforms": [
+    "Editor"
+  ],
+  "excludePlatforms": [],
+  "allowUnsafeCode": false,
+  "overrideReferences": false,
+  "precompiledReferences": [],
+  "autoReferenced": true,
+  "defineConstraints": [],
+  "versionDefines": [],
+  "noEngineReferences": false
+}
